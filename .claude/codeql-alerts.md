@@ -1,6 +1,6 @@
 # CodeQL Alerts
 
-**Fetched:** 2026-11-11T14:52:08Z
+**Fetched:** 2026-11-18T16:05:54Z
 **Open alerts:** 10
 
 ```json
