@@ -5,6 +5,7 @@
 
 import { Api } from './api.js';
 import { t } from './i18n.js';
+import { apiErrorMessage } from './api-errors.js';
 import { requireUnlocked } from './lock.js';
 import { promptBlock } from './blocks.js';
 
@@ -209,7 +210,7 @@ function connectMsgWS() {
     if (msg.type === 'conversations') handleConversationsUpdate(msg.messages);
     else if (msg.type === 'thread') handleThreadUpdate(msg.messages, msg.userId);
     else if (msg.type === 'send:error') {
-      showSendError(msg.error || t('thread.send_failed.error'));
+      showSendError(apiErrorMessage({ error: msg.error }, t('thread.send_failed.error')));
       const input = document.getElementById('msgInput');
       if (input && !input.value) { input.value = _lastSentText; input.dispatchEvent(new Event('input')); }
     }

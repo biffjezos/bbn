@@ -3,6 +3,7 @@
 // ============================================================
 
 import { t } from './i18n.js';
+import { apiErrorMessage } from './api-errors.js';
 
 const DEBUG = true;
 const API_BASE = '/api';
@@ -40,7 +41,7 @@ async function apiFetch(path, options = {}, _retries = 1) {
     }
 
     if (!res.ok) {
-        const err = new Error(data.error || `HTTP ${res.status}`);
+        const err = new Error(apiErrorMessage(data, `HTTP ${res.status}`));
         err.status = res.status;
         err.data = data;
         if (res.status === 403 && data.required) {

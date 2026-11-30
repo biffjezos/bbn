@@ -37,6 +37,9 @@ pub struct I18n {
     /// Default-language messages with the language's own on top (what is served).
     merged: HashMap<String, Arc<Messages>>,
     available: Vec<LangInfo>,
+    /// Extra browser language tags that select a language, from `meta.language.aliases`
+    /// (e.g. "zh-hk, zh-mo" -> yue). Lower case.
+    aliases: HashMap<String, String>,
 }
 
 fn valid_lang_code(code: &str) -> bool {
@@ -93,7 +96,13 @@ impl I18n {
         let default = own.get(DEFAULT_LANG).ok_or_else(|| format!("i18n: the default language '{DEFAULT_LANG}' is missing"))?.clone();
         let mut merged = HashMap::new();
         let mut available = Vec::new();
+        let mut aliases = HashMap::new();
         for (code, msgs) in &own {
+            if let Some(list) = msgs.get("meta.language.aliases") {
+                for a in list.split(',').map(|a| a.trim().to_ascii_lowercase()).filter(|a| !a.is_empty()) {
+                    aliases.insert(a, code.clone());
+                }
+            }
             let mut all = default.clone();
             all.extend(msgs.iter().map(|(k, v)| (k.clone(), v.clone())));
             let name = msgs.get("meta.language.name").cloned().unwrap_or_else(|| code.clone());
@@ -101,7 +110,7 @@ impl I18n {
             merged.insert(code.clone(), Arc::new(all));
         }
         available.sort_by(|a, b| (a.code != DEFAULT_LANG, &a.code).cmp(&(b.code != DEFAULT_LANG, &b.code)));
-        Ok(I18n { own, merged, available })
+        Ok(I18n { own, merged, available, aliases })
     }
 
     pub fn available(&self) -> &[LangInfo] { &self.available }
@@ -117,7 +126,13 @@ impl I18n {
         if wanted.is_empty() || !valid_lang_code(wanted) { return None; }
         if let Some(c) = self.merged.keys().find(|c| c.eq_ignore_ascii_case(wanted)) { return Some(c.clone()); }
         let base = wanted.split('-').next().unwrap_or("");
-        self.merged.keys().find(|c| c.eq_ignore_ascii_case(base)).cloned()
+        if let Some(c) = self.merged.keys().find(|c| c.eq_ignore_ascii_case(base)) { return Some(c.clone()); }
+        // alias: the tag, then the tag with trailing parts dropped (zh-Hant-HK -> zh-hant -> zh)
+        let mut tag = wanted.to_ascii_lowercase();
+        loop {
+            if let Some(c) = self.aliases.get(&tag) { return Some(c.clone()); }
+            match tag.rfind('-') { Some(i) => tag.truncate(i), None => return None }
+        }
     }
 
     /// Language of a request: cookie, then Accept-Language, then the default.
@@ -255,6 +270,24 @@ mod tests {
         assert_eq!(i.match_code("de-AT").as_deref(), Some("de-AT"));
         assert_eq!(i.match_code("de-CH").as_deref(), Some("de"));
         assert_eq!(i.match_code("fr"), None);
+    }
+
+    #[test]
+    fn aliases_select_a_language_for_other_region_tags() {
+        let mut own = HashMap::new();
+        own.insert("en".to_string(), Messages::new());
+        let mut yue = Messages::new();
+        yue.insert("meta.language.name".into(), "廣東話".into());
+        yue.insert("meta.language.aliases".into(), "zh-HK, zh-mo , yue-hk".into());
+        own.insert("yue".to_string(), yue);
+        let i = I18n::from_own(own).unwrap();
+        assert_eq!(i.match_code("zh-HK").as_deref(), Some("yue"));
+        assert_eq!(i.match_code("zh-Hant-HK").as_deref(), None);       // not listed, and "zh-hant" is not an alias
+        assert_eq!(i.match_code("zh-MO").as_deref(), Some("yue"));
+        assert_eq!(i.match_code("yue-HK").as_deref(), Some("yue"));     // also base-language match
+        assert_eq!(i.match_code("zh-TW"), None);
+        assert_eq!(i.resolve(&headers(None, Some("zh-HK,zh;q=0.9,en;q=0.8"))), "yue");
+        assert_eq!(i.resolve(&headers(None, Some("zh-TW,zh;q=0.9,en;q=0.8"))), "en");
     }
 
     #[test]
@@ -400,6 +433,52 @@ mod coverage {
             } else { break; }
         }
         v.sort(); v.dedup(); v
+    }
+
+    /// The HTML tags of a message, in order, e.g. ["<span class=\"accent-pink\">", "</span>"].
+    fn tags(text: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut rest = text;
+        while let Some(i) = rest.find('<') {
+            let after = &rest[i..];
+            let looks_like_tag = after[1..].chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '/');
+            match after.find('>') {
+                Some(j) if looks_like_tag => { v.push(after[..=j].to_string()); rest = &after[j + 1..]; }
+                _ => rest = &after[1..],
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn other_languages_keep_the_html_tags_of_english() {
+        let en: Messages = load_en_files().into_iter().flat_map(|(_, m)| m).collect();
+        let root = repo("../../i18n");
+        let mut problems = Vec::new();
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let dir = entry.path();
+            let code = entry.file_name().to_string_lossy().to_string();
+            if !dir.is_dir() || code == DEFAULT_LANG { continue; }
+            let mut files = Vec::new();
+            walk(&dir, "toml", &mut files);
+            for f in files {
+                let v: toml::Value = std::fs::read_to_string(&f).unwrap().parse().unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                let mut m = Messages::new();
+                flatten("", &v, &mut m);
+                for (k, text) in m {
+                    if let Some(base) = en.get(&k) {
+                        if tags(base) != tags(&text) { problems.push(format!("{code}: {k} has other HTML tags than English: {:?} vs {:?}", tags(&text), tags(base))); }
+                    }
+                }
+            }
+        }
+        problems.sort();
+        assert!(problems.is_empty(), "\n  {}", problems.join("\n  "));
+    }
+
+    #[test]
+    fn tag_scanner() {
+        assert_eq!(tags("a <b>c</b> 1 < 2 <i class=\"x\">d"), vec!["<b>", "</b>", "<i class=\"x\">"]);
     }
 
     #[test]
