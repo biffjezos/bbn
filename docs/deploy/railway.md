@@ -129,3 +129,11 @@ To create the first admin:
 4. Remove `ADMIN_BOOTSTRAP_USER_ID`. Registration is open again as soon as the admin exists.
 
 If the first account is deleted before an admin exists, the slot is freed after a short delay.
+
+## Region (EU)
+
+- **Database:** MongoDB is pinned to EU West, Amsterdam (`europe-west4-drams3a`) in `railway.ts`.
+- **Services:** their region cannot be set via `railway.ts` (`config apply` does not change it). New services are created in the
+  workspace's **preferred region**, so before a fresh install set it to *EU West (Amsterdam)* in the Railway workspace settings.
+  To move an existing service: Service → Settings → Deploy → Region.
+- Keep the database and all services in the same region; cross-region calls add latency.

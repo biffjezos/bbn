@@ -8,8 +8,9 @@ export const partial = "bbn-iac";
 
 const REPO = "biffjezos/bbn";
 const BRANCH = "dev";
-// Deployment region for every service and the database (keep them together for
-// latency). europe-west4-drams3a = EU West, Amsterdam (Netherlands).
+// Region of the database (EU West, Amsterdam, Netherlands). Service regions are NOT
+// set here: `config apply` cannot change them. New services use the workspace's
+// preferred region (Workspace settings), so set that to EU West before a fresh install.
 const REGION = "europe-west4-drams3a";
 const DB_NAME = "boomboom"; // must be identical across all backend services
 const PUBLIC_ORIGIN = "https://boom.up.railway.app";
@@ -52,10 +53,6 @@ export default defineRailway(() => {
         restartPolicyMaxRetries: 5,
       },
       env: { PORT: String(PORT[n]), ...env },
-      // Declares the intended region. NOTE: `config apply` does not currently change a
-      // service's region (beta). Set it in the dashboard (Service → Settings → Deploy →
-      // Region) or with `railway scale --service <name> eu-west=1 us-east=0`.
-      replicas: { [REGION]: 1 },
     });
 
   const mongoEnv = {
