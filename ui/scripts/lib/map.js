@@ -21,8 +21,14 @@ let lastBearing = null;
 let lastSex = undefined;
 let viewRadius = 0;
 
-const TILE_URL = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-const TILE_ATTR = '&copy; OpenStreetMap contributors &copy; CARTO';
+// Tile provider comes from <meta name="bbn-tile-*"> tags rendered by the server
+// (env MAP_TILE_URL etc.); falls back to OpenStreetMap, e.g. on the static site.
+const meta = (n) => document.querySelector(`meta[name="bbn-${n}"]`)?.content || '';
+const DEFAULT_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_URL = meta('tile-url').startsWith('https://') ? meta('tile-url') : DEFAULT_TILE_URL;
+const TILE_ATTR = meta('tile-attr') || '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const TILE_MAX_ZOOM = Number(meta('tile-max-zoom')) || 19;
+const TILE_DARK = meta('tile-dark') === '1';
 const DEFAULT_ZOOM = 17;
 
 function getZoom() { return window.BbnPrefs?.mapZoom?.() ?? DEFAULT_ZOOM; }
@@ -116,7 +122,8 @@ function initMap(lat,lng){
   if(map) return;
   if(!document.getElementById('map')) return;
   map = L.map('map',{center:[lat,lng], zoom:getZoom(), zoomControl:true});
-  L.tileLayer(TILE_URL,{attribution:TILE_ATTR,maxZoom:19}).addTo(map);
+  L.tileLayer(TILE_URL,{attribution:TILE_ATTR,maxZoom:TILE_MAX_ZOOM}).addTo(map);
+  if(TILE_DARK) map.getPane('tilePane').classList.add('bbn-tiles-dark');
   canvasRenderer = L.canvas({padding:0.5});
   placeSelfMarker(lat,lng);
 }

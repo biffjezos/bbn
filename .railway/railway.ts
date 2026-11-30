@@ -134,6 +134,12 @@ export default defineRailway(() => {
     JWT_SECRET,
     GATEWAY_URL: internal("gateway"),
     GATEWAY_ALLOWED_HOST: host("gateway"),
+    // Map tiles (optional; values shown are the code defaults, https only)
+    MAP_TILE_URL: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    MAP_TILE_MAX_ZOOM: "19",
+    MAP_TILE_DARK_FILTER: "0", // "1" darkens light tiles to fit the dark UI
+    // MAP_TILE_ATTRIBUTION is unset: defaults to the OpenStreetMap credit.
+    // Set it (HTML allowed) when you switch to another provider.
   });
 
   return project("bbn", {

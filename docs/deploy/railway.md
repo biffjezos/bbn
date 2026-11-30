@@ -75,7 +75,7 @@ All values below come from reading the code; secrets are the only blanks.
 | location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
 | messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
 | gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks | `RUST_LOG` |
-| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR` |
+| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
 
 - `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
 - `ADMIN_BOOTSTRAP_USER_ID` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty
@@ -100,3 +100,18 @@ All values below come from reading the code; secrets are the only blanks.
 - `LOCATION_STORE=memory` loses live locations on restart; `db` persists them.
 - Gateway rate-limit buckets are in-process: run a single gateway replica (AUDIT PERF-4.1).
 - Older READMEs mention `ALLOWED_ORIGINS`, `AUTH_SERVICE_URL`, `TIERS_SERVICE_*`: stale, unused.
+
+## Changing the map provider
+
+The map tile source is configured on the `server` service (https only; `{z}/{x}/{y}` and Leaflet's `{s}`/`{r}` are supported):
+
+```
+MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+MAP_TILE_ATTRIBUTION=&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors
+MAP_TILE_MAX_ZOOM=19
+MAP_TILE_DARK_FILTER=0
+```
+
+Set `MAP_TILE_DARK_FILTER=1` to darken light tiles. For a provider that needs an API key, put the key in the URL
+(it is visible to the browser anyway) and set the provider's required attribution. OpenStreetMap's public tile server
+is for light use only; switch providers for heavy production traffic. Redeploy `server` after changing a variable.
