@@ -256,6 +256,8 @@ async fn main() {
         .route("/api/tiers/radius/nearby/{tier}",  get(tiers_nearby_radius))
         .route("/api/tiers/radius/message/{tier}", get(tiers_msg_radius))
         .route("/api/tiers/{tier}/info",           get(tiers_info))
+        // Client config (public, read-only)
+        .route("/api/config/client",               get(config_client))
         // Favourites (tier-gated)
         .route("/api/favourites",                 get(fav_list))
         .route("/api/favourites/is-mutual/{uid}", get(fav_is_mutual))

@@ -194,6 +194,10 @@ pub async fn tiers_msg_radius(State(s): State<AppState>, headers: HeaderMap, axu
     if !check_lim(&s.lim_api, real_ip(&headers)) { return rate_limited(); }
     proxy(&s, Method::GET, format!("{}/tiers/radius/message/{}", s.authority_url, tier), auth_hdr(&headers), None, None).await
 }
+pub async fn config_client(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if !check_lim(&s.lim_api, real_ip(&headers)) { return rate_limited(); }
+    proxy(&s, Method::GET, format!("{}/config/client", s.user_url), String::new(), None, None).await
+}
 pub async fn tiers_info(State(s): State<AppState>, headers: HeaderMap, axum::extract::Path(tier): axum::extract::Path<String>) -> impl IntoResponse {
     if !check_lim(&s.lim_api, real_ip(&headers)) { return rate_limited(); }
     proxy(&s, Method::GET, format!("{}/tiers/{}/info", s.authority_url, tier), auth_hdr(&headers), None, None).await
