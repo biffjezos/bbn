@@ -4,6 +4,7 @@
 
 import { Auth } from './auth.js';
 import { Api } from './api.js';
+import { isMeeting, toggleMeet, removeMeet, getMaxTargets } from './meet.js';
 
 let cachedFavourites = null;
 let cachedBlockedIds = null;
@@ -36,18 +37,10 @@ function loadingHtml(text = 'Loading…') {
 
 // ── Meeting mode ───────────────────────────────────────────
 
-function getMeetUid() {
-  try { return JSON.parse(localStorage.getItem('bbn_meet') || 'null')?.uid || null; } catch { return null; }
-}
 function getMyId() {
   try { return JSON.parse(atob(Auth.getToken().split('.')[1])).sub; } catch { return null; }
 }
 
-function toggleMeet(uid, nickname, sex) {
-  if (getMeetUid() === uid) localStorage.removeItem('bbn_meet');
-  else localStorage.setItem('bbn_meet', JSON.stringify({ uid, nickname }));
-  renderFavourites();
-}
 
 // ── Search parser ──────────────────────────────────────────
 
@@ -104,12 +97,12 @@ function favItemHtml(f,isFav,unreadIds=new Set(),blockedIds=new Set()){
   const _base='';
   const profileHref=`${_base}/profile/view/?uid=${encodeURIComponent(f.userId)}&name=${encodeURIComponent(f.nickname)}`;
   const threadHref=`${_base}/messages/thread/?uid=${encodeURIComponent(f.userId)}&name=${encodeURIComponent(f.nickname)}`;
-  const meetUid=getMeetUid(); const isMeet=meetUid===f.userId;
+  const isMeet=isMeeting(f.userId);
   const isSelf=f.userId===getMyId(); const isBlocked=!isSelf && blockedIds.has(f.userId);
   const badge=f.online?'<span class="badge badge-online">online</span>':'<span class="badge badge-offline">offline</span>';
   const ageBadge=f.age?`<span class="text-muted-bb ms-1 small">${escHtml(String(f.age))}</span>`:'';
   const meetCls=isMeet?'fav-meet-btn active':'fav-meet-btn';
-  const meetTitle=isMeet?'Cancel meeting':'Set as meeting target';
+  const meetTitle=isMeet?'Stop tracking distance':'Track distance on the map';
   const meetIcon=isMeet?'bi-compass-fill':'bi-compass';
   const hasUnread=unreadIds.has(f.userId);
   const msgCls=`fav-msg-btn${hasUnread?' fav-msg--unread':''}`;
@@ -208,9 +201,20 @@ async function renderSearchResults(wrap,q,rawQuery,blockedIds=new Set()){
 // ── Event bindings ──────────────────────────────────────────
 
 function bindListEvents(wrap){
-  wrap.querySelectorAll('.fav-meet-btn').forEach(btn=>btn.addEventListener('click',()=>toggleMeet(btn.dataset.userid,btn.dataset.nickname,btn.dataset.sex)));
+  wrap.querySelectorAll('.fav-meet-btn').forEach(btn=>btn.addEventListener('click',()=>{
+    const r=toggleMeet(btn.dataset.userid,btn.dataset.nickname);
+    if(r.limitReached){
+      // Nothing changed, so no re-render: show a short notice instead.
+      const note=document.createElement('div');
+      note.className='alert alert-warning small py-2 mb-2';
+      note.textContent=`You can track up to ${getMaxTargets()} people at once. Stop tracking someone first.`;
+      wrap.prepend(note); setTimeout(()=>note.remove(),4000);
+      return;
+    }
+    renderFavourites();
+  }));
   wrap.querySelectorAll('.fav-remove-btn').forEach(btn=>btn.addEventListener('click',async()=>{
-    if(getMeetUid()===btn.dataset.userid) localStorage.removeItem('bbn_meet');
+    removeMeet(btn.dataset.userid);
     try{ await Api.removeFavourite(btn.dataset.userid); cachedFavourites=null; cachedBlockedIds=null; await renderFavourites(true); } 
     catch(err){ alert('Error: '+err.message); }
   }));

@@ -6,6 +6,7 @@
 // ============================================================
 
 import { GeoState } from './geo.js';
+import { getMeetList, removeMeet, clearMeet, getMaxTargets, buildMeetRows, meetPillView } from './meet.js';
 
 let map = null;
 let canvasRenderer = null;
@@ -211,15 +212,9 @@ function drawFavLines(selfPos, users){
   });
 }
 
-function getMeetingState(){
-  try { return JSON.parse(localStorage.getItem('bbn_meet')||'null'); } catch { return null; }
-}
-
 function updateMeetingMode(selfPos, users){
-  const meet = getMeetingState();
-  if(!meet){ if(meetControl){meetControl.remove();meetControl=null;} setSelfBearing(null); return; }
-  const partner = users.find(u=>u.userId===meet.uid);
-  const targetSex = partner?.sex ?? null;
+  const list = getMeetList();
+  if(!list.length){ if(meetControl){meetControl.remove();meetControl=null;} setSelfBearing(null); return; }
   if(!meetControl){
     meetControl = L.control({position:'topright'});
     meetControl.onAdd=function(){
@@ -229,22 +224,24 @@ function updateMeetingMode(selfPos, users){
     };
     meetControl.addTo(map);
   }
-  const pillEl = meetControl.getContainer();
-  pillEl.classList.remove('bbn-meet-pill--male','bbn-meet-pill--female');
-  if(targetSex==='m') pillEl.classList.add('bbn-meet-pill--male');
-  else if(targetSex==='f') pillEl.classList.add('bbn-meet-pill--female');
+  const rows = buildMeetRows(list, users, favOnline,
+    p=>haversineM(selfPos.lat,selfPos.lng,p.lat,p.lon??p.lng));
+  const view = meetPillView(rows, getMaxTargets(), fmtDist, escHtml);
 
-  const distHtml = partner
-    ? `<span class="bbn-meet-dist">${fmtDist(haversineM(selfPos.lat,selfPos.lng,partner.lat,partner.lon??partner.lng))}</span>`
-    : `<span class="bbn-meet-dist bbn-meet-absent">${favOnline.get(meet.uid)===false?'offline':'out of range'}</span>`;
-  pillEl.innerHTML = `<span class="bbn-meet-icon">🧭</span>`+
-                      `<span class="bbn-meet-name">${escHtml(meet.nickname)}</span>`+
-                      distHtml+
-                      `<button class="bbn-meet-close" title="Cancel meeting">✕</button>`;
-  pillEl.querySelector('.bbn-meet-close').addEventListener('click',()=>{ 
-    localStorage.removeItem('bbn_meet');
-    updateMeetingMode(selfPos, lastNearbyUsers);
-  });
+  const pillEl = meetControl.getContainer();
+  pillEl.classList.remove('bbn-meet-pill--male','bbn-meet-pill--female','bbn-meet-pill--list');
+  if(!view.single) pillEl.classList.add('bbn-meet-pill--list');
+  else if(view.sex==='m') pillEl.classList.add('bbn-meet-pill--male');
+  else if(view.sex==='f') pillEl.classList.add('bbn-meet-pill--female');
+  pillEl.innerHTML = view.html;
+
+  pillEl.querySelectorAll('[data-meet-remove]').forEach(btn=>btn.addEventListener('click',()=>{
+    removeMeet(btn.dataset.meetRemove);
+  }));
+  pillEl.querySelector('.bbn-meet-clear')?.addEventListener('click',()=>clearMeet());
+
+  // The arrow on your own marker is only unambiguous with exactly one tracked person.
+  const partner = list.length===1 ? users.find(u=>u.userId===list[0].uid) : null;
   if(partner){ setSelfBearing(getBearing(selfPos.lat,selfPos.lng,partner.lat,partner.lon??partner.lng)); }
   else setSelfBearing(null);
 }
@@ -313,6 +310,10 @@ window.addEventListener('geo:position', e=>{
   }
 });
 
+// Same tab (custom event, also fired when the limit loads) and other tabs (storage event).
+window.addEventListener('bbn:meet-changed', ()=>{
+  if(map && GeoState.pos) updateMeetingMode(GeoState.pos,lastNearbyUsers);
+});
 window.addEventListener('storage', e=>{
   if(e.key==='bbn_meet' && map && GeoState.pos) updateMeetingMode(GeoState.pos,lastNearbyUsers);
 });

@@ -927,6 +927,35 @@ html, body {
 }
 .bbn-meet-close:hover { color: var(--bbn-text); }
 
+/* Several tracked people: list layout, sorted by distance */
+.bbn-meet-pill.bbn-meet-pill--list {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+  border-radius: 1rem;
+  padding: 0.45rem 0.7rem;
+  max-width: 250px;
+  min-width: 170px;
+}
+.bbn-meet-head { display: flex; align-items: center; gap: 0.4rem; }
+.bbn-meet-title { font-weight: 700; color: var(--bbn-text); flex: 1; }
+.bbn-meet-count { font-size: 0.65rem; font-weight: 600; color: var(--bbn-text-muted); }
+.bbn-meet-clear {
+  background: none; border: none; color: var(--bbn-text-muted); cursor: pointer;
+  padding: 0 0 0 0.2rem; font-size: 0.72rem; line-height: 1; flex-shrink: 0; transition: color 0.15s;
+}
+.bbn-meet-clear:hover { color: var(--bbn-text); }
+.bbn-meet-row { display: flex; align-items: center; gap: 0.45rem; }
+.bbn-meet-row .bbn-meet-name { font-weight: 600; }
+.bbn-meet-dot {
+  width: 0.5rem; height: 0.5rem; border-radius: 50%; flex-shrink: 0;
+  background: var(--bbn-text-muted);
+}
+.bbn-meet-row--male .bbn-meet-dot { background: var(--bbn-blue-light); }
+.bbn-meet-row--female .bbn-meet-dot { background: var(--bbn-pink-light); }
+.bbn-meet-row--male .bbn-meet-dist { color: var(--bbn-blue-light); }
+.bbn-meet-row .bbn-meet-dist.bbn-meet-absent { color: var(--bbn-text-muted); }
+
 /* Meet toggle button in favourites list */
 .fav-meet-btn.active { color: var(--bbn-pink-light) !important; }
 
