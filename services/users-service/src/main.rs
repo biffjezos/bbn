@@ -940,6 +940,8 @@ async fn seed_default_settings(db: &Database) {
         ("message_ttl_ms",             14400000, "messages",    "Message TTL (ms)",                 "Time before stored messages are auto-deleted. Default: 4 h.",        false),
         ("message_max_chars",          4096,     "messages",    "Message max length (chars)",       "Maximum length of the E2EE ciphertext string per message.",          false),
         ("http_body_limit_bytes",      65536,    "requests",    "HTTP body limit (bytes)",          "Maximum allowed request body size at the gateway. Requires restart.", true),
+        ("lock_inactivity_secs",       900,      "security",    "Auto-lock: inactivity (s)",        "Seconds without any activity before the encryption key is locked and the unlock dialog appears. Default: 900 (15 min). Allowed: 10-86400.", false),
+        ("lock_hidden_secs",           300,      "security",    "Auto-lock: tab hidden (s)",        "Seconds after the tab or app is hidden (tab switch, screen off) before the encryption key is locked. Default: 300 (5 min). Allowed: 10-86400.", false),
     ];
 
     for (key, value, section, label, description, restart_required) in seeds {
@@ -1026,6 +1028,11 @@ async fn admin_put_setting(
     if body.value < 0 {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "value must be non-negative." }))).into_response();
     }
+    if key.starts_with("lock_") && !(LOCK_SECS_MIN..=LOCK_SECS_MAX).contains(&body.value) {
+        return (StatusCode::BAD_REQUEST, Json(json!({
+            "error": format!("Lock timeouts must be between {LOCK_SECS_MIN} and {LOCK_SECS_MAX} seconds."),
+        }))).into_response();
+    }
     // Only allow updating keys that exist in the collection (reject unknown keys).
     let col = state.db.collection::<Document>("meta_settings");
     let exists = col.find_one(doc! { "key": &key }).await.ok().flatten().is_some();
@@ -1045,6 +1052,20 @@ async fn admin_put_setting(
         }
         Err(e) => { eprintln!("[admin/settings PUT] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
     }
+}
+
+const LOCK_SECS_MIN: i64 = 10;
+const LOCK_SECS_MAX: i64 = 86_400;
+
+/// GET /config/client — the few settings the browser needs, readable without
+/// login (service token only; the gateway exposes it as /api/config/client).
+async fn client_config(
+    _svc: ServiceToken,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let inactivity = read_setting(&state.db, "lock_inactivity_secs", 900).await.clamp(LOCK_SECS_MIN, LOCK_SECS_MAX);
+    let hidden     = read_setting(&state.db, "lock_hidden_secs", 300).await.clamp(LOCK_SECS_MIN, LOCK_SECS_MAX);
+    Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden })).into_response()
 }
 
 /// GET /internal/settings — returns all admin settings as flat JSON (service token auth).
@@ -1857,6 +1878,7 @@ async fn main() {
         .route("/manager/venues",            get(get_manager_venues).post(post_manager_venues))
         .route("/manager/venues/{id}",       put(put_manager_venue).delete(delete_manager_venue))
         .route("/internal/settings",         get(internal_get_settings))
+        .route("/config/client",             get(client_config))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found." }))) })
         .with_state(state);
 

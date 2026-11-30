@@ -4,8 +4,29 @@
 
 const DEBUG = window.location.search.includes('dbg');
 
-const INACTIVITY_LOCK_MS = 3 * 60 * 1000; // 3 minutes
-const HIDE_LOCK_MS = 30 * 1000;           // 30 seconds
+// Defaults, overridden by the admin settings (Admin → Settings → Session & Security)
+// via GET /api/config/client. Used as is if that request fails.
+let INACTIVITY_LOCK_MS = 15 * 60 * 1000; // 15 minutes
+let HIDE_LOCK_MS = 5 * 60 * 1000;        // 5 minutes
+const LOCK_MIN_MS = 10 * 1000;
+const LOCK_MAX_MS = 24 * 60 * 60 * 1000;
+
+function toLockMs(secs, fallbackMs) {
+  const n = Number(secs);
+  return Number.isFinite(n) ? Math.min(LOCK_MAX_MS, Math.max(LOCK_MIN_MS, n * 1000)) : fallbackMs;
+}
+
+async function loadLockConfig() {
+  try {
+    const res = await fetch('/api/config/client', { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return;
+    const d = await res.json();
+    INACTIVITY_LOCK_MS = toLockMs(d.lockInactivitySecs, INACTIVITY_LOCK_MS);
+    HIDE_LOCK_MS = toLockMs(d.lockHiddenSecs, HIDE_LOCK_MS);
+    if (DEBUG) console.log('[Lock] Config loaded:', INACTIVITY_LOCK_MS, HIDE_LOCK_MS);
+  } catch { /* keep the defaults */ }
+}
+loadLockConfig();
 
 let _inactivityTimer = null;
 let _hiddenTimer = null;
@@ -38,6 +59,7 @@ export function lock() {
 // ── Unlock ────────────────────────────────────────────────
 export function unlock() {
   _locked = false;
+  loadLockConfig().then(resetInactivityTimer);
   resetInactivityTimer();
   // Blur focused element before hiding modal — prevents aria-hidden warning
   if (document.activeElement) document.activeElement.blur();
