@@ -6,70 +6,70 @@
 
 ---
 
-**Branch:** `claude/project-orchestrator-setup-sd7v52`
-**Session date:** 2026-07-22
-**Last updated:** 2026-07-22T00:00Z
+**Branch:** `claude/vigilant-bardeen-bqaly9` (everything below is merged into `dev`; last PR: #117)
+**Session date:** 2026-11-30
+**Last updated:** 2026-11-30T22:00Z
 
 ---
 
 ## In Progress
 
-Nothing — committing the orchestrator-mode CLAUDE.md rewrite now.
+Nothing. The first Railway deployment is live and the language work is merged. Waiting for the owner to test the
+deployed app (languages, layout on a phone, saved language across devices) and for native-speaker review of the translations.
 
 ---
 
-## Completed This Session
+## Deployment (Railway) — how it is set up
 
-### CLAUDE.md rewritten for orchestrator mode (no code touched)
-
-Owner decided the session model (Fable 5) acts as project orchestrator and
-delegates work to cheaper models via the Agent tool:
-
-- New **Orchestration** section at the top of CLAUDE.md: routing table
-  (coding → `sonnet` subagents, retrieval/search → `haiku` subagents,
-  planning/review/commits/state files/trivial edits/crypto-and-privacy-critical
-  work → orchestrator inline), briefing requirements (subagents start with zero
-  context — briefs must carry paths, module contracts, and the relevant Known
-  Failure Modes / Never Do rules verbatim), subagent boundaries (no commits, no
-  pushes, no `.claude/` edits, no workflow files, no `docs/`), and a mandatory
-  review-before-staging rule for all subagent diffs.
-- Everything hook-dependent preserved unchanged: session-start protocol,
-  pre-commit checklist, wrap-up, Persistent Files table, compaction rules.
-- Owner rules (Never/Always Do) preserved verbatim, now explicitly binding on
-  subagents too; Known Failure Modes list kept as the source to copy into briefs.
-- Ticket Workflow gained a routing decision step; CHANGELOG friction logging now
-  explicitly covers delegation friction (bad briefs, subagent scope creep).
-
-## Key Decisions Made
-
-- Delegation is the default for coding (sonnet) and retrieval (haiku); the
-  orchestrator never delegates encryption/hashing/auth-timing/privacy-critical
-  work and never commits unreviewed subagent output.
-- Hook contract and owner rules were deliberately kept despite the "full
-  override" permission — the SessionStart/PreCompact/PostToolUse hooks and
-  verify.sh still parse these files, and the Never/Always rules are owner
-  policy, not harness mechanics.
+- **Project** `perfect-unity`, environment `production` (a dev environment, no sensitive data; owner said keys can be revoked).
+  Plan: Hobby. Public URL: https://boom.up.railway.app (server service). The `server` service serves the UI + proxies `/api` and `/ws` to the gateway.
+- **Services** (built from `services/Dockerfile.<name>`, repo root as context, GitHub source `biffjezos/bbn` branch **`dev`**; every merge to `dev` auto-rebuilds all of them — do NOT also trigger `railway redeploy`, that caused duplicate builds):
+  `server` (public), `gateway`, `authority`, `users`, `location`, `messages`, `favourites`, `blocks`, plus `MongoDB` (Railway template, volume resized to 1 GB, region EU West / Amsterdam). `migration-service` was removed: services create their own indexes/seeds at startup.
+- **Infrastructure as code:** `.railway/railway.ts` (named partial `bbn-iac`; deleting a service from the file deletes it on apply). Run from `.railway/` (`npm install` there first): `railway config plan`, then `railway config apply --yes [--confirm-destructive]`. Variables are *managed*: a variable that exists in Railway but not in the file is deleted on apply. Secrets are `preserve()`d in the file and were set with `railway variable set --stdin` (never printed); never put secret values in the repo.
+- **Railway CLI** is not preinstalled: `npm install @railway/cli` in a scratch dir, run it with `RAILWAY_TOKEN=proxy-injected` (the real project token was saved with the credential form for host `backboard.railway.com`, header `Project-Access-Token`; if requests are unauthorized, ask the owner again with `request_credential`). The connection resets now and then: retry. `railway scale` needs an account/workspace token (project token is refused).
+- **Regions:** `config apply` cannot change a service's region (it reports success and nothing changes). The database is pinned to EU West in `railway.ts`. The owner said they would move the 8 app services to Amsterdam by hand and set the workspace *preferred region* to EU West; verify with `railway config plan --json` (`currentGraph` → `multiRegionConfig`). Until then the app services may still run in `iad` (US East).
+- **Admin:** an admin exists (promoted with `ADMIN_BOOTSTRAP_USER_ID`, which the owner then removed). Until an admin exists, only ONE account can register (gate in authority). Tier radii edited in Admin now survive restarts (regular tier currently 1000 m nearby / 1000 m messaging, set by the owner for testing).
+- Network allowlist of this environment includes `boom.up.railway.app` and the Railway API; CDNs (jsdelivr, unpkg) and tile servers are blocked — for browser tests install bootstrap/leaflet from npm and serve them with Playwright `route.fulfill`.
 
 ---
 
-## Blockers / Parked Items
+## Completed This Session (all merged to `dev`)
 
-Carried over (unchanged since 2026-07-02):
-
-- **502/503 + signal timeouts on Railway** — `/api/auth/guest`, `/api/health`, `/api/favourites`. Backend/infra, not frontend-fixable.
-- **`/api/admin/location-config` timeout** — admin settings location section shows "unavailable". Backend.
-- **JWT_SECRET mismatch suspicion** (INFRA-1.4) and **CORS_ORIGINS env var** (INFRA-1.3) — owner actions in Railway still pending.
-- **geo.js:172 browser violation** and **ipwho.org 503** — console noise only, handled with fallbacks.
+- First Railway deployment: IaC file, secrets, MongoDB, health checks, doc `docs/deploy/railway.md` (Config as Code is deprecated, IaC is used).
+- Removed `migration-service`; indexes + default settings now created by authority, users, favourites, blocks, messages, location (db mode).
+- Password change: server verifies the CURRENT password with an OPAQUE login proof (one-time state, per-user lockout, login rate limit at the gateway); fixed the credential-identifier mismatch that made logins fail after a change; re-encrypted key blob is saved with the fresh token; logout afterwards is intentional.
+- Map tile provider configurable (`MAP_TILE_*` env on server, default OpenStreetMap).
+- Messaging UI rewrite (`ui/scripts/lib/messages.js`): thread page, clickable conversation list, encrypted send only (no plain-text fallback), asks for the password when the key is locked.
+- Auto-lock timeouts are admin settings (15 min inactivity / 5 min hidden) via public `GET /api/config/client`.
+- Meeting tracker: several favourites can be tracked (admin setting `meet_max_targets`, default 5); one = compact pill + arrow, several = list pill sorted by distance (`ui/scripts/lib/meet.js`).
+- Service worker: network-first for scripts/styles/i18n (cache-first caused stale scripts after deploys; symptom was an empty "out of range" pill).
+- Authority no longer resets admin-edited tier radii on every start.
+- One-account-until-admin registration gate.
+- **i18n:** `i18n/<lang>/messages.toml` (keys `<page>.<element>.<type>`), languages en, de, th, vi, yue (Cantonese, aliases zh-HK/zh-MO/yue-HK). Server `t(key=…)` in templates, browser `t('…')` / `bbnT('…')`, language from account → cookie `bbn_lang` → Accept-Language → en; dropdown in guest menu + Settings; saved on the account (`language`); ~43 user-facing API errors translated via `ui/scripts/lib/api-errors.js` (internal errors stay English). `cargo test -p server` checks keys/placeholders/HTML tags. See `i18n/README.md`.
 
 ---
 
-## Handoff Notes
+## Open items / ideas (not done)
 
-- This branch touches only `.claude/CLAUDE.md`, `SESSION.md`, and
-  `CHANGELOG.md` — no code, no CI workflows. Safe to merge into `dev`
-  independently.
-- From the next session on, operate in orchestrator mode per the new
-  Orchestration section: route per the table, write self-contained briefs,
-  review every subagent diff before staging.
-- Next session priorities (unchanged): investigate the Railway 502/503
-  timeouts; INFRA-1.3 / INFRA-1.4 owner actions are still open.
+- Native-speaker review of de/th/vi/yue (flagged phrases are listed in PR #117).
+- The meeting pill shows "out of range" for the first few seconds after the map opens (before the first nearby update): proposed label "locating…" until the first update. Not implemented.
+- Move the 8 app services to EU West (owner, dashboard) — see Regions above.
+- Services only see users within the regular-tier nearby radius; tracked people outside it show "out of range".
+- AUDIT.md items INFRA-1.3 (CORS_ORIGINS) and INFRA-1.4 (identical JWT_SECRET) are satisfied by the new deployment (`CORS_ORIGINS=https://boom.up.railway.app`, one shared secret) — close them when verified. PERF-4.1 (gateway rate buckets are in-process) still means: run ONE gateway replica.
+- Reddit promotion postponed by the owner. Before inviting public testers: privacy policy, Impressum, terms, 18+ notice, backups, abuse/reporting.
+
+---
+
+## Test accounts (in the production MongoDB)
+
+- `TestWalker` and `TestMia` are fake test users (also `TestPip`, already deleted). They were kept at the owner's request. Their passwords were only stored in the previous session's scratchpad (`/tmp/.../scratchpad/fake_user*.json`) and are probably LOST. No admin function deletes users. To remove them: delete the two documents (and their favourites/messages) in the Railway MongoDB console, or ask the owner.
+- Technique to run fake users again: headless Chromium (Playwright is preinstalled) on `https://boom.up.railway.app/health`, `import('/scripts/lib/opaque-client.js' | 'crypto.js' | 'api.js')`, register with `BBNCrypto.setup(pw)` + `Api.register(...)` + `Api.saveKeys(...)`, then hold a WebSocket to `/ws/location`: send `{type:'auth', token}` then `{type:'position', lat, lon, accuracy:'gps'}` every 10 s (the location disappears when the socket closes). Favourites/tracking need the owner (`Biff`) to add them back from his side. Fake positions used: Johanniskirchen, Munich (48.1692948, 11.6490740).
+
+---
+
+## Working agreements with the owner
+
+- Ask clarifying questions before big answers (user preference). Confirm before destructive or outward actions (Railway applies that delete things, deleting data, posting anywhere).
+- PR cycle: the owner merges; then says "merge the base branch into the PR's branch without rewriting history, then create a pull request for the newer work" → `git fetch origin dev && git merge --no-edit FETCH_HEAD`, build/test, push, open PR **to `dev`** with the usual summary/test-plan, subscribe to its activity.
+- Orchestrator rules from CLAUDE.md apply: coding/retrieval can go to subagents with self-contained briefs; encryption/auth/privacy-critical work stays inline; review every subagent diff before committing.
+- Practical: build with the shared target dir `CARGO_TARGET_DIR=/tmp/claude-0/target-c`; use the Write tool for large files (a safety check blocks some long shell heredocs and `rm` commands); `sleep` loops over 60 s are blocked, use until-loops.
