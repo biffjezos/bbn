@@ -1545,7 +1545,8 @@ async fn delete_manager_venue(
 // ── POST /users/me/password/start ─────────────────────────────────────────────
 //
 // Server-side OPAQUE registration is stateless — the OPRF mediator only needs
-// the ServerSetup and the credential identifier (userId from JWT).  No in-memory
+// the ServerSetup and the credential identifier (the user's stored emailHash,
+// same as authority-service uses for register/login).  No in-memory
 // session is required between start and finish.
 
 #[derive(Deserialize)]
@@ -1570,10 +1571,30 @@ async fn users_me_password_start(
         Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid registrationRequest." }))).into_response(),
     };
 
+    // The OPAQUE credential identifier must be identical at registration, login
+    // and password change. authority-service uses the stored (peppered)
+    // `emailHash` for register + login, so read the same value here.
+    let oid = match safe_object_id(&claims.sub) {
+        Some(id) => id,
+        None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
+    };
+    let cred_id = match state.db.collection::<Document>("users")
+        .find_one(doc! { "_id": oid })
+        .projection(doc! { "emailHash": 1 })
+        .await
+    {
+        Ok(Some(d)) => match d.get_str("emailHash") {
+            Ok(s)  => s.to_string(),
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
+        },
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e)   => { eprintln!("[users/me/password/start] user lookup: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+    };
+
     let server_reg_start = match ServerRegistration::<DefaultCs>::start(
         &state.opaque_setup,
         reg_request,
-        claims.sub.as_bytes(),
+        cred_id.as_bytes(),
     ) {
         Ok(r)  => r,
         Err(e) => { eprintln!("[users/me/password/start] OPAQUE start: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
