@@ -130,6 +130,42 @@ function setNotice(containerId, text) {
   if (el) el.innerHTML = `<div class="bbn-empty"><p>${escHtml(text)}</p></div>`;
 }
 
+// ── Locked keys ──────────────────────────────────────────
+// Encrypted messages cannot be read while the key is locked (after a restart,
+// a reload in a new session or the auto-lock). Ask for the password once per
+// lock, and keep an Unlock button on screen in case the dialog is dismissed.
+let _autoPrompted = false;
+
+// requireUnlocked() opens a Bootstrap dialog; if that fails (e.g. Bootstrap did not
+// load) the caller must still carry on and show its own message.
+function promptUnlock() {
+  try { return requireUnlocked(); } catch { return false; }
+}
+
+function hasCipher(list) {
+  return list.some(m => { try { return !!JSON.parse(m.text)?.cipher; } catch { return false; } });
+}
+
+async function cryptoReady() {
+  try { await window.BBNCrypto?.ready?.(); } catch { /* worker unavailable */ }
+}
+
+// True when the list has encrypted messages and the key is locked.
+function lockedWithCipher(list) {
+  if (!hasCipher(list) || window.BBNCrypto?.isUnlocked?.()) return false;
+  if (!_autoPrompted) { _autoPrompted = true; promptUnlock(); }
+  return true;
+}
+
+const LOCK_NOTICE_HTML =
+  '<div class="alert alert-warning small d-flex align-items-center gap-2 py-2 mb-2" data-msg-lock-notice>' +
+  '<i class="bi bi-lock-fill"></i><span class="flex-grow-1">Your messages are locked. Unlock them with your password to read them.</span>' +
+  '<button type="button" class="btn btn-sm btn-bbn-primary" data-msg-unlock>Unlock</button></div>';
+
+document.addEventListener('click', e => {
+  if (e.target.closest?.('[data-msg-unlock]')) promptUnlock();
+});
+
 // ── WebSocket ────────────────────────────────────────────
 function msgWsUrl() {
   return location.origin.replace(/^http/, 'ws') + '/ws/messages';
@@ -194,6 +230,7 @@ function connectMsgWS() {
 
 // Messages decrypted as "[encrypted]" while locked are re-rendered after unlock.
 window.addEventListener('bbn:unlocked', () => {
+  _autoPrompted = false;
   if (_lastConvMsgs) handleConversationsUpdate(_lastConvMsgs);
   if (_lastThreadMsgs) handleThreadUpdate(_lastThreadMsgs, _viewUid);
 });
@@ -207,6 +244,8 @@ export async function handleConversationsUpdate(messages) {
   const seq = ++_convSeq;
   const list = Array.isArray(messages) ? messages : [];
   const myId = getMyId();
+  await cryptoReady();
+  const locked = lockedWithCipher(list);
 
   const threads = new Map();
   list.forEach(m => {
@@ -241,7 +280,7 @@ export async function handleConversationsUpdate(messages) {
   }));
 
   if (seq !== _convSeq) return; // a newer update has been rendered meanwhile
-  wrap.innerHTML = rows.join('');
+  wrap.innerHTML = (locked ? LOCK_NOTICE_HTML : '') + rows.join('');
 }
 
 // ── Thread ───────────────────────────────────────────────
@@ -259,13 +298,15 @@ export async function handleThreadUpdate(messages, userId) {
   }
 
   const myId = getMyId();
+  await cryptoReady();
+  const locked = lockedWithCipher(list);
   const items = await Promise.all(list.map(async m => ({ m, text: await messageText(m) })));
   if (seq !== _threadSeq) return;
 
   const wasAtBottom = !wrap.dataset.rendered
     || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80;
 
-  wrap.innerHTML = items.map(({ m, text }) => {
+  wrap.innerHTML = (locked ? LOCK_NOTICE_HTML : '') + items.map(({ m, text }) => {
     const out = m.fromUserId === myId;
     return `<div class="d-flex ${out ? 'justify-content-end' : 'justify-content-start'}">
       <div>
@@ -310,7 +351,7 @@ export function setupThreadUI() {
     showSendError('');
 
     // Never send plain text: an encrypted envelope is required.
-    if (!requireUnlocked()) {
+    if (!promptUnlock()) {
       showSendError('Unlock your messages with your password to send.');
       return;
     }
