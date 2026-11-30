@@ -361,4 +361,6 @@ async function initApp() {
 }
 
 // ------------------ Boot ------------------
-document.addEventListener('DOMContentLoaded', initApp);
+// Modules wait for i18n.js (top-level await), so DOMContentLoaded may already have fired.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initApp);
+else initApp();

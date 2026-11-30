@@ -54,7 +54,7 @@ async function submitBlock() {
 }
 
 // Auto-attach submit handler after DOM is ready
-document.addEventListener('DOMContentLoaded', () => {
+(document.readyState === 'loading' ? (fn) => document.addEventListener('DOMContentLoaded', fn) : (fn) => fn())(() => {
     const confirmBtn = document.getElementById('blockConfirmBtn');
     if (confirmBtn) confirmBtn.addEventListener('click', submitBlock);
 });
