@@ -31,7 +31,8 @@ use common::{
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Document},
-    Client, Database,
+    options::IndexOptions,
+    Client, Database, IndexModel,
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -673,6 +674,30 @@ async fn main() {
         .expect("Failed to connect to MongoDB")
         .database(&cfg.db_name);
     println!("[location] DB connected.");
+
+    // Ensure locations indexes (db store only; idempotent, non-fatal).
+    if cfg.location_store == "db" {
+        let locations = db.collection::<Document>("locations");
+        if let Err(e) = locations.create_index(
+            IndexModel::builder()
+                .keys(doc! { "updatedAt": 1 })
+                .options(IndexOptions::builder().expire_after(cfg.ttl).build())
+                .build(),
+        ).await {
+            eprintln!("[location] updatedAt TTL index: {e}");
+        }
+        if let Err(e) = locations.create_index(
+            IndexModel::builder()
+                .keys(doc! { "shard_key": 1, "updatedAt": -1 })
+                .options(IndexOptions::builder()
+                    .name("shard_key_updatedAt".to_string())
+                    .sparse(true)
+                    .build())
+                .build(),
+        ).await {
+            eprintln!("[location] shard_key index: {e}");
+        }
+    }
 
     // Select backend based on LOCATION_STORE env var.
     let store: Arc<Store> = match cfg.location_store.as_str() {

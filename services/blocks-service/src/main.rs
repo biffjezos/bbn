@@ -21,7 +21,8 @@ use common::{
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, DateTime as BsonDateTime, Document},
-    Client, Database,
+    options::IndexOptions,
+    Client, Database, IndexModel,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -261,6 +262,26 @@ async fn main() {
         .expect("Failed to connect to MongoDB")
         .database(&cfg.db_name);
     println!("[blocks] DB connected.");
+
+    // Ensure blocks indexes (idempotent, non-fatal).
+    {
+        let blocks = db.collection::<Document>("blocks");
+        if let Err(e) = blocks.create_index(
+            IndexModel::builder()
+                .keys(doc! { "blockerUserId": 1, "blockedUserId": 1 })
+                .options(IndexOptions::builder().unique(true).build())
+                .build(),
+        ).await {
+            eprintln!("[blocks] unique block index: {e}");
+        }
+        if let Err(e) = blocks.create_index(
+            IndexModel::builder()
+                .keys(doc! { "blockedUserId": 1 })
+                .build(),
+        ).await {
+            eprintln!("[blocks] blockedUserId index: {e}");
+        }
+    }
 
     let state = AppState { db, jwt_secret: cfg.jwt_secret, service_secret: cfg.service_secret };
 
