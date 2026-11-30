@@ -770,6 +770,7 @@ var SETTING_SECTION_LABELS = {
   rate_limits: 'Rate Limits',
   auth:        'Authentication',
   security:    'Session & Security',
+  meeting:     'Meeting Tracker',
   messages:    'Messages',
   requests:    'Requests',
 };
@@ -778,6 +779,7 @@ var SETTING_SECTION_ICONS = {
   rate_limits: 'bi-speedometer2',
   auth:        'bi-shield-lock',
   security:    'bi-lock',
+  meeting:     'bi-compass',
   messages:    'bi-chat-dots',
   requests:    'bi-arrow-down-up',
 };
@@ -813,7 +815,7 @@ async function renderSettingsTab() {
     sections[s.section].push(s);
   });
 
-  var sectionOrder = ['rate_limits', 'auth', 'security', 'messages', 'requests'];
+  var sectionOrder = ['rate_limits', 'auth', 'security', 'meeting', 'messages', 'requests'];
   Object.keys(sections).forEach(function (k) {
     if (sectionOrder.indexOf(k) === -1) sectionOrder.push(k);
   });
