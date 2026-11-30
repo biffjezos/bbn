@@ -10,7 +10,7 @@ Privacy-by-design location-based instant messaging.
 - **Zero-knowledge key storage** — the user's ECDH private key is encrypted with a key derived from their password (PBKDF2, 200 000 iterations, SHA-256) before being stored on the server. The server holds the encrypted blob; decryption requires the user's password and never happens server-side.
 - **Hashed passwords** — bcrypt with per-user salt. Plain passwords are never stored or logged.
 - **Session lock** — the private key lives only in browser memory. It is wiped after 3 minutes of inactivity or 30 seconds of the tab being hidden. Re-entering the password re-derives the key without a full re-login.
-- **Short-lived data** — messages auto-delete after 4 hours; location data expires after 10 minutes of inactivity. Expiry is enforced in application queries as a primary safety net; MongoDB TTL indexes (applied by the migration service on boot) provide background cleanup at the database level once migrations have been fully applied.
+- **Short-lived data** — messages auto-delete after 4 hours; location data expires after 10 minutes of inactivity. Expiry is enforced in application queries as a primary safety net; MongoDB TTL indexes (created by each service at startup) provide background cleanup at the database level.
 - **Guest sessions** — any visitor gets an anonymous 15-minute JWT (UUID-identified, no account required) that allows seeing the map and nearby users.
 - **Registered sessions** — 7-day JWT. Email and password required. Unlocks messaging, favourites, and blocking.
 - **Tier-based access control** — `guest`, `regular`, `premium`, `developer`. Tiers define nearby and messaging radii. Tier definitions are stored in the database and manageable through the admin UI without redeployment.
@@ -20,7 +20,6 @@ Privacy-by-design location-based instant messaging.
 - **Admin UI** — user search, tier and role changes, tier CRUD. Accessible to `admin`-role accounts only.
 - **Admin bootstrap** — first admin account is promoted via a one-time `ADMIN_BOOTSTRAP_USER_ID` environment variable set at boot. Subsequent promotions go through the admin UI. Raw database edits to role or tier fields have no effect without a `tokenVersion` bump.
 - **Separate inter-service secret** — user JWTs and inter-service tokens are signed with independent secrets (`JWT_SECRET` and `SERVICE_SECRET`). A compromised user secret cannot be used to forge service requests.
-- **Database migrations** — an idempotent migration runner applies schema changes on every boot before traffic is accepted.
 - **IP geolocation fallback** — if the browser denies location access, the frontend tries a shuffled list of free IP geolocation services and shows an "approximate location" indicator on the map pin.
 
 ---
@@ -74,7 +73,7 @@ All services are written in Rust (Axum 0.8, Tokio, MongoDB driver 3). They are d
 
 #### gateway
 
-Entry point for all client traffic. Routes HTTP requests to downstream services, injects `X-Service-Token` on every proxied request, enforces per-IP rate limits (login, register, guest, general API), handles WebSocket connections for live location and messaging, and runs database migrations on boot.
+Entry point for all client traffic. Routes HTTP requests to downstream services, injects `X-Service-Token` on every proxied request, enforces per-IP rate limits (login, register, guest, general API), handles WebSocket connections for live location and messaging.
 
 #### auth-service
 
@@ -104,13 +103,9 @@ Block and unblock with mandatory reason enum. Blocked-user status is checked in 
 
 DB-stored tier definitions with admin CRUD. Serves tier info and radius lookups to other services. In-memory cache (5-minute TTL) with static fallback if the collection is empty.
 
-#### migration-service
-
-Applies idempotent database migrations in order on every gateway boot. Tracks applied migrations in a `_migrations` collection. Runs before the gateway opens to traffic.
-
 ### Persistence
 
-MongoDB. Collections: `users`, `locations`, `messages`, `favourites`, `blocks`, `notifications`, `tiers`, `sessions`, `_migrations`.
+MongoDB. Collections: `users`, `locations`, `messages`, `favourites`, `blocks`, `notifications`, `tiers`, `sessions`.
 
 ---
 

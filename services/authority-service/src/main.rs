@@ -182,6 +182,28 @@ async fn main() {
         }
     }
 
+    // Indexes this service's handlers rely on (previously created by the
+    // removed migration-service). Idempotent; failures are logged, not fatal.
+    {
+        use mongodb::bson::Document;
+        let uniq = |keys: Document, name: Option<&str>, sparse: bool| {
+            let mut o = IndexOptions::builder().unique(true).sparse(sparse).build();
+            o.name = name.map(String::from);
+            IndexModel::builder().keys(keys).options(o).build()
+        };
+        let wanted: [(&str, IndexModel); 4] = [
+            ("users", uniq(doc! { "emailHash": 1 }, Some("emailHash_1"), true)),
+            ("sessions", uniq(doc! { "guestId": 1 }, None, false)),
+            ("meta_tiers", uniq(doc! { "name": 1 }, None, false)),
+            ("meta_features", uniq(doc! { "name": 1 }, None, false)),
+        ];
+        for (coll, idx) in wanted {
+            if let Err(e) = db.collection::<Document>(coll).create_index(idx).await {
+                eprintln!("[authority] {coll} index: {e}");
+            }
+        }
+    }
+
     if let Some(ref uid) = cfg.admin_bootstrap_user_id {
         bootstrap_admin(&db, uid).await;
     }

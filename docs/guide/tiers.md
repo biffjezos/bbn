@@ -1,6 +1,6 @@
 # Tiers
 
-*[← Favourites](favourites.md) · [Migrations →](migrations.md)*
+*[← Favourites](favourites.md)*
 
 ---
 
@@ -41,4 +41,4 @@ The tiers system is a placeholder for a proper **Attribute-Based Access Control 
 
 ---
 
-*[← Favourites](favourites.md) · [Migrations →](migrations.md)*
+*[← Favourites](favourites.md)*

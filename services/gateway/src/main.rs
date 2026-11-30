@@ -10,7 +10,6 @@
 //   MSG_SERVICE_URL       + MSG_SERVICE_ALLOWED_HOST
 //   FAV_SERVICE_URL       + FAV_SERVICE_ALLOWED_HOST
 //   BLOCKS_SERVICE_URL    + BLOCKS_SERVICE_ALLOWED_HOST
-//   MIGRATION_SERVICE_URL + MIGRATION_SERVICE_ALLOWED_HOST
 // ============================================================
 
 mod guards;
@@ -70,7 +69,6 @@ struct Config {
     msg_url:        String,
     fav_url:        String,
     blocks_url:     String,
-    migration_url:  String,
 }
 
 impl Config {
@@ -82,7 +80,6 @@ impl Config {
             "MSG_SERVICE_URL",       "MSG_SERVICE_ALLOWED_HOST",
             "FAV_SERVICE_URL",       "FAV_SERVICE_ALLOWED_HOST",
             "BLOCKS_SERVICE_URL",    "BLOCKS_SERVICE_ALLOWED_HOST",
-            "MIGRATION_SERVICE_URL", "MIGRATION_SERVICE_ALLOWED_HOST",
             "JWT_SECRET", "SERVICE_SECRET", "CORS_ORIGINS",
         ];
         let missing: Vec<_> = required.iter().filter(|k| env::var(k).is_err()).collect();
@@ -101,7 +98,6 @@ impl Config {
             msg_url:       parse_service_url(&env::var("MSG_SERVICE_URL").unwrap(),       "MSG_SERVICE_URL",       &env::var("MSG_SERVICE_ALLOWED_HOST").unwrap())?,
             fav_url:       parse_service_url(&env::var("FAV_SERVICE_URL").unwrap(),       "FAV_SERVICE_URL",       &env::var("FAV_SERVICE_ALLOWED_HOST").unwrap())?,
             blocks_url:    parse_service_url(&env::var("BLOCKS_SERVICE_URL").unwrap(),    "BLOCKS_SERVICE_URL",    &env::var("BLOCKS_SERVICE_ALLOWED_HOST").unwrap())?,
-            migration_url: parse_service_url(&env::var("MIGRATION_SERVICE_URL").unwrap(), "MIGRATION_SERVICE_URL", &env::var("MIGRATION_SERVICE_ALLOWED_HOST").unwrap())?,
         })
     }
 }
@@ -119,8 +115,6 @@ pub struct AppState {
     pub msg_url:         String,
     pub fav_url:         String,
     pub blocks_url:      String,
-    #[allow(dead_code)]
-    pub migration_url:   String,
     pub http:            reqwest::Client,
     pub svc_token_cache: Arc<ServiceTokenCache>,
     pub lim_login:       LiveLimiter,
@@ -149,20 +143,6 @@ async fn main() {
         .build()
         .expect("HTTP client");
 
-    println!("[gateway] Calling migration service…");
-    match http
-        .post(format!("{}/migrate/run", cfg.migration_url))
-        .header("X-Service-Token", svc_cache.get("gateway", &cfg.service_secret).await.unwrap_or_default())
-        .send().await
-    {
-        Ok(r) => match r.json::<serde_json::Value>().await {
-            Ok(d) if d["ok"].as_bool() == Some(true) => println!("[gateway] Migrations done. Applied: {}", d["applied"]),
-            Ok(d) => eprintln!("[gateway] Migration service reported failure: {}", d["error"]),
-            Err(e) => eprintln!("[gateway] Could not parse migration response: {e}"),
-        },
-        Err(e) => eprintln!("[gateway] Could not reach migration service: {e}"),
-    }
-
     // Load initial rate-limit config + body limit from admin_settings
     let mut body_limit_bytes: usize = 65536;
     if let Ok(svc_tok) = svc_cache.get("gateway", &cfg.service_secret).await {
@@ -187,7 +167,6 @@ async fn main() {
         msg_url:         cfg.msg_url,
         fav_url:         cfg.fav_url,
         blocks_url:      cfg.blocks_url,
-        migration_url:   cfg.migration_url,
         http,
         svc_token_cache: svc_cache,
         lim_login:    live_lim(10,  Duration::from_secs(900)),

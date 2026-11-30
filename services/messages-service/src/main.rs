@@ -28,7 +28,8 @@ use common::{
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, DateTime as BsonDateTime, Document},
-    Client, Database,
+    options::IndexOptions,
+    Client, Database, IndexModel,
 };
 use reqwest::Url;
 use serde::Deserialize;
@@ -673,6 +674,16 @@ async fn main() {
         .expect("Failed to connect to MongoDB")
         .database(&cfg.db_name);
     println!("[messages] DB connected.");
+
+    // Ensure messages TTL index on expiresAt (idempotent, non-fatal).
+    if let Err(e) = db.collection::<Document>("messages").create_index(
+        IndexModel::builder()
+            .keys(doc! { "expiresAt": 1 })
+            .options(IndexOptions::builder().expire_after(Duration::from_secs(0)).build())
+            .build(),
+    ).await {
+        eprintln!("[messages] expiresAt TTL index: {e}");
+    }
 
     let initial_settings = load_msg_settings(&db).await;
     let settings         = Arc::new(RwLock::new(initial_settings));

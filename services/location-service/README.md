@@ -5,7 +5,7 @@ Stores and expires location documents, serves nearby-user queries filtered by ti
 Supports two storage backends selected at startup via `LOCATION_STORE`:
 
 - **`memory`** (default) — in-process sharded store; zero latency, survives only while the process is running. **Single-replica only.** Locations are lost on restart; clients re-publish within `LOCATION_TTL_SECS`.
-- **`db`** — MongoDB-backed; survives restarts, safe for multiple replicas reading/writing the same collection. Slightly higher latency (one DB round-trip per write, one per query). Requires migration `007_shard_index` (applied automatically by migration-service on boot).
+- **`db`** — MongoDB-backed; survives restarts, safe for multiple replicas reading/writing the same collection. Slightly higher latency (one DB round-trip per write, one per query). The shard index is created at startup in this mode.
 
 ## Required Environment Variables
 

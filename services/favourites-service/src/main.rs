@@ -767,6 +767,16 @@ async fn main() {
         .database(&cfg.db_name);
     println!("[favourites] DB connected.");
 
+    // Ensure unique (ownerUserId, favouriteUserId) index on favourites (idempotent, non-fatal).
+    if let Err(e) = db.collection::<Document>("favourites").create_index(
+        IndexModel::builder()
+            .keys(doc! { "ownerUserId": 1, "favouriteUserId": 1 })
+            .options(IndexOptions::builder().unique(true).build())
+            .build(),
+    ).await {
+        eprintln!("[favourites] favourites index: {e}");
+    }
+
     // Ensure notifications TTL index (auto-expire after 30 days)
     let ttl_index = IndexModel::builder()
         .keys(doc! { "createdAt": 1 })
