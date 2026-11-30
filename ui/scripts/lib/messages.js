@@ -4,6 +4,8 @@
 // ============================================================
 
 import { Api } from './api.js';
+import { requireUnlocked } from './lock.js';
+import { promptBlock } from './blocks.js';
 
 const _pubKeyCache = {};
 const _CACHE_TTL_MS = 5 * 60 * 1000;
@@ -12,6 +14,15 @@ let _msgWs = null;
 let _wsRetry = 1000;
 let _wsRetryTmr = null;
 let _threadInitialized = false;
+let _viewUid = null;          // thread being viewed (thread page only)
+let _lastConvMsgs = null;     // last frames, re-rendered after unlock
+let _lastThreadMsgs = null;
+let _lastSentText = '';
+let _convSeq = 0;             // guards against out-of-order async renders
+let _threadSeq = 0;
+const MAX_LEN = 144;
+const _profileCache = new Map();
+const PROFILE_TTL_MS = 60 * 1000;
 
 // ── Utilities ─────────────────────────────────────────────
 export function escHtml(str) {
@@ -88,6 +99,37 @@ export async function decryptFrom(payload, senderId, recipientId) {
   }
 }
 
+// ── Helpers ──────────────────────────────────────────────
+function qs(name) {
+  return new URLSearchParams(location.search).get(name) || '';
+}
+
+// Profile lookup that never throws: one unavailable profile must not stop a
+// whole list from rendering.
+async function getProfileSafe(userId) {
+  const hit = _profileCache.get(userId);
+  if (hit && hit.exp > Date.now()) return hit.value;
+  let value = null;
+  try { value = await Api.getProfile(userId); } catch { /* unknown/blocked user */ }
+  _profileCache.set(userId, { value, exp: Date.now() + PROFILE_TTL_MS });
+  return value;
+}
+
+// Decrypts when the payload is an encrypted envelope, otherwise returns the text as is.
+async function messageText(m) {
+  const text = m.text;
+  try {
+    const payload = JSON.parse(text);
+    if (payload && payload.cipher) return await decryptFrom(payload, m.fromUserId, m.toUserId);
+  } catch { /* not JSON: plain text */ }
+  return text;
+}
+
+function setNotice(containerId, text) {
+  const el = document.getElementById(containerId);
+  if (el) el.innerHTML = `<div class="bbn-empty"><p>${escHtml(text)}</p></div>`;
+}
+
 // ── WebSocket ────────────────────────────────────────────
 function msgWsUrl() {
   return location.origin.replace(/^http/, 'ws') + '/ws/messages';
@@ -96,105 +138,145 @@ function msgWsUrl() {
 function wsSend(obj) {
   if (_msgWs?.readyState === WebSocket.OPEN) {
     _msgWs.send(JSON.stringify(obj));
+    return true;
   }
+  return false;
+}
+
+function showSendError(text) {
+  const el = document.getElementById('sendError');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('d-none', !text);
 }
 
 function connectMsgWS() {
   if (!isRegistered()) return;
+  if (_msgWs && (_msgWs.readyState === WebSocket.OPEN || _msgWs.readyState === WebSocket.CONNECTING)) return;
+  clearTimeout(_wsRetryTmr);
 
-  _msgWs = new WebSocket(msgWsUrl());
+  const ws = new WebSocket(msgWsUrl());
+  _msgWs = ws;
 
-  _msgWs.onopen = () => {
+  ws.onopen = () => {
     _wsRetry = 1000;
-    wsSend({ type: 'auth', token: window.Auth.getToken() });
+    ws.send(JSON.stringify({ type: 'auth', token: window.Auth.getToken() }));
+    // The gateway only pushes a thread after it is told which one is open.
+    if (_viewUid) ws.send(JSON.stringify({ type: 'view', userId: _viewUid }));
   };
 
-  _msgWs.onmessage = async e => {
-    const msg = JSON.parse(e.data);
+  ws.onmessage = e => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
 
-    if (msg.type === 'conversations') {
-      handleConversationsUpdate(msg.messages);
-    }
-
-    if (msg.type === 'thread') {
-      handleThreadUpdate(msg.messages);
+    if (msg.type === 'conversations') handleConversationsUpdate(msg.messages);
+    else if (msg.type === 'thread') handleThreadUpdate(msg.messages, msg.userId);
+    else if (msg.type === 'send:error') {
+      showSendError(msg.error || 'Failed to send message.');
+      const input = document.getElementById('msgInput');
+      if (input && !input.value) { input.value = _lastSentText; input.dispatchEvent(new Event('input')); }
     }
   };
 
-  _msgWs.onclose = () => {
-    _msgWs = null;
+  ws.onclose = ev => {
+    if (_msgWs === ws) _msgWs = null;
+    // 4001 = invalid/expired token, 4003 = registered account required: retrying cannot help.
+    if (ev.code === 4001 || ev.code === 4003) {
+      const msg = ev.code === 4003 ? 'A registered account is required.' : 'Your session has expired. Please log in again.';
+      if (document.querySelector('#convListWrap .bbn-loading')) setNotice('convListWrap', msg);
+      if (document.querySelector('#threadMsgs .bbn-loading')) setNotice('threadMsgs', msg);
+      return;
+    }
     _wsRetryTmr = setTimeout(connectMsgWS, _wsRetry);
     _wsRetry = Math.min(_wsRetry * 2, 30000);
   };
 }
 
+// Messages decrypted as "[encrypted]" while locked are re-rendered after unlock.
+window.addEventListener('bbn:unlocked', () => {
+  if (_lastConvMsgs) handleConversationsUpdate(_lastConvMsgs);
+  if (_lastThreadMsgs) handleThreadUpdate(_lastThreadMsgs, _viewUid);
+});
+
 // ── Conversations ────────────────────────────────────────
 export async function handleConversationsUpdate(messages) {
+  _lastConvMsgs = messages;
   const wrap = document.getElementById('convListWrap');
   if (!wrap) return;
 
+  const seq = ++_convSeq;
+  const list = Array.isArray(messages) ? messages : [];
   const myId = getMyId();
 
-  const threads = {};
-
-  messages.forEach(m => {
+  const threads = new Map();
+  list.forEach(m => {
     const partner = m.fromUserId === myId ? m.toUserId : m.fromUserId;
-
-    if (!threads[partner] || new Date(m.sentAt) > new Date(threads[partner].sentAt)) {
-      threads[partner] = m;
-    }
+    const cur = threads.get(partner);
+    if (!cur || new Date(m.sentAt) > new Date(cur.sentAt)) threads.set(partner, m);
   });
 
-  if (Object.keys(threads).length === 0) {
+  if (threads.size === 0) {
     wrap.innerHTML = '<div class="bbn-empty"><p>No conversations yet.</p></div>';
     return;
   }
 
-  wrap.innerHTML = await Promise.all(
-    Object.entries(threads).map(async ([uid, m]) => {
-      const profile = await Api.getProfile(uid);
-
-      let text = m.text;
-
-      try {
-        const payload = JSON.parse(text);
-        if (payload.cipher) {
-          text = await decryptFrom(payload, m.fromUserId, m.toUserId);
-        }
-      } catch {}
-
-      return `
-        <div class="conv-item">
-          <div>${escHtml(profile.nickname || uid)}</div>
-          <div>${escHtml(text)}</div>
-          <div>${timeAgo(m.sentAt)}</div>
+  const sorted = [...threads.entries()].sort((a, b) => new Date(b[1].sentAt) - new Date(a[1].sentAt));
+  const rows = await Promise.all(sorted.map(async ([uid, m]) => {
+    const [profile, text] = await Promise.all([getProfileSafe(uid), messageText(m)]);
+    const nick = profile?.nickname || 'Unknown user';
+    const isVenue = profile?.accountType === 'venue';
+    const avatarCls = isVenue ? 'unknown' : sexClass(profile?.sex);
+    const avatar = isVenue ? '<i class="bi bi-house-fill"></i>' : sexEmoji(profile?.sex);
+    const href = `/messages/thread/?uid=${encodeURIComponent(uid)}&name=${encodeURIComponent(nick)}`;
+    const preview = (m.fromUserId === myId ? 'You: ' : '') + text;
+    return `
+      <a class="conv-item" href="${href}">
+        <div class="conv-avatar ${avatarCls}">${avatar}</div>
+        <div class="conv-body">
+          <div class="conv-name">${escHtml(nick)}</div>
+          <div class="conv-preview">${escHtml(preview)}</div>
         </div>
-      `;
-    })
-  ).then(arr => arr.join(''));
+        <div class="conv-meta">${timeAgo(m.sentAt)}</div>
+      </a>`;
+  }));
+
+  if (seq !== _convSeq) return; // a newer update has been rendered meanwhile
+  wrap.innerHTML = rows.join('');
 }
 
 // ── Thread ───────────────────────────────────────────────
-export async function handleThreadUpdate(messages) {
-  const wrap = document.getElementById('threadWrap');
+export async function handleThreadUpdate(messages, userId) {
+  if (userId && _viewUid && userId !== _viewUid) return; // frame for another thread
+  _lastThreadMsgs = messages;
+  const wrap = document.getElementById('threadMsgs');
   if (!wrap) return;
 
-  wrap.innerHTML = await Promise.all(
-    messages.map(async m => {
-      let text = m.text;
+  const seq = ++_threadSeq;
+  const list = Array.isArray(messages) ? messages : [];
+  if (list.length === 0) {
+    wrap.innerHTML = '<div class="bbn-empty"><p>No messages yet. Say hello.</p></div>';
+    return;
+  }
 
-      try {
-        const payload = JSON.parse(text);
-        if (payload.cipher) {
-          text = await decryptFrom(payload, m.fromUserId, m.toUserId);
-        }
-      } catch {}
+  const myId = getMyId();
+  const items = await Promise.all(list.map(async m => ({ m, text: await messageText(m) })));
+  if (seq !== _threadSeq) return;
 
-      return `<div class="msg">${escHtml(text)}</div>`;
-    })
-  ).then(arr => arr.join(''));
+  const wasAtBottom = !wrap.dataset.rendered
+    || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80;
 
-  wrap.scrollTop = wrap.scrollHeight;
+  wrap.innerHTML = items.map(({ m, text }) => {
+    const out = m.fromUserId === myId;
+    return `<div class="d-flex ${out ? 'justify-content-end' : 'justify-content-start'}">
+      <div>
+        <div class="message-bubble ${out ? 'outgoing' : 'incoming'} px-3 py-2">${escHtml(text)}</div>
+        <div class="message-expiry small mt-1">${timeAgo(m.sentAt)}</div>
+      </div>
+    </div>`;
+  }).join('');
+  wrap.dataset.rendered = '1';
+
+  if (wasAtBottom) wrap.scrollTop = wrap.scrollHeight;
 }
 
 // ── Renderers ────────────────────────────────────────────
@@ -203,50 +285,94 @@ export function renderConversationList() {
   if (el) el.innerHTML = loadingHtml();
 }
 
+// Only the messages area: the surrounding thread page (header, compose box)
+// belongs to the page template and must stay intact.
 export function renderThread() {
-  const el = document.getElementById('threadWrap');
-  if (el) el.innerHTML = loadingHtml();
+  const el = document.getElementById('threadMsgs');
+  if (el) el.innerHTML = loadingHtml('Loading messages…');
 }
 
 // ── Thread UI ────────────────────────────────────────────
 export function setupThreadUI() {
   const input = document.getElementById('msgInput');
   const btn = document.getElementById('sendBtn');
-
   if (!input || !btn) return;
 
-  btn.onclick = async () => {
+  const uid = qs('uid');
+  const counter = document.getElementById('charCount');
+  const updateCounter = () => { if (counter) counter.textContent = String(MAX_LEN - input.value.length); };
+  input.addEventListener('input', updateCounter);
+  updateCounter();
+
+  async function send() {
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || !uid) return;
+    showSendError('');
 
-    const params = new URLSearchParams(location.search);
-    const uid = params.get('uid');
-
-    let payload = text;
-
+    // Never send plain text: an encrypted envelope is required.
+    if (!requireUnlocked()) {
+      showSendError('Unlock your messages with your password to send.');
+      return;
+    }
+    let payload;
     try {
       const enc = await window.BBNCrypto.encryptMessage(text, await getPublicKey(uid));
       payload = JSON.stringify({ cipher: enc });
-    } catch {}
+    } catch {
+      showSendError('Could not encrypt the message. The recipient may not have set up messaging yet.');
+      return;
+    }
 
-    wsSend({
-      type: 'send',
-      toUserId: uid,
-      text: payload
-    });
-
+    if (!wsSend({ type: 'send', toUserId: uid, text: payload })) {
+      showSendError('Not connected. Reconnecting — please try again in a moment.');
+      return;
+    }
+    _lastSentText = text;
     input.value = '';
-  };
+    updateCounter();
+  }
+
+  btn.onclick = send;
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+  });
+}
+
+async function setupThreadHeader() {
+  const uid = qs('uid');
+  const nameEl = document.getElementById('threadDisplayName');
+  const initialName = qs('name');
+  if (nameEl && initialName) nameEl.textContent = initialName;
+
+  const blockBtn = document.getElementById('threadBlockBtn');
+  if (blockBtn && uid) {
+    blockBtn.addEventListener('click', () => promptBlock(uid, nameEl?.textContent || initialName));
+    document.addEventListener('bbn:user-blocked', () => { location.href = '/messages/'; }, { once: true });
+  }
+
+  if (uid) {
+    const profile = await getProfileSafe(uid);
+    if (profile?.nickname && nameEl) nameEl.textContent = profile.nickname;
+  }
 }
 
 // ── Init ────────────────────────────────────────────────
 export function initMessagesPage({ thread = false, convList = false } = {}) {
+  if (!isRegistered()) {
+    if (convList) setNotice('convListWrap', 'Log in to see your conversations.');
+    if (thread) setNotice('threadMsgs', 'Log in to see this conversation.');
+    return;
+  }
+
   if (convList) renderConversationList();
 
   if (thread) {
     _threadInitialized = true;
+    _viewUid = qs('uid') || null;
+    if (!_viewUid) { setNotice('threadMsgs', 'No conversation selected.'); return; }
     renderThread();
     setupThreadUI();
+    setupThreadHeader();
   }
 
   connectMsgWS();
