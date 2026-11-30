@@ -3,6 +3,7 @@
 // ============================================================
 
 import { Api } from './api.js';
+import { adoptSavedLanguage, currentLanguageForAccount } from './i18n.js';
 
 const STORAGE_TOKEN_KEY = 'bbn_token';
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
@@ -164,6 +165,12 @@ export const Auth = (() => {
             stopCountdown();
             localStorage.removeItem(STORAGE_GUEST_EXP);
             Auth.onLogin?.({ nickname: _nickname, sex: _sex });
+            // Take over the language saved on the account; an account without one keeps the current.
+            try {
+                const me = await Api.getMe();
+                if (me?.language) adoptSavedLanguage(me.language);
+                else await Api.updateMe({ language: currentLanguageForAccount() });
+            } catch { /* language is a convenience, never block the login */ }
             return data;
         },
 
@@ -193,6 +200,8 @@ export const Auth = (() => {
             }
 
             Auth.onLogin?.({ nickname: _nickname, sex: _sex });
+            // A new account starts with the language that is active now.
+            try { await Api.updateMe({ language: currentLanguageForAccount() }); } catch { /* best effort */ }
             return data;
         },
 

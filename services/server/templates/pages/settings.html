@@ -31,6 +31,18 @@
       <div id="appLimitsFields"></div>
     </div>
 
+    <!-- Language -->
+    {% if languages | length > 1 %}
+    <div class="mb-5" style="max-width:400px">
+      <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">{{ t(key="settings.language.heading") }}</h2>
+      <select class="form-select" id="settingsLangSelect" data-lang-select aria-label="{{ t(key='settings.language.heading') }}">
+        {% for l in languages %}<option value="{{ l.code }}"{% if l.code == lang %} selected{% endif %}>{{ l.name }}</option>
+        {% endfor %}
+      </select>
+      <div class="form-text">{{ t(key="settings.language.hint") }}</div>
+    </div>
+    {% endif %}
+
     <!-- Preferences (user-editable, stored locally) -->
     <div id="preferencesWrap" class="mb-5" style="display:none">
       <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">Preferences</h2>

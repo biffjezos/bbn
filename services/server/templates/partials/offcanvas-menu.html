@@ -23,6 +23,16 @@
         data-bs-toggle="modal" data-bs-target="#loginModal" data-bs-dismiss="offcanvas">
         <i class="bi bi-box-arrow-in-right me-2"></i>Log In
       </button>
+
+      {% if languages | length > 1 %}
+      <div class="mt-4">
+        <label class="form-label small text-muted-bb" for="menuLangSelect">{{ t(key="menu.language.label") }}</label>
+        <select class="form-select form-select-sm" id="menuLangSelect" data-lang-select>
+          {% for l in languages %}<option value="{{ l.code }}"{% if l.code == lang %} selected{% endif %}>{{ l.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
     </div>
 
     <!-- ── REGISTERED USER STATE ────────────────────────── -->

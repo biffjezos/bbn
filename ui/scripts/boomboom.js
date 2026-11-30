@@ -12,6 +12,7 @@ import { initDebugConsole } from './lib/debug.js';
 import { renderFavourites, initSearchBar } from './lib/favourites.js';
 import { GeoState, initGeo, pushLocation, connectLocWS, closeLocWS } from './lib/geo.js';
 import { initUnlockButton, wireAuthHooks } from './lib/lock.js';
+import { initLanguageSelects } from './lib/i18n.js';
 import { BbnPrefs } from './lib/prefs.js';
 import { MapModule } from './lib/map.js';
 import * as Messages from './lib/messages.js';
@@ -289,6 +290,7 @@ async function initApp() {
   initSearchBar();
   PWAInstall.init();
   initUnlockButton();
+  initLanguageSelects();
   warmUpBackend();
 
   // Auth wiring — must come before Auth.init() so hooks are set before auth completes

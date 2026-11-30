@@ -1,0 +1,19 @@
+# English messages. One message per line: <page>.<element>.<type> = "text"
+# See i18n/README.md for the key convention and how to add a language.
+
+meta.language.name = "English"
+
+# Page titles (browser tab). The site name is appended by the page layout.
+donate.page.title       = "Support bOOmbOOm.NOW!"
+profile_view.page.title = "Profile"
+messages.page.title     = "Conversations"
+thread.page.title       = "Message Thread"
+profile.page.title      = "My Profile"
+favourites.page.title   = "Favourites"
+settings.page.title     = "Settings"
+admin.page.title        = "Admin"
+
+# Language switcher
+menu.language.label       = "Language"
+settings.language.heading = "Language"
+settings.language.hint    = "Applies to this device and to your account."
