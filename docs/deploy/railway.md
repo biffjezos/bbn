@@ -25,9 +25,12 @@ All backends ─► MongoDB (one shared database, `boomboom`)
 3. Connect the GitHub repo to Railway (GitHub App installed for `biffjezos/bbn`), otherwise the
    `github()` sources cannot be deployed.
 
-## 2. Create the secrets (Project → Settings → Shared Variables)
+## 2. Create the secrets
 
-The IaC file references these as shared variables and never contains their values. Create them **before** applying:
+`railway.ts` marks these as `preserve()`: it never contains their values and keeps whatever Railway holds.
+After the first apply, set each one on every service that needs it (see section 4), e.g.
+`echo "$VALUE" | railway variable set JWT_SECRET --stdin --service gateway --skip-deploys`.
+(Shared-variable references are not used.) Values:
 
 | Shared variable | Value |
 |---|---|
@@ -37,7 +40,7 @@ The IaC file references these as shared variables and never contains their value
 | `OPAQUE_SERVER_SETUP` | see below |
 
 `OPAQUE_SERVER_SETUP`: generate it once locally. With the variable unset, `authority-service` prints a fresh
-`OPAQUE_SERVER_SETUP=<base64>` line and exits before touching the database; paste that value into the shared variable.
+`OPAQUE_SERVER_SETUP=<base64>` line and exits before touching the database; use that value for `OPAQUE_SERVER_SETUP` on `authority` and `users`.
 (An empty or invalid value makes the service panic instead of generating one.)
 
 ```bash
@@ -92,6 +95,8 @@ All values below come from reading the code; secrets are the only blanks.
 ## Caveats
 
 - **Private networking & IPv4**: services bind `0.0.0.0`. Legacy IPv6-only Railway environments would need `[::]`.
+- **Plan limits**: the Railway free plan cannot provision 10 resources (apply fails with "Free plan resource provision limit exceeded"); a paid plan is required.
+- **Partial**: `railway.ts` exports `partial = "bbn-iac"`, so it only manages what it declares and will not delete services created by hand.
 - **Branch**: services deploy from `dev` (change `BRANCH` in `railway.ts`).
 - **IaC beta**: the `railway` SDK's IaC API is marked beta; the file was evaluated locally but has not yet been
   planned against a real project. Read `railway config plan` carefully before applying.

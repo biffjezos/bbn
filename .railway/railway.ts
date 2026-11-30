@@ -1,7 +1,10 @@
 // Railway Infrastructure as Code — whole project in one file.
 // Plan:  railway config plan     Apply:  railway config apply
 // See docs/deploy/railway.md for the first-deploy walkthrough.
-import { defineRailway, github, mongo, project, service } from "railway/iac";
+import { defineRailway, github, mongo, preserve, project, service } from "railway/iac";
+
+// Named partial: this file only manages what it declares (leaves other services alone).
+export const partial = "bbn-iac";
 
 const REPO = "biffjezos/bbn";
 const BRANCH = "dev";
@@ -26,14 +29,15 @@ type Name = keyof typeof PORT;
 const internal = (n: Name) => `http://${n}.railway.internal:${PORT[n]}`;
 const host = (n: Name) => `${n}.railway.internal`;
 
-export default defineRailway((ctx) => {
+export default defineRailway(() => {
   const db = mongo("MongoDB");
 
-  // Secrets live in Project → Shared Variables (create them first, see docs).
-  const JWT_SECRET = ctx.shared.JWT_SECRET;
-  const SERVICE_SECRET = ctx.shared.SERVICE_SECRET;
-  const EMAIL_PEPPER = ctx.shared.EMAIL_PEPPER;
-  const OPAQUE_SERVER_SETUP = ctx.shared.OPAQUE_SERVER_SETUP;
+  // Secrets are never stored in this file: preserve() keeps whatever value
+  // Railway already holds. Set them with `railway variable set --stdin`.
+  const JWT_SECRET = preserve();
+  const SERVICE_SECRET = preserve();
+  const EMAIL_PEPPER = preserve();
+  const OPAQUE_SERVER_SETUP = preserve();
 
   const svc = <E extends Record<string, any>>(n: Name, env: E) =>
     service(n, {
