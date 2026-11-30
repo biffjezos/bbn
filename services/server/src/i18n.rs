@@ -498,6 +498,8 @@ mod coverage {
                 flatten("", &v, &mut m);
                 for (k, text) in m {
                     match en.get(&k) {
+                        // language-specific settings that English does not need
+                        None if k == "meta.language.aliases" => {}
                         None => problems.push(format!("{code}: unknown key {k}")),
                         Some(base) if placeholders(base) != placeholders(&text) =>
                             problems.push(format!("{code}: {k} has other {{placeholders}} than English")),

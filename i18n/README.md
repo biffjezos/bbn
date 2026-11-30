@@ -28,6 +28,8 @@ favourites.limit.notice    = "You can track up to {max} people at once."
   - type: `title`, `heading`, `label`, `button`, `tooltip`, `placeholder`, `text`, `hint`, `error`, `notice`, `option`,
     `aria`, `confirm`, `status`
 - `{name}` marks a value filled in by the app: keep it exactly, you may move it within the sentence.
+- `meta.language.aliases = "zh-hk, zh-mo"` (optional, only where needed): other browser language tags that should select this
+  language, e.g. Cantonese for Hong Kong browsers that send `zh-HK`.
 - Some messages contain a little HTML (for example a coloured part of a heading, `<span class="accent-pink">…</span>`):
   keep the tags, translate the words. The key `meta.language.name` is the language's own name in the language switcher
   ("Deutsch", "Français", "ไทย").
