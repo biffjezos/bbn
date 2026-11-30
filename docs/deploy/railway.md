@@ -1,0 +1,101 @@
+# Railway first deployment (Infrastructure as Code)
+
+The whole Railway project is defined in [`.railway/railway.ts`](../../.railway/railway.ts):
+**MongoDB** plus 9 Rust services built from `services/Dockerfile.<name>` (repo root as build context).
+Only `server` is public; everything else uses the private network (`<name>.railway.internal`).
+
+> Config as Code (`railway.json`/`railway.toml`) is deprecated, so this repo uses IaC instead.
+> Docs: <https://docs.railway.com/infrastructure-as-code>
+
+```
+Browser ─► server ─► gateway ─► authority / users / location / messages / favourites / blocks / migration
+                                   (location, messages, favourites also call each other + authority)
+All backends ─► MongoDB (one shared database, `boomboom`)
+```
+
+## 1. One-time prerequisites
+
+1. Railway CLI **5.42.1+** (`railway --version`), Node 22+.
+2. Create an empty Railway project in the dashboard, then from the repo root:
+   ```bash
+   railway login
+   railway link          # pick the project + environment
+   cd .railway && npm install && cd ..
+   ```
+3. Connect the GitHub repo to Railway (GitHub App installed for `biffjezos/bbn`), otherwise the
+   `github()` sources cannot be deployed.
+
+## 2. Create the secrets (Project → Settings → Shared Variables)
+
+The IaC file references these as shared variables and never contains their values. Create them **before** applying:
+
+| Shared variable | Value |
+|---|---|
+| `JWT_SECRET` | `openssl rand -hex 32` (must be identical everywhere) |
+| `SERVICE_SECRET` | `openssl rand -hex 32` |
+| `EMAIL_PEPPER` | `openssl rand -hex 32` (hex, >= 32 bytes) |
+| `OPAQUE_SERVER_SETUP` | see below |
+
+`OPAQUE_SERVER_SETUP`: generate it once locally. With the variable unset, `authority-service` prints a fresh
+`OPAQUE_SERVER_SETUP=<base64>` line and exits before touching the database; paste that value into the shared variable.
+(An empty or invalid value makes the service panic instead of generating one.)
+
+```bash
+cd services
+JWT_SECRET=x SERVICE_SECRET=x MONGO_URI=x EMAIL_PEPPER=x cargo run -p authority-service
+```
+
+> Never rotate `EMAIL_PEPPER` or `OPAQUE_SERVER_SETUP` once users exist.
+
+## 3. Plan and apply
+
+```bash
+railway config plan     # preview; secret values are redacted
+railway config apply    # asks for confirmation
+```
+
+Then in the dashboard: `server` → **Settings → Networking → Generate Domain** (or attach `boom.up.railway.app`).
+Keep every other service private (no public domain).
+
+Deploy order does not matter much, but `migration` should be healthy before `gateway` boots
+(the gateway calls it on startup and only logs if it fails — indexes would then be missing; redeploy `gateway`).
+
+## 4. What the file sets
+
+All values below come from reading the code; secrets are the only blanks.
+
+| Service | Port | Mandatory vars (besides `PORT`) | Optional vars |
+|---|---|---|---|
+| migration | 3099 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` (default `boomboom`) |
+| authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_BOOTSTRAP_USER_ID` |
+| users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD=1` |
+| blocks | 8086 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` |
+| favourites | 8085 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` | `DB_NAME` |
+| location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
+| messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
+| gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks, migration | `RUST_LOG` |
+| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR` |
+
+- `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
+- `ADMIN_BOOTSTRAP_USER_ID` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty
+  `ASSET_VERSION` and the server would use `""` instead of falling back to the git SHA. To use
+  `ADMIN_BOOTSTRAP_USER_ID`, add it to the `authority` env in `railway.ts` (and remove it after the first boot).
+- `MONGO_URI` is a typed reference to the Railway MongoDB's `MONGO_URL`.
+- `CORS_ORIGINS` is `https://boom.up.railway.app`; change `PUBLIC_ORIGIN` in `railway.ts` if the domain differs.
+
+## 5. Verify
+
+1. Each service's *Deployments* tab shows a passing `/health` check.
+2. `migration` logs show migrations applied (`_migrations` collection exists).
+3. Open the `server` domain; guest login should work.
+
+## Caveats
+
+- **Private networking & IPv4**: services bind `0.0.0.0`. Legacy IPv6-only Railway environments would need `[::]`.
+- **Branch**: services deploy from `dev` (change `BRANCH` in `railway.ts`).
+- **IaC beta**: the `railway` SDK's IaC API is marked beta; the file was evaluated locally but has not yet been
+  planned against a real project. Read `railway config plan` carefully before applying.
+- `LOCATION_STORE=memory` loses live locations on restart; `db` persists them.
+- `migration` exposes `/migrate/reset` (clears collections) — never give it a public domain.
+- Gateway rate-limit buckets are in-process: run a single gateway replica (AUDIT PERF-4.1).
+- Older READMEs mention `ALLOWED_ORIGINS`, `AUTH_SERVICE_URL`, `TIERS_SERVICE_*`, `MIGRATE_PORT`: stale, unused.
