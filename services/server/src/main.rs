@@ -14,6 +14,11 @@
 //   STATIC_DIR    — path to static assets (default ./static)
 //   TEMPLATES_DIR — path to Tera templates dir (default ./templates)
 //   ASSET_VERSION — cache-bust string injected into template asset hrefs
+//   MAP_TILE_URL         — Leaflet tile URL template, https only
+//                          (default https://tile.openstreetmap.org/{z}/{x}/{y}.png)
+//   MAP_TILE_ATTRIBUTION — attribution HTML shown on the map (default: OpenStreetMap)
+//   MAP_TILE_MAX_ZOOM    — max zoom of the tile provider (default 19)
+//   MAP_TILE_DARK_FILTER — "1" darkens the tiles with a CSS filter (default off)
 // ============================================================
 
 mod guards;
@@ -75,12 +80,48 @@ pub struct AppState {
     pub tera:          Tera,
     pub asset_version: String,
     pub jwt_secret:    String,
+    pub map: MapConfig,
+}
+
+/// Map tile settings exposed to the browser via <meta> tags in base.html.
+#[derive(Clone)]
+pub struct MapConfig {
+    pub tile_url:     String,
+    pub attribution:  String,
+    pub max_zoom:     u8,
+    pub dark_filter:  bool,
+}
+
+const DEFAULT_TILE_URL: &str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const DEFAULT_TILE_ATTR: &str =
+    "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors";
+
+impl MapConfig {
+    fn from_env() -> Self {
+        let url = env::var("MAP_TILE_URL").unwrap_or_else(|_| DEFAULT_TILE_URL.into());
+        let tile_url = if url.starts_with("https://") {
+            url
+        } else {
+            tracing::warn!("MAP_TILE_URL must start with https:// — using the default tile URL");
+            DEFAULT_TILE_URL.to_string()
+        };
+        MapConfig {
+            tile_url,
+            attribution: env::var("MAP_TILE_ATTRIBUTION").unwrap_or_else(|_| DEFAULT_TILE_ATTR.into()),
+            max_zoom: env::var("MAP_TILE_MAX_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(19),
+            dark_filter: env::var("MAP_TILE_DARK_FILTER").map(|v| v == "1").unwrap_or(false),
+        }
+    }
 }
 
 // ── Template rendering ────────────────────────────────────────
 
 fn render(state: &AppState, template: &str, mut ctx: Context, auth: AuthContext) -> Response {
     ctx.insert("asset_version",  &state.asset_version);
+    ctx.insert("map_tile_url",   &state.map.tile_url);
+    ctx.insert("map_tile_attr",  &state.map.attribution);
+    ctx.insert("map_max_zoom",   &state.map.max_zoom);
+    ctx.insert("map_dark_filter", &state.map.dark_filter);
     ctx.insert("is_logged_in",   &auth.is_logged_in);
     ctx.insert("nickname",       &auth.nickname);
     ctx.insert("tier",           &auth.tier);
@@ -264,6 +305,7 @@ async fn main() {
         tera,
         asset_version,
         jwt_secret,
+        map: MapConfig::from_env(),
     });
 
     // ── Routes ───────────────────────────────────────────

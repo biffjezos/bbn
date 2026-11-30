@@ -980,3 +980,8 @@ html, body {
   box-shadow: 0 0 0 3px var(--bbn-blue-dim) !important;
 }
 /* bbn-search--female reuses the existing pink focus from .form-control:focus */
+
+/* Optional dark look for light tile providers (env MAP_TILE_DARK_FILTER=1) */
+.leaflet-tile-pane.bbn-tiles-dark {
+  filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+}
