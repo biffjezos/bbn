@@ -942,20 +942,24 @@ async fn seed_default_settings(db: &Database) {
         ("http_body_limit_bytes",      65536,    "requests",    "HTTP body limit (bytes)",          "Maximum allowed request body size at the gateway. Requires restart.", true),
         ("lock_inactivity_secs",       900,      "security",    "Auto-lock: inactivity (s)",        "Seconds without any activity before the encryption key is locked and the unlock dialog appears. Default: 900 (15 min). Allowed: 10-86400.", false),
         ("lock_hidden_secs",           300,      "security",    "Auto-lock: tab hidden (s)",        "Seconds after the tab or app is hidden (tab switch, screen off) before the encryption key is locked. Default: 300 (5 min). Allowed: 10-86400.", false),
-        ("meet_max_targets",           5,        "meeting",     "Meeting tracker: max people",      "How many favourites a user can track at once with the compass (distance pill on the map). Default: 5. Allowed: 1-50.", false),
+        ("meet_max_targets",           5,        "meeting",     "Max tracked people per user",      "Upper limit of favourites a user can track at once with the compass (distance pill on the map). It is only a maximum: users track nobody until they choose to, and one person is enough to use the tracker. Default: 5. Allowed: 1-50.", false),
     ];
 
     for (key, value, section, label, description, restart_required) in seeds {
         if let Err(e) = col.update_one(
             doc! { "key": *key },
-            doc! { "$setOnInsert": doc! {
-                "key":             *key,
-                "value":           *value,
-                "section":         *section,
-                "label":           *label,
-                "description":     *description,
-                "restartRequired": *restart_required,
-            }},
+            // The value is only written when the setting is first created, so values
+            // edited by an admin are never touched. Section, label, description and
+            // the restart flag follow the code, so wording changes reach existing databases.
+            doc! {
+                "$setOnInsert": doc! { "key": *key, "value": *value },
+                "$set": doc! {
+                    "section":         *section,
+                    "label":           *label,
+                    "description":     *description,
+                    "restartRequired": *restart_required,
+                },
+            },
         )
         .upsert(true)
         .await {
