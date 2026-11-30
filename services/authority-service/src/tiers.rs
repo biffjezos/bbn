@@ -534,9 +534,13 @@ pub async fn seed_tiers(db: &Database) {
     let mut seeded = 0u32;
     for &(name, label, cls, rank, nearby, msg) in seeds {
         let msg_bson = msg.map_or(mongodb::bson::Bson::Null, |v| v.into());
+        // Defaults are applied only when a tier is first created: radii edited by an
+        // admin must survive restarts and redeploys.
         let update = doc! {
-            "$set": { "nearbyRadiusM": nearby, "messageRadiusM": msg_bson },
-            "$setOnInsert": { "name": name, "label": label, "cls": cls, "rank": rank, "createdAt": now },
+            "$setOnInsert": {
+                "name": name, "label": label, "cls": cls, "rank": rank, "createdAt": now,
+                "nearbyRadiusM": nearby, "messageRadiusM": msg_bson,
+            },
         };
         match col.update_one(doc! { "name": name }, update).upsert(true).await {
             Ok(r) if r.upserted_id.is_some() => seeded += 1,
@@ -545,7 +549,7 @@ pub async fn seed_tiers(db: &Database) {
         }
     }
     if seeded > 0 { println!("[authority] Seeded {seeded} tier(s)."); }
-    else          { println!("[authority] Tier radii synced."); }
+    else          { println!("[authority] Tiers present; admin-edited radii left unchanged."); }
 }
 
 // ── Router ────────────────────────────────────────────────────────────────────
