@@ -5,7 +5,9 @@
 // ============================================================
 
 use std::env;
-use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use axum::{
     extract::{FromRef, Path, Query, State},
@@ -26,7 +28,10 @@ use mongodb::{
     options::{IndexOptions, ReturnDocument},
     Client, Database, IndexModel,
 };
-use opaque_ke::{CipherSuite, ServerRegistration, ServerSetup};
+use opaque_ke::{
+    CipherSuite, CredentialFinalization, CredentialRequest, ServerLogin, ServerLoginParameters,
+    ServerRegistration, ServerSetup,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -43,10 +48,6 @@ impl CipherSuite for DefaultCs {
 }
 
 // ── Config ────────────────────────────────────────────────────────────────────
-
-fn is_valid_email_hash(h: &str) -> bool {
-    h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())
-}
 
 struct Config {
     port:                   u16,
@@ -88,6 +89,8 @@ struct AppState {
     opaque_setup:       Arc<ServerSetup<DefaultCs>>,
     /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
     user_jwt_ttl_secs:  Arc<RwLock<u64>>,
+    /// In-flight password-change proofs + failed-attempt counters (single instance).
+    pw_change:          Arc<Mutex<PwChangeState>>,
 }
 
 impl FromRef<AppState> for JwtSecret {
@@ -1542,16 +1545,45 @@ async fn delete_manager_venue(
     Json(json!({ "ok": true })).into_response()
 }
 
-// ── POST /users/me/password/start ─────────────────────────────────────────────
+// ── POST /users/me/password/start + /finish ──────────────────────────────────
 //
-// Server-side OPAQUE registration is stateless — the OPRF mediator only needs
-// the ServerSetup and the credential identifier (userId from JWT).  No in-memory
-// session is required between start and finish.
+// Changing the password requires proof of the CURRENT password, verified here
+// with an OPAQUE login (never the password itself):
+//   start : client sends a login request for the old password and a
+//           registration request for the new one. The server answers both.
+//   finish: client sends the login finalization (the proof) and the new
+//           registration upload. The new record is stored ONLY if the proof
+//           verifies.
+// The OPAQUE credential identifier is the user's stored (peppered) `emailHash`,
+// identical to what authority-service uses for register and login.
+
+const PW_SESSION_TTL:  Duration = Duration::from_secs(120);
+const PW_FAIL_WINDOW:  Duration = Duration::from_secs(900);
+const PW_MAX_FAILURES: u32      = 5;
+
+struct PwSession {
+    user_id: String,
+    login:   ServerLogin<DefaultCs>,
+    created: Instant,
+}
+
+#[derive(Default)]
+struct PwChangeState {
+    sessions: HashMap<String, PwSession>,
+    /// user id → (failed proofs in the current window, window start)
+    fails:    HashMap<String, (u32, Instant)>,
+}
+
+fn pw_err(status: StatusCode, msg: &str) -> axum::response::Response {
+    (status, Json(json!({ "error": msg }))).into_response()
+}
 
 #[derive(Deserialize)]
 struct PwChangeStartBody {
     #[serde(rename = "registrationRequest")]
-    registration_request: String, // base64-encoded RegistrationRequest
+    registration_request: String, // base64 RegistrationRequest (new password)
+    #[serde(rename = "credentialRequest")]
+    credential_request:   String, // base64 CredentialRequest (current password)
 }
 
 async fn users_me_password_start(
@@ -1560,37 +1592,107 @@ async fn users_me_password_start(
     State(state): State<AppState>,
     Json(body): Json<PwChangeStartBody>,
 ) -> impl IntoResponse {
-    let req_bytes = match B64.decode(&body.registration_request) {
+    let reg_bytes = match B64.decode(&body.registration_request) {
         Ok(b)  => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid registrationRequest encoding." }))).into_response(),
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid registrationRequest encoding."),
     };
-
-    let reg_request = match opaque_ke::RegistrationRequest::<DefaultCs>::deserialize(&req_bytes) {
+    let reg_request = match opaque_ke::RegistrationRequest::<DefaultCs>::deserialize(&reg_bytes) {
         Ok(r)  => r,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid registrationRequest." }))).into_response(),
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid registrationRequest."),
+    };
+    let cred_bytes = match B64.decode(&body.credential_request) {
+        Ok(b)  => b,
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid credentialRequest encoding."),
+    };
+    let cred_request = match CredentialRequest::<DefaultCs>::deserialize(&cred_bytes) {
+        Ok(r)  => r,
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid credentialRequest."),
     };
 
-    let server_reg_start = match ServerRegistration::<DefaultCs>::start(
-        &state.opaque_setup,
-        reg_request,
-        claims.sub.as_bytes(),
+    let oid = match safe_object_id(&claims.sub) {
+        Some(id) => id,
+        None     => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    };
+
+    // Per-user lockout after repeated failed proofs.
+    {
+        let mut st = state.pw_change.lock().unwrap();
+        if let Some((n, since)) = st.fails.get(&claims.sub).copied() {
+            if since.elapsed() >= PW_FAIL_WINDOW {
+                st.fails.remove(&claims.sub);
+            } else if n >= PW_MAX_FAILURES {
+                return pw_err(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again later.");
+            }
+        }
+    }
+
+    // Load the stored credential identifier and OPAQUE record.
+    let (cred_id, record_bytes) = match state.db.collection::<Document>("users")
+        .find_one(doc! { "_id": oid })
+        .projection(doc! { "emailHash": 1, "opaqueRecord": 1 })
+        .await
+    {
+        Ok(Some(d)) => {
+            let id  = d.get_str("emailHash").ok().map(str::to_string);
+            let rec = match d.get("opaqueRecord") {
+                Some(mongodb::bson::Bson::Binary(b)) => Some(b.bytes.clone()),
+                _ => None,
+            };
+            match (id, rec) {
+                (Some(i), Some(r)) => (i, r),
+                _ => return pw_err(StatusCode::BAD_REQUEST, "Password change is not available for this account."),
+            }
+        }
+        Ok(None) => return pw_err(StatusCode::NOT_FOUND, "User not found."),
+        Err(e)   => { eprintln!("[users/me/password/start] user lookup: {e}"); return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."); }
+    };
+    let password_file = match ServerRegistration::<DefaultCs>::deserialize(&record_bytes) {
+        Ok(f)  => f,
+        Err(_) => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    };
+
+    let mut rng = rand::rngs::OsRng;
+    let login = match ServerLogin::<DefaultCs>::start(
+        &mut rng, &state.opaque_setup, Some(password_file), cred_request,
+        cred_id.as_bytes(), ServerLoginParameters::default(),
     ) {
         Ok(r)  => r,
-        Err(e) => { eprintln!("[users/me/password/start] OPAQUE start: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Err(e) => { eprintln!("[users/me/password/start] OPAQUE login start: {e}"); return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."); }
+    };
+    let reg = match ServerRegistration::<DefaultCs>::start(&state.opaque_setup, reg_request, cred_id.as_bytes()) {
+        Ok(r)  => r,
+        Err(e) => { eprintln!("[users/me/password/start] OPAQUE reg start: {e}"); return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."); }
     };
 
-    let response_b64 = B64.encode(server_reg_start.message.serialize());
-    Json(json!({ "registrationResponse": response_b64 })).into_response()
-}
+    let state_token = {
+        use rand::RngCore;
+        let mut b = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut b);
+        b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+    };
+    {
+        let mut st = state.pw_change.lock().unwrap();
+        st.sessions.retain(|_, v| v.created.elapsed() < PW_SESSION_TTL);
+        st.sessions.insert(state_token.clone(), PwSession {
+            user_id: claims.sub.clone(), login: login.state, created: Instant::now(),
+        });
+    }
 
-// ── POST /users/me/password/finish ────────────────────────────────────────────
+    Json(json!({
+        "credentialResponse":   B64.encode(login.message.serialize()),
+        "registrationResponse": B64.encode(reg.message.serialize()),
+        "stateToken":           state_token,
+    })).into_response()
+}
 
 #[derive(Deserialize)]
 struct PwChangeFinishBody {
+    #[serde(rename = "stateToken")]
+    state_token:             String,
+    #[serde(rename = "credentialFinalization")]
+    credential_finalization: String, // base64 proof of the current password
     #[serde(rename = "registrationUpload")]
-    registration_upload: String, // base64-encoded RegistrationUpload
-    #[serde(rename = "emailHash")]
-    email_hash:         Option<String>, // optional: update emailHash alongside password
+    registration_upload:     String, // base64 RegistrationUpload (new password)
 }
 
 async fn users_me_password_finish(
@@ -1601,44 +1703,62 @@ async fn users_me_password_finish(
 ) -> impl IntoResponse {
     let upload_bytes = match B64.decode(&body.registration_upload) {
         Ok(b)  => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid registrationUpload encoding." }))).into_response(),
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid registrationUpload encoding."),
     };
-
     let upload = match opaque_ke::RegistrationUpload::<DefaultCs>::deserialize(&upload_bytes) {
         Ok(u)  => u,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid registrationUpload." }))).into_response(),
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid registrationUpload."),
+    };
+    let fin_bytes = match B64.decode(&body.credential_finalization) {
+        Ok(b)  => b,
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid credentialFinalization encoding."),
+    };
+    let finalization = match CredentialFinalization::<DefaultCs>::deserialize(&fin_bytes) {
+        Ok(f)  => f,
+        Err(_) => return pw_err(StatusCode::BAD_REQUEST, "Invalid credentialFinalization."),
     };
 
-    let password_file = ServerRegistration::<DefaultCs>::finish(upload);
+    // One-time session, bound to the authenticated user.
+    let session = {
+        let mut st = state.pw_change.lock().unwrap();
+        st.sessions.retain(|_, v| v.created.elapsed() < PW_SESSION_TTL);
+        match st.sessions.remove(&body.state_token) {
+            Some(s) if s.user_id == claims.sub => s,
+            _ => return pw_err(StatusCode::BAD_REQUEST, "Password change session expired or not found."),
+        }
+    };
 
-    let record_bytes = password_file.serialize().to_vec();
-    let opaque_record = Binary { subtype: BinarySubtype::Generic, bytes: record_bytes };
+    // Verify the proof of the current password BEFORE touching the record.
+    if session.login.finish(finalization, ServerLoginParameters::default()).is_err() {
+        let mut st = state.pw_change.lock().unwrap();
+        let e = st.fails.entry(claims.sub.clone()).or_insert((0, Instant::now()));
+        if e.1.elapsed() >= PW_FAIL_WINDOW { *e = (0, Instant::now()); }
+        e.0 += 1;
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Current password is incorrect.", "code": "INVALID_CURRENT_PASSWORD" })),
+        ).into_response();
+    }
+    state.pw_change.lock().unwrap().fails.remove(&claims.sub);
+
+    let password_file = ServerRegistration::<DefaultCs>::finish(upload);
+    let opaque_record = Binary { subtype: BinarySubtype::Generic, bytes: password_file.serialize().to_vec() };
 
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
+        None     => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
     };
 
-    // Build update — always update opaqueRecord + bump tokenVersion
-    let mut set_doc = doc! { "opaqueRecord": opaque_record };
-
-    // Optional email hash update (must be valid 64-char hex)
-    if let Some(ref eh) = body.email_hash {
-        if !is_valid_email_hash(eh) {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
-        }
-        set_doc.insert("emailHash", eh.as_str());
-    }
-
+    // Update the record and bump tokenVersion (invalidates all existing sessions).
     if let Err(e) = state.db.collection::<Document>("users")
         .update_one(
             doc! { "_id": oid },
-            doc! { "$set": set_doc, "$inc": { "tokenVersion": 1 } },
+            doc! { "$set": { "opaqueRecord": opaque_record }, "$inc": { "tokenVersion": 1 } },
         )
         .await
     {
         eprintln!("[users/me/password/finish] DB update: {e}");
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.");
     }
 
     // Return a fresh JWT with the new tokenVersion
@@ -1648,14 +1768,14 @@ async fn users_me_password_finish(
         .await
     {
         Ok(Some(u)) => u,
-        Ok(None)    => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
-        Err(e)      => { eprintln!("[users/me/password/finish] re-fetch: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(None)    => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+        Err(e)      => { eprintln!("[users/me/password/finish] re-fetch: {e}"); return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."); }
     };
 
     let ttl = *state.user_jwt_ttl_secs.read().unwrap();
     match make_token(&updated, &state.jwt_secret, ttl) {
         Ok(token) => Json(json!({ "ok": true, "token": token })).into_response(),
-        Err(e)    => { eprintln!("[users/me/password/finish] token: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Err(e)    => { eprintln!("[users/me/password/finish] token: {e}"); pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.") }
     }
 }
 
@@ -1697,6 +1817,7 @@ async fn main() {
         service_secret:     cfg.service_secret,
         opaque_setup,
         user_jwt_ttl_secs,
+        pw_change:          Arc::new(Mutex::new(PwChangeState::default())),
     };
 
     // Background task: refresh JWT TTL from admin_settings every 60 s.

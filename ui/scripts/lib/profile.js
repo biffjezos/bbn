@@ -233,19 +233,28 @@ async function renderMyProfile() {
         if (window.BBNCrypto) {
           const keys = await Api.getMyKeys();
           if (keys.encryptedPrivateKey) {
-            newEncBlob   = await window.BBNCrypto.reencrypt(curr, nw, keys.encryptedPrivateKey);
+            try {
+              newEncBlob = await window.BBNCrypto.reencrypt(curr, nw, keys.encryptedPrivateKey);
+            } catch {
+              // WebCrypto throws an error with an empty message on a wrong password.
+              throw new Error('Current password is incorrect.');
+            }
             newPublicKey = keys.publicKey;
           }
         }
-        await Api.changePassword({ password: nw });
-        if (newPublicKey && newEncBlob) await Api.saveKeys(newPublicKey, newEncBlob);
+        // Server verifies the current password, then returns a fresh token
+        // (the old one is revoked by the tokenVersion bump).
+        const res = await Api.changePassword({ currentPassword: curr, password: nw });
+        if (newPublicKey && newEncBlob) await Api.saveKeys(newPublicKey, newEncBlob, res.token);
         alertEl.className = 'alert alert-success';
-        alertEl.textContent = 'Password updated.';
+        alertEl.textContent = 'Password updated. Please log in again.';
         alertEl.classList.remove('d-none');
         ['currentPw', 'newPw', 'confirmPw'].forEach(id => { document.getElementById(id).value = ''; });
+        // Logging out after a password change is intentional.
+        setTimeout(() => window.Auth?.logout?.(), 1500);
       } catch (err) {
         alertEl.className = 'alert alert-danger';
-        alertEl.textContent = err.message;
+        alertEl.textContent = err.message || 'Could not update the password. Please try again.';
         alertEl.classList.remove('d-none');
       }
     });

@@ -131,11 +131,11 @@ pub async fn users_put_preferences(State(s): State<AppState>, headers: HeaderMap
     verified_proxy(&s, &headers, Method::PUT, format!("{}/users/me/preferences", s.user_url), Some(body), None).await
 }
 pub async fn users_pw_change_start(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
-    if !check_lim(&s.lim_api, real_ip(&headers)) { return rate_limited(); }
+    if !check_lim(&s.lim_login, real_ip(&headers)) { return rate_limited(); }
     verified_proxy(&s, &headers, Method::POST, format!("{}/users/me/password/start", s.user_url), Some(body), None).await
 }
 pub async fn users_pw_change_finish(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
-    if !check_lim(&s.lim_api, real_ip(&headers)) { return rate_limited(); }
+    if !check_lim(&s.lim_login, real_ip(&headers)) { return rate_limited(); }
     verified_proxy(&s, &headers, Method::POST, format!("{}/users/me/password/finish", s.user_url), Some(body), None).await
 }
 pub async fn users_search(State(s): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> impl IntoResponse {
