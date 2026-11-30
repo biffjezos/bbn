@@ -50,9 +50,12 @@ export default defineRailway(() => {
         healthcheckTimeout: 120,
         restartPolicyType: "ON_FAILURE",
         restartPolicyMaxRetries: 5,
-        region: REGION,
       },
       env: { PORT: String(PORT[n]), ...env },
+      // Declares the intended region. NOTE: `config apply` does not currently change a
+      // service's region (beta). Set it in the dashboard (Service → Settings → Deploy →
+      // Region) or with `railway scale --service <name> eu-west=1 us-east=0`.
+      replicas: { [REGION]: 1 },
     });
 
   const mongoEnv = {
