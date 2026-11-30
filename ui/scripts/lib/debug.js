@@ -31,7 +31,7 @@ export function initDebugConsole() {
     console.error(`Promise rejected: ${e.reason}`);
   });
 
-  document.addEventListener('DOMContentLoaded', () => {
+  (document.readyState === 'loading' ? (fn) => document.addEventListener('DOMContentLoaded', fn) : (fn) => fn())(() => {
     const div = document.createElement('div');
     div.innerHTML = `
       <div id="dbgBox" style="position:fixed;bottom:0;left:0;right:0;max-height:40vh;background:#000;color:#0f0;font-size:11px;font-family:monospace;z-index:99999;overflow-y:auto;border-top:2px solid #0f0;padding:4px">

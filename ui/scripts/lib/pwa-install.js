@@ -33,7 +33,7 @@ export const PWAInstall = (() => {
       if (sec) sec.style.display = 'none';
     });
 
-    document.addEventListener('DOMContentLoaded', () => {
+    (document.readyState === 'loading' ? (fn) => document.addEventListener('DOMContentLoaded', fn) : (fn) => fn())(() => {
       if (_isIOS) {
         const hint = document.getElementById('iosInstallHint');
         if (hint) hint.style.display = '';
