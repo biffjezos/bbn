@@ -2,6 +2,8 @@
 // bOOmbOOm.NOW! — API Client (module version)
 // ============================================================
 
+import { t } from './i18n.js';
+
 const DEBUG = true;
 const API_BASE = '/api';
 
@@ -105,7 +107,7 @@ export const Api = {
         try {
             proof = await opaque.loginFinish(currentPassword, startRes.credentialResponse);
         } catch {
-            throw new Error('Current password is incorrect.');
+            throw new Error(t('auth.current_password_wrong.error'));
         }
         const registrationUpload = await opaque.registerFinish(password, startRes.registrationResponse);
         return apiFetch('/users/me/password/finish', {

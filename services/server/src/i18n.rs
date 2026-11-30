@@ -295,3 +295,161 @@ mod tests {
         assert_eq!(out["login.submit.button"], "Log in");
     }
 }
+
+// Coverage: every key used in a template or script must exist in i18n/en, and
+// all keys must follow <page>.<element>.<type> (lower-case, digits, underscores).
+#[cfg(test)]
+mod coverage {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn repo(rel: &str) -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join(rel) }
+
+    fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() { walk(&p, ext, out); }
+            else if p.extension().is_some_and(|x| x == ext) { out.push(p); }
+        }
+    }
+
+    fn valid_key(k: &str) -> bool {
+        let parts: Vec<&str> = k.split('.').collect();
+        parts.len() >= 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+    }
+
+    /// Text after each `needle`, up to the next quote of the same kind that opened the key.
+    fn keys_after(text: &str, needle: &str, require_boundary: bool, out: &mut Vec<String>) {
+        let mut from = 0;
+        while let Some(i) = text[from..].find(needle) {
+            let at = from + i;
+            from = at + needle.len();
+            if require_boundary {
+                let prev = text[..at].chars().next_back();
+                if prev.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.') { continue; }
+            }
+            let rest = &text[from..];
+            let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+            if let Some(end) = rest[1..].find(q) { out.push(rest[1..1 + end].to_string()); }
+        }
+    }
+
+    fn used_in_templates() -> Vec<(String, String)> {
+        let mut files = Vec::new();
+        walk(&repo("templates"), "html", &mut files);
+        let mut used = Vec::new();
+        for f in files {
+            let text = std::fs::read_to_string(&f).unwrap();
+            let mut keys = Vec::new();
+            for needle in ["t(key=", "t(key =", "t( key="] { keys_after(&text, needle, true, &mut keys); }
+            for k in keys { used.push((k, f.display().to_string())); }
+        }
+        used
+    }
+
+    fn used_in_scripts() -> Vec<(String, String)> {
+        let mut files = Vec::new();
+        walk(&repo("../../ui/scripts"), "js", &mut files);
+        let mut used = Vec::new();
+        for f in files {
+            let name = f.display().to_string();
+            if name.ends_with("lib/i18n.js") || name.contains("opaque-client") { continue; }
+            let text = std::fs::read_to_string(&f).unwrap();
+            let mut keys = Vec::new();
+            for needle in ["t(", "bbnT("] { keys_after(&text, needle, true, &mut keys); }
+            for k in keys { used.push((k, name.clone())); }
+        }
+        used
+    }
+
+    fn load_en_files() -> Vec<(String, Messages)> {
+        let mut files = Vec::new();
+        walk(&repo("../../i18n/en"), "toml", &mut files);
+        files.sort();
+        files.into_iter().map(|f| {
+            let v: toml::Value = std::fs::read_to_string(&f).unwrap().parse().unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let mut m = Messages::new();
+            flatten("", &v, &mut m);
+            (f.display().to_string(), m)
+        }).collect()
+    }
+
+    #[test]
+    fn every_used_key_exists_in_english() {
+        let en: Messages = load_en_files().into_iter().flat_map(|(_, m)| m).collect();
+        let mut missing: Vec<String> = Vec::new();
+        for (k, file) in used_in_templates().into_iter().chain(used_in_scripts()) {
+            // keys that are built at run time (t('a.' + x)) end up here without a closing quote: skipped
+            if !valid_key(&k) { missing.push(format!("{k}  (invalid key format, in {file})")); continue; }
+            if !en.contains_key(&k) { missing.push(format!("{k}  (in {file})")); }
+        }
+        missing.sort(); missing.dedup();
+        assert!(missing.is_empty(), "keys used but not defined in i18n/en:\n  {}", missing.join("\n  "));
+    }
+
+    fn placeholders(text: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut rest = text;
+        while let Some(i) = rest.find('{') {
+            let after = &rest[i + 1..];
+            if let Some(j) = after.find('}') {
+                let name = &after[..j];
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { v.push(name.to_string()); }
+                rest = &after[j + 1..];
+            } else { break; }
+        }
+        v.sort(); v.dedup(); v
+    }
+
+    #[test]
+    fn other_languages_only_use_known_keys_and_the_same_placeholders() {
+        let en: Messages = load_en_files().into_iter().flat_map(|(_, m)| m).collect();
+        let root = repo("../../i18n");
+        let mut problems = Vec::new();
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let dir = entry.path();
+            let code = entry.file_name().to_string_lossy().to_string();
+            if !dir.is_dir() || code == DEFAULT_LANG { continue; }
+            let mut files = Vec::new();
+            walk(&dir, "toml", &mut files);
+            for f in files {
+                let v: toml::Value = std::fs::read_to_string(&f).unwrap().parse().unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                let mut m = Messages::new();
+                flatten("", &v, &mut m);
+                for (k, text) in m {
+                    match en.get(&k) {
+                        None => problems.push(format!("{code}: unknown key {k}")),
+                        Some(base) if placeholders(base) != placeholders(&text) =>
+                            problems.push(format!("{code}: {k} has other {{placeholders}} than English")),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        problems.sort();
+        assert!(problems.is_empty(), "\n  {}", problems.join("\n  "));
+    }
+
+    #[test]
+    fn placeholder_scanner() {
+        assert_eq!(placeholders("a {max} b {name} {max} {x y} {}"), vec!["max", "name"]);
+    }
+
+    #[test]
+    fn english_keys_follow_the_convention_and_are_defined_once() {
+        let mut seen: HashMap<String, String> = HashMap::new();
+        let mut problems = Vec::new();
+        for (file, msgs) in load_en_files() {
+            for (k, v) in msgs {
+                if !valid_key(&k) { problems.push(format!("{k}: key does not follow <page>.<element>.<type> ({file})")); }
+                if v.trim().is_empty() { problems.push(format!("{k}: empty message ({file})")); }
+                if let Some(other) = seen.insert(k.clone(), file.clone()) {
+                    problems.push(format!("{k}: defined in both {other} and {file}"));
+                }
+            }
+        }
+        problems.sort();
+        assert!(problems.is_empty(), "\n  {}", problems.join("\n  "));
+    }
+}

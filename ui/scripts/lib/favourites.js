@@ -4,6 +4,7 @@
 
 import { Auth } from './auth.js';
 import { Api } from './api.js';
+import { t } from './i18n.js';
 import { isMeeting, toggleMeet, removeMeet, getMaxTargets } from './meet.js';
 
 let cachedFavourites = null;
@@ -31,7 +32,7 @@ function isRegistered() {
 function sexClass(sex) { return sex === 'f' ? 'female' : sex === 'm' ? 'male' : 'unknown'; }
 function sexEmoji(sex)  { return sex === 'f' ? '👌' : sex === 'm' ? '👆' : '👊'; }
 
-function loadingHtml(text = 'Loading…') {
+function loadingHtml(text = t('favourites.loading.text')) {
   return `<div class="bbn-loading"><p>${escHtml(text)}</p></div>`;
 }
 
@@ -87,8 +88,8 @@ function matchesFav(f,q){
 function fmtRangeDate(iso){
   const d=new Date(iso); const now=new Date(); const pad=n=>String(n).padStart(2,'0');
   const time=`${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if(d.toDateString()===now.toDateString()) return `Today ${time}`;
-  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  if(d.toDateString()===now.toDateString()) return t('favourites.today.text', { time });
+  const months=[t('favourites.month_jan.text'),t('favourites.month_feb.text'),t('favourites.month_mar.text'),t('favourites.month_apr.text'),t('favourites.month_may.text'),t('favourites.month_jun.text'),t('favourites.month_jul.text'),t('favourites.month_aug.text'),t('favourites.month_sep.text'),t('favourites.month_oct.text'),t('favourites.month_nov.text'),t('favourites.month_dec.text')];
   const day=`${d.getDate()} ${months[d.getMonth()]}`;
   return d.getFullYear()===now.getFullYear()?`${day} ${time}`:`${day} ${d.getFullYear()}`;
 }
@@ -99,21 +100,21 @@ function favItemHtml(f,isFav,unreadIds=new Set(),blockedIds=new Set()){
   const threadHref=`${_base}/messages/thread/?uid=${encodeURIComponent(f.userId)}&name=${encodeURIComponent(f.nickname)}`;
   const isMeet=isMeeting(f.userId);
   const isSelf=f.userId===getMyId(); const isBlocked=!isSelf && blockedIds.has(f.userId);
-  const badge=f.online?'<span class="badge badge-online">online</span>':'<span class="badge badge-offline">offline</span>';
+  const badge=f.online?'<span class="badge badge-online">'+t('favourites.online.status')+'</span>':'<span class="badge badge-offline">'+t('favourites.offline.status')+'</span>';
   const ageBadge=f.age?`<span class="text-muted-bb ms-1 small">${escHtml(String(f.age))}</span>`:'';
   const meetCls=isMeet?'fav-meet-btn active':'fav-meet-btn';
-  const meetTitle=isMeet?'Stop tracking distance':'Track distance on the map';
+  const meetTitle=isMeet?t('favourites.meet_stop.tooltip'):t('favourites.compass.tooltip');
   const meetIcon=isMeet?'bi-compass-fill':'bi-compass';
   const hasUnread=unreadIds.has(f.userId);
   const msgCls=`fav-msg-btn${hasUnread?' fav-msg--unread':''}`;
   const canReceiveMsg=f.canReceiveMessages!==false;
   const canMsg=canReceiveMsg && (isSelf || (!isBlocked && f.withinRange===true));
-  const msgBtnHtml=canMsg?`<a href="${threadHref}" class="btn fav-action-btn ${msgCls}" title="${isSelf?'Message yourself':'Message'}"><i class="bi bi-chat-dots"></i></a>`:'';
+  const msgBtnHtml=canMsg?`<a href="${threadHref}" class="btn fav-action-btn ${msgCls}" title="${isSelf?t('favourites.message_self.tooltip'):t('favourites.message.tooltip')}"><i class="bi bi-chat-dots"></i></a>`:'';
   let rangeLine='';
-  if(isBlocked) rangeLine=' <span class="badge bg-secondary">blocked</span>';
-  else if(f.withinRange===true) rangeLine=' <span class="badge badge-in-range">in range</span>';
-  else if(f.withinRangeAt) rangeLine=` <span class="fav-range-hint">Last in range: ${fmtRangeDate(f.withinRangeAt)}</span>`;
-  const rightBtns=isFav?`<button class="btn fav-action-btn ${meetCls}" data-userid="${escHtml(f.userId)}" data-nickname="${escHtml(f.nickname)}" data-sex="${escHtml(f.sex||'')}" title="${meetTitle}"><i class="bi ${meetIcon}"></i></button>${msgBtnHtml}<button class="btn fav-action-btn fav-remove-btn" data-userid="${escHtml(f.userId)}" title="Remove"><i class="bi bi-star-fill"></i></button>`:`<button class="btn fav-action-btn fav-add-btn" data-userid="${escHtml(f.userId)}" data-nickname="${escHtml(f.nickname)}" title="Add to favourites"><i class="bi bi-star"></i></button>${msgBtnHtml}`;
+  if(isBlocked) rangeLine=' <span class="badge bg-secondary">'+t('favourites.blocked.status')+'</span>';
+  else if(f.withinRange===true) rangeLine=' <span class="badge badge-in-range">'+t('favourites.in_range.status')+'</span>';
+  else if(f.withinRangeAt) rangeLine=` <span class="fav-range-hint">${t('favourites.last_in_range.text', { when: fmtRangeDate(f.withinRangeAt) })}</span>`;
+  const rightBtns=isFav?`<button class="btn fav-action-btn ${meetCls}" data-userid="${escHtml(f.userId)}" data-nickname="${escHtml(f.nickname)}" data-sex="${escHtml(f.sex||'')}" title="${meetTitle}"><i class="bi ${meetIcon}"></i></button>${msgBtnHtml}<button class="btn fav-action-btn fav-remove-btn" data-userid="${escHtml(f.userId)}" title="${t('favourites.remove.tooltip')}"><i class="bi bi-star-fill"></i></button>`:`<button class="btn fav-action-btn fav-add-btn" data-userid="${escHtml(f.userId)}" data-nickname="${escHtml(f.nickname)}" title="${t('favourites.add.tooltip')}"><i class="bi bi-star"></i></button>${msgBtnHtml}`;
   const isVenue=f.accountType==='venue';
   const avatarCls=isVenue?'venue':sexClass(f.sex);
   const avatarInner=isVenue?'<i class="bi bi-house-fill"></i>':sexEmoji(f.sex);
@@ -142,12 +143,12 @@ export async function renderFavourites(forceReload=false){
   if(!wrap) return;
 
   if(!isRegistered()){
-    wrap.innerHTML=`<div class="bbn-empty"><i class="bi bi-star"></i><p>Log in to see your favourites.</p><button class="btn btn-bbn-primary mt-3" data-bs-toggle="modal" data-bs-target="#loginModal">Log In</button></div>`;
+    wrap.innerHTML=`<div class="bbn-empty"><i class="bi bi-star"></i><p>${t('favourites.login_prompt.text')}</p><button class="btn btn-bbn-primary mt-3" data-bs-toggle="modal" data-bs-target="#loginModal">${t('favourites.login.button')}</button></div>`;
     return;
   }
 
   if(!cachedFavourites || forceReload){
-    wrap.innerHTML=loadingHtml('Loading favourites…');
+    wrap.innerHTML=loadingHtml(t('favourites.loading_favourites.text'));
     try { const { favourites=[] }=await Api.getFavourites(); cachedFavourites=favourites; } 
     catch(err){ wrap.innerHTML=`<div class="alert alert-danger mt-3">${escHtml(err.message)}</div>`; return; }
     try { const { blocks=[] }=await Api.getBlocks(); cachedBlockedIds=new Set(blocks.map(b=>b.userId)); }
@@ -166,7 +167,7 @@ export async function renderFavourites(forceReload=false){
 }
 
 async function renderFavList(wrap,favourites,blockedIds=new Set()){
-  if(!favourites.length){ wrap.innerHTML=`<div class="bbn-empty"><i class="bi bi-star"></i><p>No favourites yet.<br>Tap a user on the map to add them.</p></div>`; return; }
+  if(!favourites.length){ wrap.innerHTML=`<div class="bbn-empty"><i class="bi bi-star"></i><p>${t('favourites.empty_state.text')}</p></div>`; return; }
   const unreadIds=await fetchUnreadIds();
   wrap.innerHTML=favourites.map(f=>favItemHtml(f,true,unreadIds,blockedIds)).join('');
 }
@@ -174,7 +175,7 @@ async function renderFavList(wrap,favourites,blockedIds=new Set()){
 async function renderSearchResults(wrap,q,rawQuery,blockedIds=new Set()){
   const favIds=new Set((cachedFavourites||[]).map(f=>f.userId));
   const matchedFavs=(cachedFavourites||[]).filter(f=>matchesFav(f,q));
-  wrap.innerHTML=loadingHtml('Searching…');
+  wrap.innerHTML=loadingHtml(t('favourites.searching.text'));
 
   let globalUsers=[];
   try{
@@ -190,12 +191,12 @@ async function renderSearchResults(wrap,q,rawQuery,blockedIds=new Set()){
     globalUsers=users.filter(u=>!favIds.has(u.userId));
   }catch(err){ wrap.innerHTML=`<div class="alert alert-danger mt-3">${escHtml(err.message)}</div>`; return; }
 
-  if(!matchedFavs.length && !globalUsers.length){ wrap.innerHTML=`<div class="bbn-empty"><i class="bi bi-search"></i><p>No users found for <em>${escHtml(rawQuery)}</em></p></div>`; return; }
+  if(!matchedFavs.length && !globalUsers.length){ wrap.innerHTML=`<div class="bbn-empty"><i class="bi bi-search"></i><p>${t('favourites.no_results.text', { query: escHtml(rawQuery) })}</p></div>`; return; }
 
   const unreadIds=await fetchUnreadIds();
   wrap.innerHTML=
-    sectionHtml('In your favourites', matchedFavs, true, unreadIds, blockedIds)+
-    sectionHtml('Other users', globalUsers, false, unreadIds, blockedIds);
+    sectionHtml(t('favourites.section_favourites.heading'), matchedFavs, true, unreadIds, blockedIds)+
+    sectionHtml(t('favourites.section_others.heading'), globalUsers, false, unreadIds, blockedIds);
 }
 
 // ── Event bindings ──────────────────────────────────────────
@@ -207,7 +208,7 @@ function bindListEvents(wrap){
       // Nothing changed, so no re-render: show a short notice instead.
       const note=document.createElement('div');
       note.className='alert alert-warning small py-2 mb-2';
-      note.textContent=`You can track up to ${getMaxTargets()} people at once. Stop tracking someone first.`;
+      note.textContent=t('favourites.limit.notice',{max:getMaxTargets()});
       wrap.prepend(note); setTimeout(()=>note.remove(),4000);
       return;
     }
@@ -216,11 +217,11 @@ function bindListEvents(wrap){
   wrap.querySelectorAll('.fav-remove-btn').forEach(btn=>btn.addEventListener('click',async()=>{
     removeMeet(btn.dataset.userid);
     try{ await Api.removeFavourite(btn.dataset.userid); cachedFavourites=null; cachedBlockedIds=null; await renderFavourites(true); } 
-    catch(err){ alert('Error: '+err.message); }
+    catch(err){ alert(t('favourites.action_failed.error',{message:err.message})); }
   }));
   wrap.querySelectorAll('.fav-add-btn').forEach(btn=>btn.addEventListener('click',async()=>{
     try{ await Api.addFavourite(btn.dataset.userid); cachedFavourites=null; cachedBlockedIds=null; await renderFavourites(); } 
-    catch(err){ alert('Error: '+err.message); }
+    catch(err){ alert(t('favourites.action_failed.error',{message:err.message})); }
   }));
 }
 

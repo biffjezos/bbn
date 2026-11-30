@@ -6,6 +6,7 @@
 // ============================================================
 
 import { Api } from './api.js';
+import { t } from './i18n.js';
 
 export const GeoState = { pos: null, accuracy: null, lastSent: null };
 
@@ -103,7 +104,7 @@ function onPosition(pos, accurate) {
   const lng = pos.coords.longitude;
   GeoState.accuracy = 'gps';
   dispatchPosition(lat, lng);
-  setStatus(accurate ? 'live' : 'approximate location', 'live');
+  setStatus(accurate ? t('map.live.status') : t('map.approximate.status'), 'live');
 
   const last = GeoState.lastSent;
   if (!last || approxDistM(last.lat, last.lng, lat, lng) >= 5) {
@@ -113,7 +114,7 @@ function onPosition(pos, accurate) {
 }
 
 async function tryIpFallback() {
-  setStatus('locating…', 'locating');
+  setStatus(t('map.locating.status'), 'locating');
   const services = [
     { url: 'https://ipwho.org/', lat: 'latitude', lon: 'longitude' },
     { url: 'https://iplocate.io/api/lookup/', lat: 'latitude', lon: 'longitude' },
@@ -134,7 +135,7 @@ async function tryIpFallback() {
       if (lat && lon) {
         GeoState.accuracy = 'ip';
         dispatchPosition(lat, lon);
-        setStatus('approximate location', 'live');
+        setStatus(t('map.approximate.status'), 'live');
         pushLocation(lat, lon, 'ip');
         return;
       }
@@ -143,7 +144,7 @@ async function tryIpFallback() {
     }
   }
   console.warn('[Geo] All IP fallbacks failed');
-  setStatus('location unavailable', 'off');
+  setStatus(t('map.unavailable.status'), 'off');
 }
 
 function startWatch() {
@@ -153,7 +154,7 @@ function startWatch() {
     return;
   }
 
-  setStatus('locating…', 'locating');
+  setStatus(t('map.locating.status'), 'locating');
 
   navigator.geolocation.getCurrentPosition(
     (pos) => {
@@ -197,11 +198,11 @@ export function initGeo() {
           if (typeof lat === 'number' && typeof lng === 'number') {
             GeoState.accuracy = 'fixed';
             dispatchPosition(lat, lng);
-            setStatus('fixed location', 'live');
+            setStatus(t('map.fixed.status'), 'live');
           }
           connectLocWS();
         } catch {
-          setStatus('location unavailable', 'off');
+          setStatus(t('map.unavailable.status'), 'off');
         }
       } else {
         connectLocWS();

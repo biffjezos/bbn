@@ -1,5 +1,7 @@
 // ./lib/notifications.js
 
+import { t } from './i18n.js';
+
 const POLL_INTERVAL_MS = 2 * 60 * 1000; // 2 min — notifications are low-urgency
 let _pollTimer = null;
 let _paused = false;
@@ -8,9 +10,10 @@ function esc(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function sexPronoun(sex) {
-  if (sex === 'f') return 'her';
-  if (sex === 'm') return 'his';
+function addedText(n) {
+  if (n.fromSex === 'f') return t('notifications.added_her.text', { name: n.fromNickname });
+  if (n.fromSex === 'm') return t('notifications.added_his.text', { name: n.fromNickname });
+  return t('notifications.added_you.text');
 }
 
 function showBanners(notifications) {
@@ -28,14 +31,11 @@ function showBanners(notifications) {
 
   // Notification rendering
   container.innerHTML = notifications.map((n) => {
-    const pronoun = sexPronoun(n.fromSex);
-    const body = pronoun
-      ? `${esc(n.fromNickname)} added you to ${pronoun} favourites.`
-      : `You were added as a favourite.`;
+    const body = esc(addedText(n));
     return `<div class="alert alert-info alert-dismissible d-flex align-items-center gap-2 mb-0 rounded-0" role="alert" data-notif-id="${esc(n.id)}" data-from-user-id="${esc(n.fromUserId)}" style="border-left:none;border-right:none;border-top:none">
         <i class="bi bi-star-fill flex-shrink-0"></i>
         <span>${body}</span>
-        <button type="button" class="btn-close ms-auto flex-shrink-0" aria-label="Dismiss"></button>
+        <button type="button" class="btn-close ms-auto flex-shrink-0" aria-label="${esc(t('notifications.dismiss.aria'))}"></button>
       </div>`;
   }).join('');
 

@@ -7,7 +7,7 @@
     <div class="modal-content">
 
       <div class="modal-header border-0 pb-0">
-        <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal" aria-label="Close"></button>
+        <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal" aria-label="{{ t(key='pin.close.aria') }}"></button>
       </div>
 
       <div class="modal-body pt-0 pb-2 text-center">
@@ -29,25 +29,25 @@
           <span id="pinDist">—</span>
         </p>
         <p id="pinAccuracyWrap" class="d-none mb-3" style="font-size:0.78rem">
-          <span class="badge bg-secondary"><i class="bi bi-crosshair me-1"></i>approximate location</span>
+          <span class="badge bg-secondary"><i class="bi bi-crosshair me-1"></i>{{ t(key="pin.approximate.label") }}</span>
         </p>
 
         <!-- Actions — registered viewer, registered target -->
         <div id="pinActions" class="d-flex flex-column gap-2 d-none">
           <a href="#" id="pinMessageLink" class="btn btn-bbn-pink w-100">
-            <i class="bi bi-chat-dots me-2"></i>Send Message
+            <i class="bi bi-chat-dots me-2"></i>{{ t(key="pin.message.button") }}
           </a>
           <button type="button" id="pinFavBtn" class="btn btn-bbn-ghost w-100">
-            <i class="bi bi-star me-2" id="pinFavIcon"></i><span id="pinFavLabel">Add to Favourites</span>
+            <i class="bi bi-star me-2" id="pinFavIcon"></i><span id="pinFavLabel">{{ t(key="pin.favourite_add.button") }}</span>
           </button>
           <a href="#" id="pinProfileLink" class="btn btn-bbn-outline w-100" style="border-color:var(--bbn-border)">
-            <i class="bi bi-person me-2"></i>View Profile
+            <i class="bi bi-person me-2"></i>{{ t(key="pin.profile.button") }}
           </a>
           <div class="border-top pt-1" style="border-color:var(--bbn-border) !important">
             <button type="button" id="pinBlockBtn"
               class="btn btn-link text-danger w-100 py-1"
               style="font-size:0.8rem;text-decoration:none">
-              <i class="bi bi-slash-circle me-1"></i>Report / Block
+              <i class="bi bi-slash-circle me-1"></i>{{ t(key="pin.report_block.button") }}
             </button>
           </div>
         </div>
@@ -58,14 +58,14 @@
       <div class="modal-footer border-0 pt-0">
         <!-- Guest prompt -->
         <div id="pinGuestPrompt" class="w-100 text-center d-none">
-          <p class="text-muted-bb small mb-2">Register to message people nearby.</p>
+          <p class="text-muted-bb small mb-2">{{ t(key="pin.guest.text") }}</p>
           <button
             class="btn btn-bbn-primary btn-sm w-100"
             data-bs-dismiss="modal"
             data-bs-toggle="modal"
             data-bs-target="#registerModal"
           >
-            Create Account
+            {{ t(key="pin.create_account.button") }}
           </button>
         </div>
       </div>

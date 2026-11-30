@@ -2,6 +2,8 @@
 // lock.js — Inactivity & tab lock with modal
 // ============================================================
 
+import { t } from './i18n.js';
+
 const DEBUG = window.location.search.includes('dbg');
 
 // Defaults, overridden by the admin settings (Admin → Settings → Session & Security)
@@ -129,9 +131,9 @@ export function initUnlockButton() {
 
   async function tryUnlock() {
     const password = pwInput ? pwInput.value : '';
-    if (!password) { showError('Please enter your password.'); return; }
+    if (!password) { showError(t('lock.password_missing.error')); return; }
     clearError();
-    if (unlockBtn) { unlockBtn.disabled = true; unlockBtn.textContent = 'Unlocking…'; }
+    if (unlockBtn) { unlockBtn.disabled = true; unlockBtn.textContent = t('lock.unlocking.status'); }
     try {
       if (DEBUG) console.log('[Lock] Fetching encrypted key blob from server…');
       const keys = await window.Api.getMyKeys();
@@ -140,7 +142,7 @@ export function initUnlockButton() {
       if (keys.encryptedPrivateKey && keys.publicKey) {
         if (DEBUG) console.log('[Lock] Decrypting private key with PBKDF2…');
         const ok = await window.BBNCrypto.unlock(keys.encryptedPrivateKey, password, keys.publicKey);
-        if (!ok) throw new Error('Wrong password.');
+        if (!ok) throw new Error(t('lock.password_wrong.error'));
         if (DEBUG) console.log('[Lock] Keys unlocked successfully.');
       } else {
         if (DEBUG) console.log('[Lock] No keys on server — generating new key pair…');
@@ -154,9 +156,9 @@ export function initUnlockButton() {
       unlock();
     } catch (e) {
       if (DEBUG) console.warn('[Lock] Unlock failed:', e.message);
-      showError(e.message || 'Unlock failed.');
+      showError(e.message || t('lock.unlock_failed.error'));
     } finally {
-      if (unlockBtn) { unlockBtn.disabled = false; unlockBtn.innerHTML = '<i class="bi bi-unlock me-2"></i>Unlock'; }
+      if (unlockBtn) { unlockBtn.disabled = false; unlockBtn.innerHTML = '<i class="bi bi-unlock me-2"></i>' + t('lock.unlock.button'); }
     }
   }
 

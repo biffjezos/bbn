@@ -10,22 +10,20 @@
     <div class="modal-content text-center">
 
       <div class="modal-header border-0 pb-0">
-        <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal" aria-label="Close"></button>
+        <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal" aria-label="{{ t(key='tiergate.close.aria') }}"></button>
       </div>
 
       <div class="modal-body pt-1 pb-4 px-4">
         <div style="font-size:2.2rem;margin-bottom:0.75rem">⭐</div>
-        <h5 class="heading-serif mb-2">Feature currently limited</h5>
+        <h5 class="heading-serif mb-2">{{ t(key="tiergate.title.heading") }}</h5>
         <p class="text-muted-bb mb-4" style="font-size:0.9rem;line-height:1.65">
-          This feature may be restricted when server costs aren't fully covered.
-          If you enjoy bOOmbOOm.NOW! and want it to stay free for everyone,
-          please consider supporting the project.
+          {{ t(key="tiergate.body.text") }}
         </p>
         <a href="/donate/" class="btn btn-bbn-primary w-100 mb-2">
-          <i class="bi bi-heart-fill me-2"></i>Support the project
+          <i class="bi bi-heart-fill me-2"></i>{{ t(key="tiergate.support.button") }}
         </a>
         <p class="text-muted-bb mb-0" style="font-size:0.78rem">
-          Your support keeps the servers on and features open.
+          {{ t(key="tiergate.support.hint") }}
         </p>
       </div>
 

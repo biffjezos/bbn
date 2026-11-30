@@ -18,6 +18,9 @@ const _lang = document.documentElement.lang || 'en';
 
 export function getLanguage() { return _lang; }
 
+// Classic (non-module) scripts such as admin.js cannot import: they call window.bbnT(key, vars).
+window.bbnT = t;
+
 export function t(key, vars) {
   const s = _msgs[key];
   if (s === undefined) return key;

@@ -8,15 +8,15 @@
       <form id="registerForm" autocomplete="off" onsubmit="return false">
 
       <div class="modal-header border-0 pb-0">
-        <h5 class="modal-title">Create Account</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        <h5 class="modal-title">{{ t(key="register.title.heading") }}</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="{{ t(key='register.close.aria') }}"></button>
       </div>
 
       <div class="modal-body pt-2">
         <div id="registerError" class="alert alert-danger d-none mb-3" role="alert"></div>
 
         <div class="mb-3">
-          <label class="form-label" for="regEmail">Email</label>
+          <label class="form-label" for="regEmail">{{ t(key="register.email.label") }}</label>
           <input
             type="email"
             class="form-control"
@@ -25,15 +25,15 @@
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
-            placeholder="you@example.com"
+            placeholder="{{ t(key='register.email.placeholder') }}"
             required
           />
         </div>
 
         <div class="mb-3">
           <label class="form-label" for="regNickname">
-            Nickname
-            <span class="text-faint fw-normal ms-1" style="text-transform:none;letter-spacing:0">— display name, min 2 chars</span>
+            {{ t(key="register.nickname.label") }}
+            <span class="text-faint fw-normal ms-1" style="text-transform:none;letter-spacing:0">{{ t(key="register.nickname.hint") }}</span>
           </label>
           <input
             type="text"
@@ -43,19 +43,19 @@
             autocomplete="off"
             minlength="2"
             maxlength="32"
-            placeholder="How you appear to others"
+            placeholder="{{ t(key='register.nickname.placeholder') }}"
             required
           />
         </div>
 
         <div class="mb-3">
-          <label class="form-label" for="regPassword">Password</label>
+          <label class="form-label" for="regPassword">{{ t(key="register.password.label") }}</label>
           <input
             type="password"
             class="form-control"
             id="regPassword"
             autocomplete="new-password"
-            placeholder="At least 8 characters"
+            placeholder="{{ t(key='register.password.placeholder') }}"
             readonly
             onfocus="this.removeAttribute('readonly');"
             minlength="8"
@@ -65,7 +65,7 @@
 
         <div class="row g-3 mb-4">
           <div class="col-6">
-            <label class="form-label" for="regAge">Age</label>
+            <label class="form-label" for="regAge">{{ t(key="register.age.label") }}</label>
             <input
               type="number"
               class="form-control"
@@ -79,22 +79,22 @@
             />
           </div>
           <div class="col-6">
-            <label class="form-label" for="regSex">Sex</label>
+            <label class="form-label" for="regSex">{{ t(key="register.sex.label") }}</label>
             <select class="form-select" id="regSex" name="sex" autocomplete="off" required>
-              <option value="m">Male</option>
-              <option value="f">Female</option>
+              <option value="m">{{ t(key="register.sex_male.option") }}</option>
+              <option value="f">{{ t(key="register.sex_female.option") }}</option>
             </select>
           </div>
         </div>
 
         <button type="submit" class="btn btn-bbn-primary w-100" id="regSubmitBtn">
-          Create Account
+          {{ t(key="register.submit.button") }}
         </button>
       </div>
 
       <div class="modal-footer border-0 pt-0 justify-content-center">
         <p class="text-muted-bb small mb-0">
-          Already have an account?
+          {{ t(key="register.have_account.text") }}
           <a
             href="#"
             class="text-pink"
@@ -102,7 +102,7 @@
             data-bs-dismiss="modal"
             data-bs-toggle="modal"
             data-bs-target="#loginModal"
-          >Log in</a>
+          >{{ t(key="register.login_link.text") }}</a>
         </p>
       </div>
 
