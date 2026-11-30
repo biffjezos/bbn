@@ -3,7 +3,7 @@
 // Full cache + fetch handling with offline fallbacks
 // ============================================================
 
-const CACHE_NAME = 'app-v3';
+const CACHE_NAME = 'app-v4';
 const ASSETS = [
     '/',
     '/donate',
@@ -39,7 +39,8 @@ self.addEventListener('install', event => {
         caches.open(CACHE_NAME).then(async cache => {
             for (const url of ASSETS) {
                 try {
-                    await cache.add(url);
+                    // 'reload' bypasses the HTTP cache, so a new version never pre-caches stale files.
+                    await cache.add(new Request(url, { cache: 'reload' }));
                 } catch (err) {
                     console.warn('Failed to cache:', url, err);
                 }
@@ -60,26 +61,49 @@ self.addEventListener('activate', event => {
     console.log('Service Worker activated');
 });
 
-// Fetch: cache first, network fallback, robust offline
+// Fetch strategy
+//  - Scripts and styles: network first (revalidated), so a deploy reaches users right
+//    away. The cache is only a fallback when offline. (Cache-first used to keep serving
+//    old scripts, e.g. a stale map.js next to newer files.)
+//  - Pages (navigations): network first; offline falls back to the cached '/'.
+//    Pages are never added to the cache: they contain per-user data.
+//  - API, WebSocket, non-GET and cross-origin requests are left to the browser.
+//  - Everything else (icons, fonts, ...): cache first.
+const OFFLINE_HTML = () => new Response('<h1>Offline</h1>', { headers: { 'Content-Type': 'text/html' } });
+
 self.addEventListener('fetch', event => {
-    event.respondWith(
-        caches.match(event.request)
-            .then(response => {
-                if (response) return response;
+    const req = event.request;
+    if (req.method !== 'GET') return;
+    const url = new URL(req.url);
+    if (url.origin !== self.location.origin) return;
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ws/')) return;
 
-                return fetch(event.request).catch(err => {
-                    console.error('Fetch failed for:', event.request.url, err);
+    if (req.mode === 'navigate') {
+        event.respondWith(
+            fetch(req).catch(async () => (await caches.match('/')) || OFFLINE_HTML())
+        );
+        return;
+    }
 
-                    // Offline fallback for navigation requests
-                    if (event.request.mode === 'navigate') {
-                        return caches.match('/') || new Response('<h1>Offline</h1>', {
-                            headers: { 'Content-Type': 'text/html' }
-                        });
+    if (url.pathname.startsWith('/scripts/') || url.pathname.startsWith('/styles/')) {
+        event.respondWith(
+            fetch(req, { cache: 'no-cache' })
+                .then(res => {
+                    if (res && res.ok) {
+                        const copy = res.clone();
+                        caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
                     }
+                    return res;
+                })
+                .catch(async () => (await caches.match(req)) || new Response('', { status: 503, statusText: 'Service Unavailable' }))
+        );
+        return;
+    }
 
-                    // Generic fallback for other requests
-                    return new Response('', { status: 503, statusText: 'Service Unavailable' });
-                });
-            })
+    event.respondWith(
+        caches.match(req).then(hit => hit || fetch(req).catch(err => {
+            console.error('Fetch failed for:', req.url, err);
+            return new Response('', { status: 503, statusText: 'Service Unavailable' });
+        }))
     );
 });
