@@ -1,212 +1,101 @@
-# Railway first deployment
+# Railway first deployment (Infrastructure as Code)
 
-Ten Railway resources in one project: **MongoDB** plus 9 Rust services built from the `services/` workspace.
-Only `server` is public. Everything else talks over Railway's private network (`<name>.railway.internal`).
+The whole Railway project is defined in [`.railway/railway.ts`](../../.railway/railway.ts):
+**MongoDB** plus 9 Rust services built from `services/Dockerfile.<name>` (repo root as build context).
+Only `server` is public; everything else uses the private network (`<name>.railway.internal`).
+
+> Config as Code (`railway.json`/`railway.toml`) is deprecated, so this repo uses IaC instead.
+> Docs: <https://docs.railway.com/infrastructure-as-code>
 
 ```
 Browser ─► server ─► gateway ─► authority / users / location / messages / favourites / blocks / migration
                                    (location, messages, favourites also call each other + authority)
-All backends ─► MongoDB (one shared database)
+All backends ─► MongoDB (one shared database, `boomboom`)
 ```
 
-## 1. Create the services
+## 1. One-time prerequisites
 
-1. New project → add **MongoDB** (Railway template). Keep the service name `MongoDB`.
-2. For each of the 9 services below: *New → GitHub Repo → this repo*, then in **Settings**:
-   - **Service name**: exactly as in the table (the env templates reference these names).
-   - **Root Directory**: leave empty (repo root — the Dockerfiles `COPY` from the root).
-   - **Config as code → Config file path**: the value in the table (sets Dockerfile path + health check).
-   - Only `server`: **Networking → Generate Domain** (or attach `boom.up.railway.app` if you own it).
+1. Railway CLI **5.42.1+** (`railway --version`), Node 22+.
+2. Create an empty Railway project in the dashboard, then from the repo root:
+   ```bash
+   railway login
+   railway link          # pick the project + environment
+   cd .railway && npm install && cd ..
+   ```
+3. Connect the GitHub repo to Railway (GitHub App installed for `biffjezos/bbn`), otherwise the
+   `github()` sources cannot be deployed.
 
-| Service name | Config file path | `PORT` |
-|---|---|---|
-| migration | `/services/railway/migration.json` | 3099 |
-| authority | `/services/railway/authority.json` | 8081 |
-| users | `/services/railway/users.json` | 3002 |
-| location | `/services/railway/location.json` | 8083 |
-| messages | `/services/railway/messages.json` | 8084 |
-| favourites | `/services/railway/favourites.json` | 8085 |
-| blocks | `/services/railway/blocks.json` | 8086 |
-| gateway | `/services/railway/gateway.json` | 3000 |
-| server | `/services/railway/server.json` | 8080 |
+## 2. Create the secrets (Project → Settings → Shared Variables)
 
-Deploy order: MongoDB → migration → authority/users/blocks → favourites/location/messages → gateway → server.
-(The gateway calls `migration` on boot; if it is unreachable the gateway logs and continues, but indexes won't exist.)
+The IaC file references these as shared variables and never contains their values. Create them **before** applying:
 
-## 2. Generate secrets (once)
+| Shared variable | Value |
+|---|---|
+| `JWT_SECRET` | `openssl rand -hex 32` (must be identical everywhere) |
+| `SERVICE_SECRET` | `openssl rand -hex 32` |
+| `EMAIL_PEPPER` | `openssl rand -hex 32` (hex, >= 32 bytes) |
+| `OPAQUE_SERVER_SETUP` | see below |
+
+`OPAQUE_SERVER_SETUP`: generate it once locally. With the variable unset, `authority-service` prints a fresh
+`OPAQUE_SERVER_SETUP=<base64>` line and exits before touching the database; paste that value into the shared variable.
+(An empty or invalid value makes the service panic instead of generating one.)
 
 ```bash
-openssl rand -hex 32   # JWT_SECRET
-openssl rand -hex 32   # SERVICE_SECRET
-openssl rand -hex 32   # EMAIL_PEPPER  (hex, >= 32 bytes)
+cd services
+JWT_SECRET=x SERVICE_SECRET=x MONGO_URI=x EMAIL_PEPPER=x cargo run -p authority-service
 ```
 
-`OPAQUE_SERVER_SETUP`: leave it unset on `authority` for the first boot. The service prints a freshly
-generated `OPAQUE_SERVER_SETUP=<base64>` to its logs and exits. Copy that value into the shared variables.
+> Never rotate `EMAIL_PEPPER` or `OPAQUE_SERVER_SETUP` once users exist.
 
-> Never rotate `EMAIL_PEPPER` or `OPAQUE_SERVER_SETUP` after users exist — they would no longer be able to log in.
-> `JWT_SECRET` must be **identical** in every service (AUDIT INFRA-1.4).
+## 3. Plan and apply
 
-## 3. Shared variables (Project → Settings → Shared Variables)
-
-Create these once, then each service imports them with `${{shared.NAME}}`.
-
-```
-JWT_SECRET=
-SERVICE_SECRET=
-OPAQUE_SERVER_SETUP=
-EMAIL_PEPPER=
-DB_NAME=boomboom
+```bash
+railway config plan     # preview; secret values are redacted
+railway config apply    # asks for confirmation
 ```
 
-## 4. Per-service variables (paste into each service's *Variables → Raw Editor*)
+Then in the dashboard: `server` → **Settings → Networking → Generate Domain** (or attach `boom.up.railway.app`).
+Keep every other service private (no public domain).
 
-`${{...}}` are Railway reference variables; leave them as written. Blank values are secrets/owner input.
-`*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
+Deploy order does not matter much, but `migration` should be healthy before `gateway` boots
+(the gateway calls it on startup and only logs if it fails — indexes would then be missing; redeploy `gateway`).
 
-### migration
-```
-PORT=3099
-MONGO_URI=${{MongoDB.MONGO_URL}}
-DB_NAME=${{shared.DB_NAME}}
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-```
+## 4. What the file sets
 
-### authority
-```
-PORT=8081
-MONGO_URI=${{MongoDB.MONGO_URL}}
-DB_NAME=${{shared.DB_NAME}}
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-EMAIL_PEPPER=${{shared.EMAIL_PEPPER}}
-OPAQUE_SERVER_SETUP=${{shared.OPAQUE_SERVER_SETUP}}
-# optional: ObjectId of the user to promote to admin on startup
-ADMIN_BOOTSTRAP_USER_ID=
-```
+All values below come from reading the code; secrets are the only blanks.
 
-### users
-```
-PORT=3002
-MONGO_URI=${{MongoDB.MONGO_URL}}
-DB_NAME=${{shared.DB_NAME}}
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-OPAQUE_SERVER_SETUP=${{shared.OPAQUE_SERVER_SETUP}}
-# optional: set to 1 to stop admins changing their own tier/role (production uses 1)
-SELF_PROMOTION_GUARD=1
-```
+| Service | Port | Mandatory vars (besides `PORT`) | Optional vars |
+|---|---|---|---|
+| migration | 3099 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` (default `boomboom`) |
+| authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_BOOTSTRAP_USER_ID` |
+| users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD=1` |
+| blocks | 8086 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` |
+| favourites | 8085 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` | `DB_NAME` |
+| location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
+| messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
+| gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks, migration | `RUST_LOG` |
+| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR` |
 
-### blocks
-```
-PORT=8086
-MONGO_URI=${{MongoDB.MONGO_URL}}
-DB_NAME=${{shared.DB_NAME}}
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-```
-
-### favourites
-```
-PORT=8085
-MONGO_URI=${{MongoDB.MONGO_URL}}
-DB_NAME=${{shared.DB_NAME}}
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-LOC_SERVICE_URL=http://location.railway.internal:${{location.PORT}}
-LOC_SERVICE_ALLOWED_HOST=location.railway.internal
-AUTHORITY_SERVICE_URL=http://authority.railway.internal:${{authority.PORT}}
-AUTHORITY_SERVICE_ALLOWED_HOST=authority.railway.internal
-```
-
-### location
-```
-PORT=8083
-MONGO_URI=${{MongoDB.MONGO_URL}}
-DB_NAME=${{shared.DB_NAME}}
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-FAV_SERVICE_URL=http://favourites.railway.internal:${{favourites.PORT}}
-FAV_SERVICE_ALLOWED_HOST=favourites.railway.internal
-AUTHORITY_SERVICE_URL=http://authority.railway.internal:${{authority.PORT}}
-AUTHORITY_SERVICE_ALLOWED_HOST=authority.railway.internal
-# optional tuning (values shown are the code defaults)
-LOCATION_STORE=memory
-LOCATION_SHARD_SIZE_M=2000.0
-LOCATION_NEARBY_LIMIT=200
-LOCATION_TTL_SECS=600
-LOCATION_UPDATE_INTERVAL_SECS=15
-LOCATION_UPDATE_DISTANCE_M=100.0
-LOCATION_SWEEP_INTERVAL_SECS=300
-```
-
-### messages
-```
-PORT=8084
-MONGO_URI=${{MongoDB.MONGO_URL}}
-DB_NAME=${{shared.DB_NAME}}
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-LOC_SERVICE_URL=http://location.railway.internal:${{location.PORT}}
-LOC_SERVICE_ALLOWED_HOST=location.railway.internal
-AUTHORITY_SERVICE_URL=http://authority.railway.internal:${{authority.PORT}}
-AUTHORITY_SERVICE_ALLOWED_HOST=authority.railway.internal
-FAV_SERVICE_URL=http://favourites.railway.internal:${{favourites.PORT}}
-FAV_SERVICE_ALLOWED_HOST=favourites.railway.internal
-```
-
-### gateway
-```
-PORT=3000
-JWT_SECRET=${{shared.JWT_SECRET}}
-SERVICE_SECRET=${{shared.SERVICE_SECRET}}
-# public origin(s), comma separated (INFRA-1.3). Gateway exits if missing.
-CORS_ORIGINS=https://boom.up.railway.app
-AUTHORITY_SERVICE_URL=http://authority.railway.internal:${{authority.PORT}}
-AUTHORITY_SERVICE_ALLOWED_HOST=authority.railway.internal
-USER_SERVICE_URL=http://users.railway.internal:${{users.PORT}}
-USER_SERVICE_ALLOWED_HOST=users.railway.internal
-LOC_SERVICE_URL=http://location.railway.internal:${{location.PORT}}
-LOC_SERVICE_ALLOWED_HOST=location.railway.internal
-MSG_SERVICE_URL=http://messages.railway.internal:${{messages.PORT}}
-MSG_SERVICE_ALLOWED_HOST=messages.railway.internal
-FAV_SERVICE_URL=http://favourites.railway.internal:${{favourites.PORT}}
-FAV_SERVICE_ALLOWED_HOST=favourites.railway.internal
-BLOCKS_SERVICE_URL=http://blocks.railway.internal:${{blocks.PORT}}
-BLOCKS_SERVICE_ALLOWED_HOST=blocks.railway.internal
-MIGRATION_SERVICE_URL=http://migration.railway.internal:${{migration.PORT}}
-MIGRATION_SERVICE_ALLOWED_HOST=migration.railway.internal
-# optional
-RUST_LOG=info
-```
-
-### server (public)
-```
-PORT=8080
-JWT_SECRET=${{shared.JWT_SECRET}}
-GATEWAY_URL=http://gateway.railway.internal:${{gateway.PORT}}
-GATEWAY_ALLOWED_HOST=gateway.railway.internal
-# optional (Dockerfile already sets STATIC_DIR=/app/static)
-ASSET_VERSION=
-```
-`ASSET_VERSION` empty → falls back to the git commit SHA Railway provides.
+- `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
+- `ADMIN_BOOTSTRAP_USER_ID` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty
+  `ASSET_VERSION` and the server would use `""` instead of falling back to the git SHA. To use
+  `ADMIN_BOOTSTRAP_USER_ID`, add it to the `authority` env in `railway.ts` (and remove it after the first boot).
+- `MONGO_URI` is a typed reference to the Railway MongoDB's `MONGO_URL`.
+- `CORS_ORIGINS` is `https://boom.up.railway.app`; change `PUBLIC_ORIGIN` in `railway.ts` if the domain differs.
 
 ## 5. Verify
 
-1. Every service's *Deployments* tab shows a passing `/health` check.
-2. `migration` logs show the migrations applied; the `_migrations` collection exists in MongoDB.
-3. Open the public domain of `server`; guest login should work.
+1. Each service's *Deployments* tab shows a passing `/health` check.
+2. `migration` logs show migrations applied (`_migrations` collection exists).
+3. Open the `server` domain; guest login should work.
 
-## Caveats to check on first deploy
+## Caveats
 
-- **Private networking & IPv4**: services bind `0.0.0.0`. New Railway environments support IPv4 on the private
-  network; very old (legacy) environments are IPv6-only and would need the services to bind `[::]`.
-- **Mongo variable name**: the Railway MongoDB template exposes `MONGO_URL` (with credentials). If your template
-  names it differently, adjust `MONGO_URI=${{MongoDB.<VAR>}}`.
-- **`CORS_ORIGINS`** must match the exact public origin (scheme + host). If you use the Railway-generated domain
-  instead of `boom.up.railway.app`, update it. `ui/_config.yml` (GitHub Pages build) hardcodes `boom.up.railway.app`.
-- **`LOCATION_STORE=memory`** loses live locations on restart; `db` persists them.
-- `migration` exposes `/migrate/reset` (clears collections) — keep it private (no public domain).
+- **Private networking & IPv4**: services bind `0.0.0.0`. Legacy IPv6-only Railway environments would need `[::]`.
+- **Branch**: services deploy from `dev` (change `BRANCH` in `railway.ts`).
+- **IaC beta**: the `railway` SDK's IaC API is marked beta; the file was evaluated locally but has not yet been
+  planned against a real project. Read `railway config plan` carefully before applying.
+- `LOCATION_STORE=memory` loses live locations on restart; `db` persists them.
+- `migration` exposes `/migrate/reset` (clears collections) — never give it a public domain.
 - Gateway rate-limit buckets are in-process: run a single gateway replica (AUDIT PERF-4.1).
-- `ALLOWED_ORIGINS`, `AUTH_SERVICE_URL`, `TIERS_SERVICE_*`, `MIGRATE_PORT` in older READMEs are stale and unused.
+- Older READMEs mention `ALLOWED_ORIGINS`, `AUTH_SERVICE_URL`, `TIERS_SERVICE_*`, `MIGRATE_PORT`: stale, unused.

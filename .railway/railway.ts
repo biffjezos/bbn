@@ -1,0 +1,143 @@
+// Railway Infrastructure as Code — whole project in one file.
+// Plan:  railway config plan     Apply:  railway config apply
+// See docs/deploy/railway.md for the first-deploy walkthrough.
+import { defineRailway, github, mongo, project, service } from "railway/iac";
+
+const REPO = "biffjezos/bbn";
+const BRANCH = "dev";
+const DB_NAME = "boomboom"; // must be identical across all backend services
+const PUBLIC_ORIGIN = "https://boom.up.railway.app";
+
+// Fixed ports so internal URLs are deterministic (each service reads PORT).
+const PORT = {
+  server: 8080,
+  gateway: 3000,
+  authority: 8081,
+  users: 3002,
+  location: 8083,
+  messages: 8084,
+  favourites: 8085,
+  blocks: 8086,
+  migration: 3099,
+} as const;
+type Name = keyof typeof PORT;
+
+// Private-network URL + hostname allowlist entry (hostname only, no port).
+const internal = (n: Name) => `http://${n}.railway.internal:${PORT[n]}`;
+const host = (n: Name) => `${n}.railway.internal`;
+
+export default defineRailway((ctx) => {
+  const db = mongo("MongoDB");
+
+  // Secrets live in Project → Shared Variables (create them first, see docs).
+  const JWT_SECRET = ctx.shared.JWT_SECRET;
+  const SERVICE_SECRET = ctx.shared.SERVICE_SECRET;
+  const EMAIL_PEPPER = ctx.shared.EMAIL_PEPPER;
+  const OPAQUE_SERVER_SETUP = ctx.shared.OPAQUE_SERVER_SETUP;
+
+  const svc = <E extends Record<string, any>>(n: Name, env: E) =>
+    service(n, {
+      source: github(REPO, { branch: BRANCH }),
+      build: { builder: "DOCKERFILE", dockerfilePath: `services/Dockerfile.${n}` },
+      deploy: {
+        healthcheckPath: "/health",
+        healthcheckTimeout: 120,
+        restartPolicyType: "ON_FAILURE",
+        restartPolicyMaxRetries: 5,
+      },
+      env: { PORT: String(PORT[n]), ...env },
+    });
+
+  const mongoEnv = {
+    MONGO_URI: db.env.MONGO_URL,
+    DB_NAME,
+    JWT_SECRET,
+    SERVICE_SECRET,
+  };
+
+  const migration = svc("migration", { ...mongoEnv });
+
+  const authority = svc("authority", {
+    ...mongoEnv,
+    EMAIL_PEPPER,
+    OPAQUE_SERVER_SETUP,
+    // optional, no default: ObjectId of a user to promote to admin on startup.
+    // Add `ADMIN_BOOTSTRAP_USER_ID: "<id>"` here (then remove it again).
+  });
+
+  const users = svc("users", {
+    ...mongoEnv,
+    OPAQUE_SERVER_SETUP,
+    SELF_PROMOTION_GUARD: "1", // optional; "1" blocks admins changing their own tier/role
+  });
+
+  const blocks = svc("blocks", { ...mongoEnv });
+
+  const favourites = svc("favourites", {
+    ...mongoEnv,
+    LOC_SERVICE_URL: internal("location"),
+    LOC_SERVICE_ALLOWED_HOST: host("location"),
+    AUTHORITY_SERVICE_URL: internal("authority"),
+    AUTHORITY_SERVICE_ALLOWED_HOST: host("authority"),
+  });
+
+  const location = svc("location", {
+    ...mongoEnv,
+    FAV_SERVICE_URL: internal("favourites"),
+    FAV_SERVICE_ALLOWED_HOST: host("favourites"),
+    AUTHORITY_SERVICE_URL: internal("authority"),
+    AUTHORITY_SERVICE_ALLOWED_HOST: host("authority"),
+    // optional tuning — values are the code defaults
+    LOCATION_STORE: "memory", // "db" persists live locations
+    LOCATION_SHARD_SIZE_M: "2000.0",
+    LOCATION_NEARBY_LIMIT: "200",
+    LOCATION_TTL_SECS: "600",
+    LOCATION_UPDATE_INTERVAL_SECS: "15",
+    LOCATION_UPDATE_DISTANCE_M: "100.0",
+    LOCATION_SWEEP_INTERVAL_SECS: "300",
+  });
+
+  const messages = svc("messages", {
+    ...mongoEnv,
+    LOC_SERVICE_URL: internal("location"),
+    LOC_SERVICE_ALLOWED_HOST: host("location"),
+    AUTHORITY_SERVICE_URL: internal("authority"),
+    AUTHORITY_SERVICE_ALLOWED_HOST: host("authority"),
+    FAV_SERVICE_URL: internal("favourites"),
+    FAV_SERVICE_ALLOWED_HOST: host("favourites"),
+  });
+
+  const gateway = svc("gateway", {
+    JWT_SECRET,
+    SERVICE_SECRET,
+    CORS_ORIGINS: PUBLIC_ORIGIN, // exact public origin(s), comma separated
+    AUTHORITY_SERVICE_URL: internal("authority"),
+    AUTHORITY_SERVICE_ALLOWED_HOST: host("authority"),
+    USER_SERVICE_URL: internal("users"),
+    USER_SERVICE_ALLOWED_HOST: host("users"),
+    LOC_SERVICE_URL: internal("location"),
+    LOC_SERVICE_ALLOWED_HOST: host("location"),
+    MSG_SERVICE_URL: internal("messages"),
+    MSG_SERVICE_ALLOWED_HOST: host("messages"),
+    FAV_SERVICE_URL: internal("favourites"),
+    FAV_SERVICE_ALLOWED_HOST: host("favourites"),
+    BLOCKS_SERVICE_URL: internal("blocks"),
+    BLOCKS_SERVICE_ALLOWED_HOST: host("blocks"),
+    MIGRATION_SERVICE_URL: internal("migration"),
+    MIGRATION_SERVICE_ALLOWED_HOST: host("migration"),
+    RUST_LOG: "info",
+  });
+
+  // Only public service. Create its domain in the dashboard (Networking → Domain)
+  // or with `railway domain`. ASSET_VERSION is intentionally unset: when absent
+  // the server falls back to the git commit SHA (an empty value would NOT).
+  const server = svc("server", {
+    JWT_SECRET,
+    GATEWAY_URL: internal("gateway"),
+    GATEWAY_ALLOWED_HOST: host("gateway"),
+  });
+
+  return project("bbn", {
+    resources: [db, migration, authority, users, blocks, favourites, location, messages, gateway, server],
+  });
+});
