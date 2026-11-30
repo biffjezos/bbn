@@ -162,6 +162,63 @@ async fn auth_register_start(
     Json(json!({ "registrationResponse": BASE64_STANDARD.encode(result.message.serialize()) })).into_response()
 }
 
+// ── Registration gate ─────────────────────────────────────────────────────────
+//
+// While no admin account exists, only ONE account may be registered; further
+// registrations are rejected until an admin exists (promoted via
+// ADMIN_BOOTSTRAP_USER_ID). The single slot is claimed by inserting a document
+// with a fixed _id, so MongoDB's uniqueness makes the claim atomic.
+
+enum Gate {
+    /// An admin exists: registration is open.
+    Open,
+    /// No admin yet and this registration claimed the single slot.
+    Claimed,
+    /// No admin yet and the slot is taken.
+    Closed,
+}
+
+const FIRST_ACCOUNT_ID: &str = "first_account";
+/// A claim younger than this is treated as a registration still in flight.
+const CLAIM_IN_FLIGHT_MS: i64 = 60_000;
+
+async fn registration_gate(
+    db: &mongodb::Database,
+    new_id: mongodb::bson::oid::ObjectId,
+) -> Result<Gate, mongodb::error::Error> {
+    use mongodb::bson::Document;
+    let users = db.collection::<Document>("users");
+    if users.find_one(doc! { "role": "admin" }).await?.is_some() {
+        return Ok(Gate::Open);
+    }
+    let lock = db.collection::<Document>("meta_registration");
+    for _ in 0..2 {
+        match lock.insert_one(doc! {
+            "_id": FIRST_ACCOUNT_ID, "userId": new_id, "createdAt": DateTime::now(),
+        }).await {
+            Ok(_) => return Ok(Gate::Claimed),
+            Err(e) if e.to_string().contains("11000") => {
+                let Some(held) = lock.find_one(doc! { "_id": FIRST_ACCOUNT_ID }).await? else { continue };
+                let age_ms = DateTime::now().timestamp_millis()
+                    - held.get_datetime("createdAt").map(|d| d.timestamp_millis()).unwrap_or(0);
+                let Ok(owner) = held.get_object_id("userId") else { return Ok(Gate::Closed) };
+                if age_ms < CLAIM_IN_FLIGHT_MS || users.find_one(doc! { "_id": owner }).await?.is_some() {
+                    return Ok(Gate::Closed);
+                }
+                // Stale claim (that account was never created or has been deleted): free it and retry.
+                let _ = lock.delete_one(doc! { "_id": FIRST_ACCOUNT_ID, "userId": owner }).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Gate::Closed)
+}
+
+async fn release_first_account_claim(db: &mongodb::Database, id: mongodb::bson::oid::ObjectId) {
+    let _ = db.collection::<mongodb::bson::Document>("meta_registration")
+        .delete_one(doc! { "_id": FIRST_ACCOUNT_ID, "userId": id }).await;
+}
+
 // ── POST /auth/register/finish ────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -216,7 +273,22 @@ async fn auth_register_finish(
     let email_salt_bytes: [u8; 16] = rand::thread_rng().r#gen();
     let email_salt_b64 = BASE64_STANDARD.encode(email_salt_bytes);
 
+    let new_id = mongodb::bson::oid::ObjectId::new();
+    let claimed = match registration_gate(&state.db, new_id).await {
+        Ok(Gate::Open)    => false,
+        Ok(Gate::Claimed) => true,
+        Ok(Gate::Closed)  => return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "Registration is closed until an administrator has been set up.",
+                "code":  "REGISTRATION_CLOSED",
+            })),
+        ).into_response(),
+        Err(e) => { eprintln!("[authority/register/finish] gate: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+    };
+
     let insert_result = state.db.collection::<mongodb::bson::Document>("users").insert_one(doc! {
+        "_id": new_id,
         "emailHash": &db_email_hash, "emailSalt": &email_salt_b64,
         "nickname": &nickname, "opaqueRecord": opaque_binary,
         "age": age as i32, "sex": &sex,
@@ -224,6 +296,9 @@ async fn auth_register_finish(
         "tokenVersion": 0_i32, "createdAt": DateTime::now(),
     }).await;
 
+    if insert_result.is_err() && claimed {
+        release_first_account_claim(&state.db, new_id).await;
+    }
     let inserted_id = match insert_result {
         Ok(r)  => match r.inserted_id.as_object_id() {
             Some(oid) => oid.to_hex(),

@@ -115,3 +115,17 @@ MAP_TILE_DARK_FILTER=0
 Set `MAP_TILE_DARK_FILTER=1` to darken light tiles. For a provider that needs an API key, put the key in the URL
 (it is visible to the browser anyway) and set the provider's required attribution. OpenStreetMap's public tile server
 is for light use only; switch providers for heavy production traffic. Redeploy `server` after changing a variable.
+
+## First admin and the registration gate
+
+While no admin account exists, **only one account can be registered**; further registrations are rejected
+("Registration is closed until an administrator has been set up.") until an admin exists. Guests are unaffected.
+
+To create the first admin:
+1. Register the first account on the public URL.
+2. Copy its user id (the `sub` claim of its token, also returned by `GET /api/users/me`).
+3. Set `ADMIN_BOOTSTRAP_USER_ID=<id>` on the `authority` service and redeploy it. At startup, if no admin exists,
+   that user is promoted to admin. Log in again afterwards.
+4. Remove `ADMIN_BOOTSTRAP_USER_ID`. Registration is open again as soon as the admin exists.
+
+If the first account is deleted before an admin exists, the slot is freed after a short delay.
