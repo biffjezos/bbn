@@ -1,5 +1,5 @@
 [workspace]
-members  = ["common", "authority-service", "location-service", "blocks-service", "favourites-service", "messages-service", "users-service", "gateway", "migration-service", "server"]
+members  = ["common", "authority-service", "location-service", "blocks-service", "favourites-service", "messages-service", "users-service", "gateway", "server"]
 resolver = "2"
 
 [workspace.dependencies]

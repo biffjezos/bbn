@@ -67,7 +67,7 @@ pub async fn proxy(
     // SSRF guard — reject any URL not rooted at a known internal service.
     let allowed = [
         &state.authority_url, &state.user_url, &state.loc_url,
-        &state.msg_url, &state.fav_url, &state.blocks_url, &state.migration_url,
+        &state.msg_url, &state.fav_url, &state.blocks_url,
     ];
     if !allowed.iter().any(|base| url.starts_with(base.as_str())) {
         eprintln!("[gateway] proxy: rejected non-internal URL: {url}");

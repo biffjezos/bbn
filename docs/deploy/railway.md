@@ -8,7 +8,7 @@ Only `server` is public; everything else uses the private network (`<name>.railw
 > Docs: <https://docs.railway.com/infrastructure-as-code>
 
 ```
-Browser ─► server ─► gateway ─► authority / users / location / messages / favourites / blocks / migration
+Browser ─► server ─► gateway ─► authority / users / location / messages / favourites / blocks
                                    (location, messages, favourites also call each other + authority)
 All backends ─► MongoDB (one shared database, `boomboom`)
 ```
@@ -60,8 +60,7 @@ railway config apply    # asks for confirmation
 Then in the dashboard: `server` → **Settings → Networking → Generate Domain** (or attach `boom.up.railway.app`).
 Keep every other service private (no public domain).
 
-Deploy order does not matter much, but `migration` should be healthy before `gateway` boots
-(the gateway calls it on startup and only logs if it fails — indexes would then be missing; redeploy `gateway`).
+Deploy order does not matter much. Indexes and seed data are created by each service at startup.
 
 ## 4. What the file sets
 
@@ -69,14 +68,13 @@ All values below come from reading the code; secrets are the only blanks.
 
 | Service | Port | Mandatory vars (besides `PORT`) | Optional vars |
 |---|---|---|---|
-| migration | 3099 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` (default `boomboom`) |
 | authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_BOOTSTRAP_USER_ID` |
 | users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD=1` |
 | blocks | 8086 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` |
 | favourites | 8085 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` | `DB_NAME` |
 | location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
 | messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
-| gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks, migration | `RUST_LOG` |
+| gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks | `RUST_LOG` |
 | server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR` |
 
 - `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
@@ -89,18 +87,16 @@ All values below come from reading the code; secrets are the only blanks.
 ## 5. Verify
 
 1. Each service's *Deployments* tab shows a passing `/health` check.
-2. `migration` logs show migrations applied (`_migrations` collection exists).
-3. Open the `server` domain; guest login should work.
+2. Open the `server` domain; guest login should work.
 
 ## Caveats
 
 - **Private networking & IPv4**: services bind `0.0.0.0`. Legacy IPv6-only Railway environments would need `[::]`.
-- **Plan limits**: the Railway free plan cannot provision 10 resources (apply fails with "Free plan resource provision limit exceeded"); a paid plan is required.
+- **Plan limits**: the Railway free plan cannot provision 9 resources (apply fails with "Free plan resource provision limit exceeded"); a paid plan is required.
 - **Partial**: `railway.ts` exports `partial = "bbn-iac"`, so it only manages what it declares and will not delete services created by hand.
 - **Branch**: services deploy from `dev` (change `BRANCH` in `railway.ts`).
 - **IaC beta**: the `railway` SDK's IaC API is marked beta; the file was evaluated locally but has not yet been
   planned against a real project. Read `railway config plan` carefully before applying.
 - `LOCATION_STORE=memory` loses live locations on restart; `db` persists them.
-- `migration` exposes `/migrate/reset` (clears collections) — never give it a public domain.
 - Gateway rate-limit buckets are in-process: run a single gateway replica (AUDIT PERF-4.1).
-- Older READMEs mention `ALLOWED_ORIGINS`, `AUTH_SERVICE_URL`, `TIERS_SERVICE_*`, `MIGRATE_PORT`: stale, unused.
+- Older READMEs mention `ALLOWED_ORIGINS`, `AUTH_SERVICE_URL`, `TIERS_SERVICE_*`: stale, unused.

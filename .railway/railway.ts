@@ -21,7 +21,6 @@ const PORT = {
   messages: 8084,
   favourites: 8085,
   blocks: 8086,
-  migration: 3099,
 } as const;
 type Name = keyof typeof PORT;
 
@@ -58,8 +57,6 @@ export default defineRailway(() => {
     JWT_SECRET,
     SERVICE_SECRET,
   };
-
-  const migration = svc("migration", { ...mongoEnv });
 
   const authority = svc("authority", {
     ...mongoEnv,
@@ -127,8 +124,6 @@ export default defineRailway(() => {
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     BLOCKS_SERVICE_URL: internal("blocks"),
     BLOCKS_SERVICE_ALLOWED_HOST: host("blocks"),
-    MIGRATION_SERVICE_URL: internal("migration"),
-    MIGRATION_SERVICE_ALLOWED_HOST: host("migration"),
     RUST_LOG: "info",
   });
 
@@ -142,6 +137,6 @@ export default defineRailway(() => {
   });
 
   return project("bbn", {
-    resources: [db, migration, authority, users, blocks, favourites, location, messages, gateway, server],
+    resources: [db, authority, users, blocks, favourites, location, messages, gateway, server],
   });
 });

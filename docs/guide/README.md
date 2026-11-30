@@ -119,7 +119,6 @@ Browser (GitLab Pages)
     ▼
 server.js — public gateway (port 3000)
     │  Proxies all /api/* requests to internal services
-    │  Runs migration-service on boot
     │
     ├── auth-service.js       (port 3001)  Guest tokens, register, login
     ├── users-service.js      (port 3002)  Profiles, crypto key storage
@@ -194,13 +193,12 @@ See [Messages](messages.md) for the full E2EE protocol details.
 │   └── Gemfile                   Jekyll dependencies
 │
 ├── services/
-│   ├── server.js                 Gateway + migration runner
+│   ├── server.js                 Gateway
 │   ├── auth-service.js           Authentication
 │   ├── users-service.js          Users + crypto key storage
 │   ├── location-service.js       Location
 │   ├── messages-service.js       Messages
 │   ├── favourites-service.js     Favourites
-│   ├── migration-service.js      Standalone migration reference
 │   └── tiers-service.js          Tier definitions
 │
 ├── README.md                     This file
@@ -211,7 +209,6 @@ See [Messages](messages.md) for the full E2EE protocol details.
 ├── messages.md                   → Messaging & E2EE
 ├── favourites.md                 → Favourites
 ├── tiers.md                      → Tier system
-└── migrations.md                 → Migration runner
 ```
 
 ---
@@ -224,7 +221,6 @@ See [Messages](messages.md) for the full E2EE protocol details.
 | `DB_NAME` | All services | Database name (default: `boomboom`) |
 | `JWT_SECRET` | All services | Shared secret for JWTs. **Must be identical across all services.** |
 | `PORT` | Each service | Port the service listens on |
-| `MIGRATE_PORT` | `server.js` | Internal migration service port (default: 3099) |
 | `AUTH_SERVICE_URL` | `server.js` | Internal URL of auth-service |
 | `USER_SERVICE_URL` | `server.js` | Internal URL of users-service |
 | `LOC_SERVICE_URL` | `server.js` | Internal URL of location-service |
@@ -241,7 +237,7 @@ Push to `main`. The CI pipeline runs Jekyll and publishes automatically. The API
 
 ### Backend (Railway)
 
-Each service is a separate Railway deployment. On boot, `server.js` calls `POST /migrate/run` before opening the gateway.
+Each service is a separate Railway deployment. 
 
 | Changed file | Redeploy |
 |---|---|
@@ -281,7 +277,6 @@ node services/server.js
 | [Messages](messages.md) | Send, read, E2EE encryption format, expiry |
 | [Favourites](favourites.md) | Add, remove, online status |
 | [Tiers](tiers.md) | Tier system, future ABAC plans |
-| [Migrations](migrations.md) | Migration runner, adding migrations |
 
 ---
 
