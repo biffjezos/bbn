@@ -242,12 +242,16 @@ async function renderMyProfile() {
             newPublicKey = keys.publicKey;
           }
         }
-        await Api.changePassword({ password: nw });
-        if (newPublicKey && newEncBlob) await Api.saveKeys(newPublicKey, newEncBlob);
+        // Server verifies the current password, then returns a fresh token
+        // (the old one is revoked by the tokenVersion bump).
+        const res = await Api.changePassword({ currentPassword: curr, password: nw });
+        if (newPublicKey && newEncBlob) await Api.saveKeys(newPublicKey, newEncBlob, res.token);
         alertEl.className = 'alert alert-success';
-        alertEl.textContent = 'Password updated.';
+        alertEl.textContent = 'Password updated. Please log in again.';
         alertEl.classList.remove('d-none');
         ['currentPw', 'newPw', 'confirmPw'].forEach(id => { document.getElementById(id).value = ''; });
+        // Logging out after a password change is intentional.
+        setTimeout(() => window.Auth?.logout?.(), 1500);
       } catch (err) {
         alertEl.className = 'alert alert-danger';
         alertEl.textContent = err.message || 'Could not update the password. Please try again.';

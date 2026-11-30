@@ -91,17 +91,30 @@ export const Api = {
         });
     },
 
-    changePassword: async ({ password, emailHash }) => {
+    // Changing the password requires proof of the current one (OPAQUE login),
+    // verified server-side. Passwords never leave the browser.
+    changePassword: async ({ currentPassword, password }) => {
         const opaque = window.OpaqueClient;
-        const regRequest = await opaque.registerStart(password);
+        const credentialRequest   = await opaque.loginStart(currentPassword);
+        const registrationRequest = await opaque.registerStart(password);
         const startRes = await apiFetch('/users/me/password/start', {
             method: 'POST',
-            body: JSON.stringify({ registrationRequest: regRequest }),
+            body: JSON.stringify({ credentialRequest, registrationRequest }),
         });
-        const regUpload = await opaque.registerFinish(password, startRes.registrationResponse);
+        let proof;
+        try {
+            proof = await opaque.loginFinish(currentPassword, startRes.credentialResponse);
+        } catch {
+            throw new Error('Current password is incorrect.');
+        }
+        const registrationUpload = await opaque.registerFinish(password, startRes.registrationResponse);
         return apiFetch('/users/me/password/finish', {
             method: 'POST',
-            body: JSON.stringify({ registrationUpload: regUpload, ...(emailHash ? { emailHash } : {}) }),
+            body: JSON.stringify({
+                stateToken: startRes.stateToken,
+                credentialFinalization: proof.finalization,
+                registrationUpload,
+            }),
         });
     },
 
@@ -109,7 +122,7 @@ export const Api = {
     updateMe: (fields) => apiFetch('/users/me', { method: 'PUT', body: JSON.stringify(fields) }),
     deleteMe: () => apiFetch('/users/me', { method: 'DELETE' }),
     getProfile: (userId) => apiFetch(`/users/${encodeURIComponent(userId)}/profile`),
-    saveKeys: (publicKey, encryptedPrivateKey) => apiFetch('/users/me/keys', { method: 'PUT', body: JSON.stringify({ publicKey, encryptedPrivateKey }) }),
+    saveKeys: (publicKey, encryptedPrivateKey, token) => apiFetch('/users/me/keys', { method: 'PUT', body: JSON.stringify({ publicKey, encryptedPrivateKey }), ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) }),
     getMyKeys: () => apiFetch('/users/me/keys'),
     getPreferences: () => apiFetch('/users/me/preferences'),
     updatePreferences: (prefs) => apiFetch('/users/me/preferences', { method: 'PUT', body: JSON.stringify(prefs) }),
