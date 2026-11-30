@@ -62,7 +62,7 @@ self.addEventListener('activate', event => {
 });
 
 // Fetch strategy
-//  - Scripts and styles: network first (revalidated), so a deploy reaches users right
+//  - Scripts, styles and translations: network first (revalidated), so a deploy reaches users right
 //    away. The cache is only a fallback when offline. (Cache-first used to keep serving
 //    old scripts, e.g. a stale map.js next to newer files.)
 //  - Pages (navigations): network first; offline falls back to the cached '/'.
@@ -85,7 +85,7 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    if (url.pathname.startsWith('/scripts/') || url.pathname.startsWith('/styles/')) {
+    if (url.pathname.startsWith('/scripts/') || url.pathname.startsWith('/styles/') || url.pathname.startsWith('/i18n/')) {
         event.respondWith(
             fetch(req, { cache: 'no-cache' })
                 .then(res => {

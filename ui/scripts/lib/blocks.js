@@ -2,6 +2,8 @@
 // bOOmbOOm.NOW! — BlockModule (module version)
 // ============================================================
 
+import { t } from './i18n.js';
+
 let _pendingUserId = null;
 let _pendingNickname = null;
 
@@ -43,7 +45,7 @@ async function submitBlock() {
         document.dispatchEvent(new CustomEvent('bbn:user-blocked', { detail: { userId } }));
     } catch (err) {
         if (errEl) {
-            errEl.textContent = err.message || 'Could not block user. Try again.';
+            errEl.textContent = err.message || t('block.failed.error');
             errEl.classList.remove('d-none');
         }
     } finally {

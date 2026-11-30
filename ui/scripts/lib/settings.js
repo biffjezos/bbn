@@ -2,6 +2,7 @@
 
 import { Api } from './api.js';
 import { Auth } from './auth.js';
+import { t } from './i18n.js';
 
 // Preference keys (localStorage) — must match prefs.js
 const PREF_MAP_ZOOM = 'bbn_pref_map_zoom';
@@ -36,8 +37,8 @@ export async function initAccountInfo() {
   const jwt = parseJwt(Auth.getToken());
   if (jwt) {
     const rows = [];
-    if (jwt.tier)                        rows.push(infoRow('Tier', jwt.tier));
-    if (jwt.role && jwt.role !== 'user') rows.push(infoRow('Role', jwt.role));
+    if (jwt.tier)                        rows.push(infoRow(t('settings.account_tier.label'), jwt.tier));
+    if (jwt.role && jwt.role !== 'user') rows.push(infoRow(t('settings.account_role.label'), jwt.role));
     if (rows.length) wrap.innerHTML = rows.join('');
   }
 
@@ -45,9 +46,9 @@ export async function initAccountInfo() {
   try {
     const me = await Api.getMe();
     const rows = [];
-    if (me.email)                        rows.push(infoRow('Email', me.email));
-    if (me.tier)                         rows.push(infoRow('Tier', me.tier));
-    if (me.role && me.role !== 'user')   rows.push(infoRow('Role', me.role));
+    if (me.email)                        rows.push(infoRow(t('settings.account_email.label'), me.email));
+    if (me.tier)                         rows.push(infoRow(t('settings.account_tier.label'), me.tier));
+    if (me.role && me.role !== 'user')   rows.push(infoRow(t('settings.account_role.label'), me.role));
     if (rows.length) wrap.innerHTML = rows.join('');
   } catch { /* JWT fallback already shown */ }
 }
@@ -62,8 +63,8 @@ export async function initAppLimits() {
   try {
     const info = await Api.getTierInfo(tier);
     const rows = [];
-    if (info.nearby_radius   != null) rows.push(infoRow('Nearby radius',  formatRadius(info.nearby_radius)));
-    if (info.message_radius  != null) rows.push(infoRow('Message radius', formatRadius(info.message_radius)));
+    if (info.nearby_radius   != null) rows.push(infoRow(t('settings.nearby_radius.label'),  formatRadius(info.nearby_radius)));
+    if (info.message_radius  != null) rows.push(infoRow(t('settings.message_radius.label'), formatRadius(info.message_radius)));
     if (rows.length) {
       fields.innerHTML = rows.join('');
       wrap.style.display = '';
@@ -87,13 +88,13 @@ export async function initPreferences() {
   saveBtn.onclick = () => {
     const zoom = parseInt(zoomEl.value, 10);
     if (isNaN(zoom) || zoom < 1 || zoom > 19) {
-      if (statusEl) statusEl.textContent = 'Zoom must be 1–19.';
+      if (statusEl) statusEl.textContent = t('settings.zoom_range.error');
       return;
     }
     localStorage.setItem(PREF_MAP_ZOOM, String(zoom));
     localStorage.setItem(PREF_FAV_PINS, String(favPinsEl.checked));
     if (statusEl) {
-      statusEl.textContent = 'Saved.';
+      statusEl.textContent = t('settings.saved.status');
       setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2000);
     }
   };
@@ -104,13 +105,13 @@ export async function initBlockedUsers() {
   const wrap = document.getElementById('blocksWrap');
   if (!wrap) return;
 
-  wrap.innerHTML = '<p class="text-muted-bb small">Loading…</p>';
+  wrap.innerHTML = '<p class="text-muted-bb small">' + t('settings.loading.text') + '</p>';
 
   try {
     const { blocks = [] } = await Api.getBlocks();
 
     if (blocks.length === 0) {
-      wrap.innerHTML = '<p class="text-muted-bb small">No blocked users.</p>';
+      wrap.innerHTML = '<p class="text-muted-bb small">' + t('settings.no_blocked.text') + '</p>';
       return;
     }
 
@@ -118,7 +119,7 @@ export async function initBlockedUsers() {
       wrap.innerHTML = list.map(b => `
         <div class="d-flex align-items-center justify-content-between mb-2" data-blocked-id="${escHtml(b.userId)}">
           <span class="small">${escHtml(b.nickname || b.userId)}</span>
-          <button class="btn btn-sm btn-bbn-ghost unblock-btn" data-uid="${escHtml(b.userId)}">Unblock</button>
+          <button class="btn btn-sm btn-bbn-ghost unblock-btn" data-uid="${escHtml(b.userId)}">${t('settings.unblock.button')}</button>
         </div>`).join('');
 
       wrap.querySelectorAll('.unblock-btn').forEach(btn => {
@@ -129,7 +130,7 @@ export async function initBlockedUsers() {
             await Api.unblockUser(uid);
             btn.closest('[data-blocked-id]').remove();
             if (!wrap.querySelector('[data-blocked-id]')) {
-              wrap.innerHTML = '<p class="text-muted-bb small">No blocked users.</p>';
+              wrap.innerHTML = '<p class="text-muted-bb small">' + t('settings.no_blocked.text') + '</p>';
             }
           } catch { btn.disabled = false; }
         };
@@ -138,7 +139,7 @@ export async function initBlockedUsers() {
 
     renderBlocks(blocks);
   } catch {
-    wrap.innerHTML = '<p class="text-muted-bb small">Could not load blocked users.</p>';
+    wrap.innerHTML = '<p class="text-muted-bb small">' + t('settings.blocked_load_failed.error') + '</p>';
   }
 }
 

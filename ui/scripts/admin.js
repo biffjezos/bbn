@@ -57,7 +57,7 @@ function _buildTierSelect(uid, currentTier, disabled) {
   var dis = disabled ? ' disabled' : '';
   if (!_cachedTiers.length) {
     return '<input type="text" class="form-control form-control-sm" id="tier-' + escHtml(uid) + '"'
-      + ' value="' + escHtml(currentTier) + '" placeholder="e.g. premium"' + dis + ' />';
+      + ' value="' + escHtml(currentTier) + '" placeholder="' + escHtml(bbnT('admin.tier_example.placeholder')) + '"' + dis + ' />';
   }
   var opts = _cachedTiers.map(function (t) {
     return '<option value="' + escHtml(t.name) + '"' + (t.name === currentTier ? ' selected' : '') + '>'
@@ -76,7 +76,7 @@ async function initAdmin() {
   if (!panel) return;
 
   if (getAdminRole() !== 'admin') {
-    panel.innerHTML = '<div class="alert alert-danger mt-4">Access denied.</div>';
+    panel.innerHTML = '<div class="alert alert-danger mt-4">' + bbnT('admin.access_denied.error') + '</div>';
     return;
   }
 
@@ -84,23 +84,23 @@ async function initAdmin() {
     '<ul class="nav nav-tabs mt-4 mb-4" id="adminTabs" role="tablist">',
     '  <li class="nav-item" role="presentation">',
     '    <button class="nav-link active" data-tab="users" type="button">',
-    '      <i class="bi bi-people me-2"></i>Users</button>',
+    '      <i class="bi bi-people me-2"></i>' + bbnT('admin.users_tab.label') + '</button>',
     '  </li>',
     '  <li class="nav-item" role="presentation">',
     '    <button class="nav-link" data-tab="tiers" type="button">',
-    '      <i class="bi bi-layers me-2"></i>Tiers</button>',
+    '      <i class="bi bi-layers me-2"></i>' + bbnT('admin.tiers_tab.label') + '</button>',
     '  </li>',
     '  <li class="nav-item" role="presentation">',
     '    <button class="nav-link" data-tab="roles" type="button">',
-    '      <i class="bi bi-person-badge me-2"></i>Roles</button>',
+    '      <i class="bi bi-person-badge me-2"></i>' + bbnT('admin.roles_tab.label') + '</button>',
     '  </li>',
     '  <li class="nav-item" role="presentation">',
     '    <button class="nav-link" data-tab="features" type="button">',
-    '      <i class="bi bi-toggles me-2"></i>Features</button>',
+    '      <i class="bi bi-toggles me-2"></i>' + bbnT('admin.features_tab.label') + '</button>',
     '  </li>',
     '  <li class="nav-item" role="presentation">',
     '    <button class="nav-link" data-tab="settings" type="button">',
-    '      <i class="bi bi-sliders me-2"></i>Settings</button>',
+    '      <i class="bi bi-sliders me-2"></i>' + bbnT('admin.settings_tab.label') + '</button>',
     '  </li>',
     '</ul>',
     '<div id="adminTabContent"></div>',
@@ -131,12 +131,12 @@ async function renderUsersTab() {
     '<div class="row g-3 mb-4">',
     '  <div class="col-12 col-md-7">',
     '    <div class="input-group">',
-    '      <input type="text" class="form-control" id="adminUserSearch" placeholder="Search users…" />',
+    '      <input type="text" class="form-control" id="adminUserSearch" placeholder="' + escHtml(bbnT('admin.users_search.placeholder')) + '" />',
     '      <select class="form-select" id="adminSearchBy" style="max-width:150px">',
-    '        <option value="nickname">Nickname</option>',
-    '        <option value="id">User ID</option>',
+    '        <option value="nickname">' + bbnT('admin.search_by_nickname.option') + '</option>',
+    '        <option value="id">' + bbnT('admin.search_by_id.option') + '</option>',
     '      </select>',
-    '      <button class="btn btn-bbn-primary" id="adminSearchBtn"><i class="bi bi-search me-1"></i>Search</button>',
+    '      <button class="btn btn-bbn-primary" id="adminSearchBtn"><i class="bi bi-search me-1"></i>' + bbnT('admin.users_search.button') + '</button>',
     '    </div>',
     '  </div>',
     '</div>',
@@ -163,14 +163,14 @@ async function runUserSearch() {
   var by  = document.getElementById('adminSearchBy').value;
   var out = document.getElementById('adminUserResults');
   var parsed = parseAdminSearchQuery(raw);
-  out.innerHTML = '<p class="text-muted-bb small">Searching…</p>';
+  out.innerHTML = '<p class="text-muted-bb small">' + bbnT('admin.users_searching.status') + '</p>';
   try {
     var params = { by: by };
     if (parsed.q)           params.q           = parsed.q;
     if (parsed.accountType) params.accountType = parsed.accountType;
     var data = await window.Api.adminSearchUsers(params);
     if (!data.users || !data.users.length) {
-      out.innerHTML = '<p class="text-muted-bb small">No results.</p>';
+      out.innerHTML = '<p class="text-muted-bb small">' + bbnT('admin.users_no_results.text') + '</p>';
       return;
     }
     out.innerHTML = data.users.map(renderUserCard).join('');
@@ -201,88 +201,88 @@ function renderUserCard(u) {
     ? '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#00e5a0;margin-right:6px;vertical-align:middle"></span>'
     : '';
   var acctBadge  = u.accountType === 'venue'
-    ? '<span class="badge bg-secondary ms-1" style="font-size:0.65rem">venue</span>'
+    ? '<span class="badge bg-secondary ms-1" style="font-size:0.65rem">' + bbnT('admin.badge_venue.label') + '</span>'
     : '';
   var adminBadge = u.role === 'admin'
-    ? '<span class="badge bg-danger ms-1" style="font-size:0.65rem">admin</span>'
+    ? '<span class="badge bg-danger ms-1" style="font-size:0.65rem">' + bbnT('admin.badge_admin.label') + '</span>'
     : u.role === 'venue_manager'
-      ? '<span class="badge bg-info ms-1" style="font-size:0.65rem">venue manager</span>'
+      ? '<span class="badge bg-info ms-1" style="font-size:0.65rem">' + bbnT('admin.badge_venue_manager.label') + '</span>'
       : '';
 
   var isVenue = u.accountType === 'venue';
   var isSelf  = _selfPromotionGuard && u.userId === getAdminSub();
   var selfNote = isSelf
     ? '<div class="small mt-2" style="color:var(--bbn-muted,#888)">'
-      + '<i class="bi bi-lock me-1"></i>You cannot modify your own tier or role.</div>'
+      + '<i class="bi bi-lock me-1"></i>' + bbnT('admin.self_modify.notice') + '</div>'
     : '';
 
   // Venue cards: show manager field + reassign control instead of role/save.
   var expandedBody = isVenue ? [
     '    <div class="row g-3 mb-3">',
     '      <div class="col-12 col-sm-6 col-md-4">',
-    '        <div class="small text-muted-bb mb-1">Venue ID</div>',
+    '        <div class="small text-muted-bb mb-1">' + bbnT('admin.venue_id.label') + '</div>',
     '        <div class="d-flex align-items-center gap-1">',
     '          <code style="font-size:0.72rem;word-break:break-all">' + escHtml(u.userId) + '</code>',
-    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.userId) + '" title="Copy ID" style="line-height:1">',
+    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.userId) + '" title="' + escHtml(bbnT('admin.copy_id.tooltip')) + '" style="line-height:1">',
     '            <i class="bi bi-clipboard" style="font-size:0.72rem"></i>',
     '          </button>',
     '        </div>',
     '      </div>',
     '      <div class="col-12 col-sm-6 col-md-4">',
-    '        <div class="small text-muted-bb mb-1">Current Manager ID</div>',
+    '        <div class="small text-muted-bb mb-1">' + bbnT('admin.manager_id.label') + '</div>',
     '        <div class="d-flex align-items-center gap-1">',
     '          <code style="font-size:0.72rem;word-break:break-all" id="mgr-current-' + escHtml(u.userId) + '">' + escHtml(u.managerId || '—') + '</code>',
-    '          ' + (u.managerId ? '<button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.managerId) + '" title="Copy Manager ID" style="line-height:1"><i class="bi bi-clipboard" style="font-size:0.72rem"></i></button>' : ''),
+    '          ' + (u.managerId ? '<button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.managerId) + '" title="' + escHtml(bbnT('admin.copy_manager_id.tooltip')) + '" style="line-height:1"><i class="bi bi-clipboard" style="font-size:0.72rem"></i></button>' : ''),
     '        </div>',
     '      </div>',
     '      <div class="col-6 col-md-2">',
-    '        <label class="form-label small mb-1" for="tier-' + escHtml(u.userId) + '">Tier</label>',
+    '        <label class="form-label small mb-1" for="tier-' + escHtml(u.userId) + '">' + bbnT('admin.tier.label') + '</label>',
     '        ' + _buildTierSelect(u.userId, u.tier, isSelf),
     selfNote,
     '      </div>',
     '    </div>',
     '    <div class="row g-3 mb-3">',
     '      <div class="col-12 col-md-6">',
-    '        <label class="form-label small mb-1" for="new-mgr-' + escHtml(u.userId) + '">Reassign Manager</label>',
+    '        <label class="form-label small mb-1" for="new-mgr-' + escHtml(u.userId) + '">' + bbnT('admin.reassign_manager.label') + '</label>',
     '        <select class="form-select form-select-sm" id="new-mgr-' + escHtml(u.userId) + '">',
-    '          <option value="">Loading venue managers…</option>',
+    '          <option value="">' + bbnT('admin.loading_managers.option') + '</option>',
     '        </select>',
     '      </div>',
     '    </div>',
     '    <div class="d-flex align-items-center gap-3 flex-wrap">',
     '      <button class="btn btn-bbn-primary btn-sm" data-save-user="' + escHtml(u.userId) + '">',
-    '        <i class="bi bi-check2 me-1"></i>Save Tier',
+    '        <i class="bi bi-check2 me-1"></i>' + bbnT('admin.save_tier.button'),
     '      </button>',
     '      <button class="btn btn-bbn-ghost btn-sm" data-reassign-venue="' + escHtml(u.userId) + '">',
-    '        <i class="bi bi-person-fill-gear me-1"></i>Reassign Manager',
+    '        <i class="bi bi-person-fill-gear me-1"></i>' + bbnT('admin.reassign_manager.button'),
     '      </button>',
     '      <span id="save-status-' + escHtml(u.userId) + '" style="font-size:0.8rem"></span>',
     '    </div>',
   ].join('') : [
     '    <div class="row g-3 mb-3">',
     '      <div class="col-12 col-sm-6 col-md-4">',
-    '        <div class="small text-muted-bb mb-1">User ID</div>',
+    '        <div class="small text-muted-bb mb-1">' + bbnT('admin.user_id.label') + '</div>',
     '        <div class="d-flex align-items-center gap-1">',
     '          <code style="font-size:0.72rem;word-break:break-all">' + escHtml(u.userId) + '</code>',
-    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.userId) + '" title="Copy ID" style="line-height:1">',
+    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.userId) + '" title="' + escHtml(bbnT('admin.copy_id.tooltip')) + '" style="line-height:1">',
     '            <i class="bi bi-clipboard" style="font-size:0.72rem"></i>',
     '          </button>',
     '        </div>',
     '      </div>',
     '      <div class="col-6 col-md-2">',
-    '        <div class="small text-muted-bb mb-1">Age / Sex</div>',
+    '        <div class="small text-muted-bb mb-1">' + bbnT('admin.age_sex.label') + '</div>',
     '        <div>' + escHtml(u.age != null ? String(u.age) : '—') + ' / ' + escHtml(u.sex || '—') + '</div>',
     '      </div>',
     '      <div class="col-6 col-md-2">',
-    '        <div class="small text-muted-bb mb-1">Token version</div>',
+    '        <div class="small text-muted-bb mb-1">' + bbnT('admin.token_version.label') + '</div>',
     '        <div>' + escHtml(String(u.tokenVersion)) + '</div>',
     '      </div>',
     '      <div class="col-6 col-md-2">',
-    '        <label class="form-label small mb-1" for="tier-' + escHtml(u.userId) + '">Tier</label>',
+    '        <label class="form-label small mb-1" for="tier-' + escHtml(u.userId) + '">' + bbnT('admin.tier.label') + '</label>',
     '        ' + _buildTierSelect(u.userId, u.tier, isSelf),
     '      </div>',
     '      <div class="col-6 col-md-2">',
-    '        <label class="form-label small mb-1" for="role-' + escHtml(u.userId) + '">Role</label>',
+    '        <label class="form-label small mb-1" for="role-' + escHtml(u.userId) + '">' + bbnT('admin.role.label') + '</label>',
     '        <select class="form-select form-select-sm" id="role-' + escHtml(u.userId) + '"' + (isSelf ? ' disabled' : '') + '>',
     '          <option value="user"'           + (u.role === 'user'           ? ' selected' : '') + '>user</option>',
     '          <option value="venue_manager"'  + (u.role === 'venue_manager'  ? ' selected' : '') + '>venue_manager</option>',
@@ -293,7 +293,7 @@ function renderUserCard(u) {
     isSelf ? selfNote : '',
     '    <div class="d-flex align-items-center gap-3">',
     '      <button class="btn btn-bbn-primary btn-sm" data-save-user="' + escHtml(u.userId) + '">',
-    '        <i class="bi bi-check2 me-1"></i>Save Changes',
+    '        <i class="bi bi-check2 me-1"></i>' + bbnT('admin.save_changes.button'),
     '      </button>',
     '      <span id="save-status-' + escHtml(u.userId) + '" style="font-size:0.8rem"></span>',
     '    </div>',
@@ -333,15 +333,15 @@ async function _maybeLoadManagerDropdown(userId) {
     var data = await window.Api.adminListVenueManagers();
     var managers = (data.users || []).filter(function (u) { return u.role === 'venue_manager'; });
     if (!managers.length) {
-      sel.innerHTML = '<option value="">No venue managers found</option>';
+      sel.innerHTML = '<option value="">' + bbnT('admin.no_managers.option') + '</option>';
       return;
     }
-    sel.innerHTML = '<option value="">— select a venue manager —</option>'
+    sel.innerHTML = '<option value="">' + bbnT('admin.select_manager.option') + '</option>'
       + managers.map(function (m) {
           return '<option value="' + escHtml(m.userId) + '">' + escHtml(m.nickname) + '</option>';
         }).join('');
   } catch (e) {
-    sel.innerHTML = '<option value="">Failed to load managers</option>';
+    sel.innerHTML = '<option value="">' + bbnT('admin.load_managers_failed.option') + '</option>';
   }
 }
 
@@ -354,16 +354,16 @@ async function saveUserChanges(userId) {
   var newTier = tierEl.value.trim();
   var newRole = roleEl ? roleEl.value : null;
 
-  if (!newTier) { statusEl.className = 'text-danger'; statusEl.textContent = 'Tier cannot be empty.'; return; }
+  if (!newTier) { statusEl.className = 'text-danger'; statusEl.textContent = bbnT('admin.tier_empty.error'); return; }
 
   statusEl.className = 'text-muted-bb';
-  statusEl.textContent = 'Saving…';
+  statusEl.textContent = bbnT('admin.saving.status');
 
   try {
     // Re-fetch current values to know what actually changed.
     var res  = await window.Api.adminSearchUsers({ q: userId, by: 'id' });
     var user = res.users && res.users[0];
-    if (!user) throw new Error('User not found.');
+    if (!user) throw new Error(bbnT('admin.user_not_found.error'));
 
     var changes = {};
     if (newTier !== user.tier) changes.tier = newTier;
@@ -371,7 +371,7 @@ async function saveUserChanges(userId) {
 
     if (!Object.keys(changes).length) {
       statusEl.className = 'text-muted-bb';
-      statusEl.textContent = 'No changes.';
+      statusEl.textContent = bbnT('admin.no_changes.status');
       return;
     }
 
@@ -385,8 +385,8 @@ async function saveUserChanges(userId) {
 
     statusEl.className = 'text-success';
     statusEl.textContent = changes.role !== undefined
-      ? (result.token ? 'Saved. Session refreshed.' : 'Saved. User token invalidated — they will re-login on next request.')
-      : 'Tier saved.';
+      ? (result.token ? bbnT('admin.saved_session_refreshed.status') : bbnT('admin.saved_token_invalidated.status'))
+      : bbnT('admin.tier_saved.status');
   } catch (err) {
     statusEl.className = 'text-danger';
     statusEl.textContent = err.message;
@@ -401,12 +401,12 @@ async function reassignVenueManager(venueId) {
   var newManagerId = inputEl.value.trim();
   if (!newManagerId) {
     statusEl.className = 'text-danger';
-    statusEl.textContent = 'Paste the new manager\'s user ID first.';
+    statusEl.textContent = bbnT('admin.manager_id_required.error');
     return;
   }
 
   statusEl.className = 'text-muted-bb';
-  statusEl.textContent = 'Reassigning…';
+  statusEl.textContent = bbnT('admin.reassigning.status');
 
   try {
     await window.Api.adminReassignVenueManager(venueId, newManagerId);
@@ -414,7 +414,7 @@ async function reassignVenueManager(venueId) {
     if (currentEl) currentEl.textContent = newManagerId;
     inputEl.value = '';
     statusEl.className = 'text-success';
-    statusEl.textContent = 'Manager reassigned.';
+    statusEl.textContent = bbnT('admin.manager_reassigned.status');
   } catch (err) {
     statusEl.className = 'text-danger';
     statusEl.textContent = err.message;
@@ -425,7 +425,7 @@ async function reassignVenueManager(venueId) {
 
 async function renderTiersTab() {
   var content = document.getElementById('adminTabContent');
-  content.innerHTML = '<p class="text-muted-bb small">Loading tiers…</p>';
+  content.innerHTML = '<p class="text-muted-bb small">' + bbnT('admin.tiers_loading.status') + '</p>';
   try {
     var data = await window.Api.adminListTiers();
     _renderTiersList(data.tiers || []);
@@ -441,7 +441,7 @@ function _renderTiersList(tiers) {
   content.innerHTML = [
     '<div class="d-flex justify-content-end mb-3">',
     '  <button class="btn btn-bbn-primary btn-sm" id="addTierBtn">',
-    '    <i class="bi bi-plus-lg me-1"></i>New Tier',
+    '    <i class="bi bi-plus-lg me-1"></i>' + bbnT('admin.new_tier.button'),
     '  </button>',
     '</div>',
     '<div id="tiersList">',
@@ -473,15 +473,15 @@ function renderTierRow(t) {
     '  <div>',
     '    <span class="badge bg-' + escHtml(t.cls || 'secondary') + ' me-2">' + escHtml(t.label) + '</span>',
     '    <code style="font-size:0.8rem">' + escHtml(t.name) + '</code>',
-    '    <span class="text-muted-bb ms-2" style="font-size:0.78rem">rank ' + escHtml(String(t.rank)) + '</span>',
+    '    <span class="text-muted-bb ms-2" style="font-size:0.78rem">' + bbnT('admin.tier_rank.text', { rank: escHtml(String(t.rank)) }) + '</span>',
     '    <span class="text-muted-bb ms-3" style="font-size:0.78rem">',
-    '      nearby ' + escHtml(String(nearby)) + ' m',
-    '      · msg ' + escHtml(String(message)) + ' m',
+    '      ' + bbnT('admin.tier_nearby.text', { nearby: escHtml(String(nearby)) }),
+    '      · ' + bbnT('admin.tier_msg.text', { message: escHtml(String(message)) }),
     '    </span>',
     '  </div>',
     '  <div class="d-flex gap-2 flex-shrink-0">',
     '    <button class="btn btn-bbn-ghost btn-sm" data-edit-tier="' + escHtml(t.name) + '">',
-    '      <i class="bi bi-pencil me-1"></i>Edit',
+    '      <i class="bi bi-pencil me-1"></i>' + bbnT('admin.tier_edit.button'),
     '    </button>',
     '    <button class="btn btn-bbn-danger btn-sm" data-delete-tier="' + escHtml(t.name) + '">',
     '      <i class="bi bi-trash3"></i>',
@@ -515,7 +515,7 @@ function showTierForm(existing, allTiers) {
   var rankOpts = [];
   for (var r = 0; r <= maxRank + 1; r++) {
     var occupant = sortedForRank.find(function (t) { return (t.rank || 0) === r; });
-    var rlbl = occupant ? (r + ' — before ' + occupant.label) : (r + ' — append');
+    var rlbl = occupant ? bbnT('admin.tier_rank_before.option', { rank: r, label: occupant.label }) : bbnT('admin.tier_rank_append.option', { rank: r });
     rankOpts.push('<option value="' + r + '"' + (r === maxRank + 1 ? ' selected' : '') + '>' + escHtml(rlbl) + '</option>');
   }
   var rankField = isEdit
@@ -524,12 +524,12 @@ function showTierForm(existing, allTiers) {
 
   var nameRow = isEdit ? '' : [
     '<div class="col-12 col-sm-6 col-md-3">',
-    '  <label class="form-label">Name <span class="text-muted-bb" style="font-size:0.75rem">(slug, e.g. "vip")</span></label>',
+    '  <label class="form-label">' + bbnT('admin.tier_name.label') + ' <span class="text-muted-bb" style="font-size:0.75rem">' + bbnT('admin.tier_name.hint') + '</span></label>',
     '  <input type="text" class="form-control" id="tf-name" placeholder="vip" />',
     '</div>',
   ].join('');
 
-  var heading = isEdit ? '' : '<h6 class="mb-3">New Tier</h6>';
+  var heading = isEdit ? '' : '<h6 class="mb-3">' + bbnT('admin.new_tier.heading') + '</h6>';
 
   wrap.classList.remove('d-none');
   wrap.innerHTML = [
@@ -539,11 +539,11 @@ function showTierForm(existing, allTiers) {
     '  <div class="row g-3">',
     nameRow,
     '    <div class="col-12 col-sm-6 col-md-4">',
-    '      <label class="form-label">Label</label>',
+    '      <label class="form-label">' + bbnT('admin.tier_label.label') + '</label>',
     '      <input type="text" class="form-control" id="tf-label" value="' + escHtml(existing ? existing.label : '') + '" placeholder="VIP" />',
     '    </div>',
     '    <div class="col-6 col-md-3">',
-    '      <label class="form-label">Badge class</label>',
+    '      <label class="form-label">' + bbnT('admin.tier_badge_class.label') + '</label>',
     '      <select class="form-select" id="tf-cls">',
     ['secondary','primary','success','warning','danger','info'].map(function (c) {
       return '<option value="' + c + '"' + (cls === c ? ' selected' : '') + '>' + c + '</option>';
@@ -551,25 +551,25 @@ function showTierForm(existing, allTiers) {
     '      </select>',
     '    </div>',
     '    <div class="col-6 col-md-2">',
-    '      <label class="form-label">Rank</label>',
+    '      <label class="form-label">' + bbnT('admin.tier_rank.label') + '</label>',
     rankField,
     '    </div>',
     '  </div>',
     '  <div class="row g-3 mt-0">',
     '    <div class="col-6">',
-    '      <label class="form-label">Nearby radius (m)</label>',
+    '      <label class="form-label">' + bbnT('admin.tier_nearby_radius.label') + '</label>',
     '      <input type="number" class="form-control" id="tf-nearby" value="' + escHtml(String(nearby)) + '" min="1" />',
     '    </div>',
     '    <div class="col-6">',
-    '      <label class="form-label">Message radius (m)</label>',
-    '      <input type="number" class="form-control" id="tf-message" value="' + escHtml(String(message)) + '" min="1" placeholder="leave blank = none" />',
+    '      <label class="form-label">' + bbnT('admin.tier_message_radius.label') + '</label>',
+    '      <input type="number" class="form-control" id="tf-message" value="' + escHtml(String(message)) + '" min="1" placeholder="' + escHtml(bbnT('admin.tier_message_radius.placeholder')) + '" />',
     '    </div>',
     '  </div>',
     '  <div class="d-flex gap-2 mt-3">',
     '    <button class="btn btn-bbn-primary btn-sm" id="saveTierBtn">',
-    '      <i class="bi bi-check2 me-1"></i>' + (isEdit ? 'Update Tier' : 'Create Tier'),
+    '      <i class="bi bi-check2 me-1"></i>' + (isEdit ? bbnT('admin.tier_update.button') : bbnT('admin.tier_create.button')),
     '    </button>',
-    '    <button class="btn btn-bbn-ghost btn-sm" id="cancelTierBtn">Cancel</button>',
+    '    <button class="btn btn-bbn-ghost btn-sm" id="cancelTierBtn">' + bbnT('admin.cancel.button') + '</button>',
     '  </div>',
     '</div>',
   ].join('');
@@ -600,9 +600,9 @@ async function submitTierForm(existingName) {
     alertEl.classList.remove('d-none');
   }
 
-  if (!label)                                     return showAlert('Label is required.');
-  if (isNaN(nearbyM) || nearbyM < 1)              return showAlert('Valid nearby radius (m) required.');
-  if (messageStr && (isNaN(messageM) || messageM < 1)) return showAlert('Valid message radius (m) required.');
+  if (!label)                                     return showAlert(bbnT('admin.tier_label_required.error'));
+  if (isNaN(nearbyM) || nearbyM < 1)              return showAlert(bbnT('admin.tier_nearby_invalid.error'));
+  if (messageStr && (isNaN(messageM) || messageM < 1)) return showAlert(bbnT('admin.tier_message_invalid.error'));
 
   alertEl.classList.add('d-none');
 
@@ -612,7 +612,7 @@ async function submitTierForm(existingName) {
     var nameEl = document.getElementById('tf-name');
     var name   = nameEl ? nameEl.value.trim().toLowerCase() : '';
     if (!name || !/^[a-z][a-z0-9_]*$/.test(name))
-      return showAlert('Name must start with a letter and contain only lowercase letters, numbers, underscores.');
+      return showAlert(bbnT('admin.tier_name_invalid.error'));
     payload.name = name;
   }
 
@@ -629,12 +629,12 @@ async function submitTierForm(existingName) {
 }
 
 async function deleteTier(name) {
-  if (!confirm('Delete tier "' + name + '"? Users currently assigned this tier will keep the value in the DB until their tier is changed. This cannot be undone.')) return;
+  if (!confirm(bbnT('admin.tier_delete.confirm', { name: name }))) return;
   try {
     await window.Api.adminDeleteTier(name);
     renderTiersTab();
   } catch (err) {
-    alert('Error: ' + err.message);
+    alert(bbnT('admin.tier_delete.error', { message: err.message }));
   }
 }
 
@@ -644,41 +644,41 @@ function renderRolesTab() {
   var content = document.getElementById('adminTabContent');
   content.innerHTML = [
     '<p class="text-muted-bb small mb-4">',
-    '  Roles define what actions a user can perform. Tier controls feature access.',
-    '  Role and tier are orthogonal — a user can be <code>tier: premium, role: admin</code>.',
+    '  ' + bbnT('admin.roles_intro.text'),
+    '  ' + bbnT('admin.roles_orthogonal.text'),
     '</p>',
     '<div class="bbn-section mb-3">',
     '  <div class="d-flex align-items-center justify-content-between mb-2">',
-    '    <div><strong>user</strong> <span class="badge bg-secondary ms-2">default</span></div>',
+    '    <div><strong>user</strong> <span class="badge bg-secondary ms-2">' + bbnT('admin.role_default.label') + '</span></div>',
     '  </div>',
     '  <ul class="text-muted-bb small mb-0" style="padding-left:1.2rem">',
-    '    <li>Standard account. Access to all tier-gated features (map, messages, favourites).</li>',
-    '    <li>Cannot access the admin panel or modify other users.</li>',
+    '    <li>' + bbnT('admin.role_user_standard.text') + '</li>',
+    '    <li>' + bbnT('admin.role_user_limits.text') + '</li>',
     '  </ul>',
     '</div>',
     '<div class="bbn-section mb-3">',
     '  <div class="d-flex align-items-center justify-content-between mb-2">',
-    '    <div><strong>admin</strong> <span class="badge bg-danger ms-2">elevated</span></div>',
+    '    <div><strong>admin</strong> <span class="badge bg-danger ms-2">' + bbnT('admin.role_elevated.label') + '</span></div>',
     '  </div>',
     '  <ul class="text-muted-bb small mb-2" style="padding-left:1.2rem">',
-    '    <li>Full access to admin panel: user search, tier changes, role changes, tier CRUD.</li>',
-    '    <li>Cannot be self-assigned — must be granted by another admin.</li>',
-    '    <li>Changing a user\'s tier or role invalidates their active session (tokenVersion bump).</li>',
+    '    <li>' + bbnT('admin.role_admin_access.text') + '</li>',
+    '    <li>' + bbnT('admin.role_admin_self_assign.text') + '</li>',
+    '    <li>' + bbnT('admin.role_admin_token.text') + '</li>',
     '  </ul>',
     '  <div class="small" style="color:var(--bbn-muted,#888)">',
     '    <i class="bi bi-lock me-1"></i>',
-    '    Self-modification of tier or role is blocked in the admin UI. Server-side enforcement is controlled by the <code>SELF_PROMOTION_GUARD</code> env var.',
+    '    ' + bbnT('admin.role_admin_guard.notice'),
     '  </div>',
     '</div>',
     '<div class="bbn-section mb-3">',
     '  <div class="d-flex align-items-center justify-content-between mb-2">',
-    '    <div><strong>venue_manager</strong> <span class="badge bg-info ms-2">elevated</span></div>',
+    '    <div><strong>venue_manager</strong> <span class="badge bg-info ms-2">' + bbnT('admin.role_elevated.label') + '</span></div>',
     '  </div>',
     '  <ul class="text-muted-bb small mb-0" style="padding-left:1.2rem">',
-    '    <li>Regular user on the map — retains their own GPS presence, tier, and favourites/messaging.</li>',
-    '    <li>Can create, edit, and delete their linked venue account(s) via /profile.</li>',
-    '    <li>One venue per manager (current limit). Venue name, address, and location are immutable after creation.</li>',
-    '    <li>Cannot change a venue\'s tier (admin-only). Cannot grant themselves or others the venue_manager role.</li>',
+    '    <li>' + bbnT('admin.role_vm_regular.text') + '</li>',
+    '    <li>' + bbnT('admin.role_vm_manage.text') + '</li>',
+    '    <li>' + bbnT('admin.role_vm_limit.text') + '</li>',
+    '    <li>' + bbnT('admin.role_vm_restrictions.text') + '</li>',
     '  </ul>',
     '</div>',
   ].join('');
@@ -688,9 +688,20 @@ function renderRolesTab() {
 
 var TIER_ORDER = ['guest', 'regular', 'premium', 'unrestricted'];
 
+function _featureTierLabel(t) {
+  var labels = {
+    guest:        bbnT('admin.tier_guest.option'),
+    regular:      bbnT('admin.tier_regular.option'),
+    premium:      bbnT('admin.tier_premium.option'),
+    unrestricted: bbnT('admin.tier_unrestricted.option'),
+  };
+  // Custom tiers created by an admin have no translation: show the name capitalised, as before.
+  return labels[t] || (t.charAt(0).toUpperCase() + t.slice(1));
+}
+
 async function renderFeaturesTab() {
   var content = document.getElementById('adminTabContent');
-  content.innerHTML = '<p class="text-muted-bb small">Loading features…</p>';
+  content.innerHTML = '<p class="text-muted-bb small">' + bbnT('admin.features_loading.status') + '</p>';
   try {
     var data = await window.Api.adminListFeatures();
     var features = (data.features || []).slice().sort(function (a, b) {
@@ -699,9 +710,9 @@ async function renderFeaturesTab() {
 
     var html = ['<div id="featuresContainer">'];
     html.push('<div class="bbn-section mb-4">');
-    html.push('  <p class="small text-muted-bb mb-3">Set the minimum tier required to access each feature. Changes take effect within 60 seconds.</p>');
+    html.push('  <p class="small text-muted-bb mb-3">' + bbnT('admin.features_intro.text') + '</p>');
     if (features.length === 0) {
-      html.push('  <p class="text-muted-bb small">No features found.</p>');
+      html.push('  <p class="text-muted-bb small">' + bbnT('admin.features_empty.text') + '</p>');
     } else {
       html.push('  <div class="row g-3">');
       features.forEach(function (f) {
@@ -714,14 +725,14 @@ async function renderFeaturesTab() {
         html.push('          <select class="form-select form-select-sm" id="feature-tier-' + escHtml(f.name) + '" data-feature-name="' + escHtml(f.name) + '">');
         TIER_ORDER.forEach(function (t) {
           var sel = t === (f.minTier || f.min_tier) ? ' selected' : '';
-          html.push('            <option value="' + t + '"' + sel + '>' + t.charAt(0).toUpperCase() + t.slice(1) + '</option>');
+          html.push('            <option value="' + t + '"' + sel + '>' + _featureTierLabel(t) + '</option>');
         });
         html.push('          </select>');
         html.push('          <button class="btn btn-bbn-primary btn-sm flex-shrink-0"'
           + ' data-save-feature="' + escHtml(f.name) + '"'
           + ' data-feature-label="' + escHtml(f.label) + '"'
           + ' data-feature-desc="' + escHtml(f.description) + '"'
-          + '>Save</button>');
+          + '>' + bbnT('admin.save.button') + '</button>');
         html.push('        </div>');
         html.push('        <div id="feature-msg-' + escHtml(f.name) + '" class="small mt-1" style="min-height:1em"></div>');
         html.push('      </div>');
@@ -748,7 +759,7 @@ async function saveFeatureMinTier(name) {
   if (!sel || !msg) return;
   var minTier = sel.value;
   msg.style.color = '';
-  msg.textContent = 'Saving…';
+  msg.textContent = bbnT('admin.saving.status');
   try {
     await window.Api.adminUpdateFeature(name, {
       label:       btn ? btn.dataset.featureLabel : name,
@@ -756,24 +767,26 @@ async function saveFeatureMinTier(name) {
       minTier:     minTier,
     });
     msg.style.color = 'var(--bbn-success, #00e5a0)';
-    msg.textContent = 'Saved.';
-    setTimeout(function () { if (msg.textContent === 'Saved.') msg.textContent = ''; }, 2000);
+    msg.textContent = bbnT('admin.saved.status');
+    setTimeout(function () { if (msg.textContent === bbnT('admin.saved.status')) msg.textContent = ''; }, 2000);
   } catch (err) {
     msg.style.color = 'var(--bbn-danger, #e74c3c)';
-    msg.textContent = err.message || 'Error saving.';
+    msg.textContent = err.message || bbnT('admin.save_failed.error');
   }
 }
 
 // ── Settings tab ──────────────────────────────────────────────
 
-var SETTING_SECTION_LABELS = {
-  rate_limits: 'Rate Limits',
-  auth:        'Authentication',
-  security:    'Session & Security',
-  meeting:     'Meeting Tracker',
-  messages:    'Messages',
-  requests:    'Requests',
-};
+function _settingSectionLabels() {
+  return {
+    rate_limits: bbnT('admin.section_rate_limits.label'),
+    auth:        bbnT('admin.section_auth.label'),
+    security:    bbnT('admin.section_security.label'),
+    meeting:     bbnT('admin.section_meeting.label'),
+    messages:    bbnT('admin.section_messages.label'),
+    requests:    bbnT('admin.section_requests.label'),
+  };
+}
 
 var SETTING_SECTION_ICONS = {
   rate_limits: 'bi-speedometer2',
@@ -784,19 +797,21 @@ var SETTING_SECTION_ICONS = {
   requests:    'bi-arrow-down-up',
 };
 
-var LOCATION_CONFIG_FIELDS = [
-  { key: 'store_type',           label: 'Store backend',          description: 'Active location store (memory or db). Set via LOCATION_STORE env var.' },
-  { key: 'shard_size_m',         label: 'Shard size (m)',          description: 'Geographic tile size in metres. Changing this requires a full re-bucketing.' },
-  { key: 'ttl_secs',             label: 'Location TTL (s)',        description: 'Seconds before a location entry is considered stale.' },
-  { key: 'update_interval_secs', label: 'Update interval (s)',     description: 'Minimum seconds between accepted location writes per user.' },
-  { key: 'update_distance_m',    label: 'Update distance (m)',     description: 'Minimum movement in metres to trigger a location write.' },
-  { key: 'sweep_interval_secs',  label: 'Sweep interval (s)',      description: 'How often the background sweep removes stale entries.' },
-  { key: 'nearby_limit',         label: 'Nearby limit',            description: 'Maximum users returned per nearby query (0 = unlimited).' },
-];
+function _locationConfigFields() {
+  return [
+    { key: 'store_type', label: bbnT('admin.location_store_type.label'), description: bbnT('admin.location_store_type.hint') },
+    { key: 'shard_size_m', label: bbnT('admin.location_shard_size_m.label'), description: bbnT('admin.location_shard_size_m.hint') },
+    { key: 'ttl_secs', label: bbnT('admin.location_ttl_secs.label'), description: bbnT('admin.location_ttl_secs.hint') },
+    { key: 'update_interval_secs', label: bbnT('admin.location_update_interval_secs.label'), description: bbnT('admin.location_update_interval_secs.hint') },
+    { key: 'update_distance_m', label: bbnT('admin.location_update_distance_m.label'), description: bbnT('admin.location_update_distance_m.hint') },
+    { key: 'sweep_interval_secs', label: bbnT('admin.location_sweep_interval_secs.label'), description: bbnT('admin.location_sweep_interval_secs.hint') },
+    { key: 'nearby_limit', label: bbnT('admin.location_nearby_limit.label'), description: bbnT('admin.location_nearby_limit.hint') },
+  ];
+}
 
 async function renderSettingsTab() {
   var content = document.getElementById('adminTabContent');
-  content.innerHTML = '<p class="text-muted-bb small">Loading…</p>';
+  content.innerHTML = '<p class="text-muted-bb small">' + bbnT('admin.loading.status') + '</p>';
 
   var settingsData = null;
   try {
@@ -820,17 +835,18 @@ async function renderSettingsTab() {
     if (sectionOrder.indexOf(k) === -1) sectionOrder.push(k);
   });
 
+  var sectionLabels = _settingSectionLabels();
   var html = ['<div id="settingsContainer">'];
   sectionOrder.forEach(function (sec) {
     if (!sections[sec]) return;
     var icon  = SETTING_SECTION_ICONS[sec] || 'bi-gear';
-    var label = SETTING_SECTION_LABELS[sec] || sec;
+    var label = sectionLabels[sec] || sec;
     html.push('<div class="bbn-section mb-4">');
     html.push('  <h6 class="mb-3"><i class="bi ' + icon + ' me-2"></i>' + escHtml(label) + '</h6>');
     html.push('  <div class="row g-3">');
     sections[sec].forEach(function (s) {
       var restartNote = s.restartRequired
-        ? '<span class="text-muted-bb ms-1" style="font-size:0.7rem" title="Takes effect on next restart">(restart)</span>'
+        ? '<span class="text-muted-bb ms-1" style="font-size:0.7rem" title="' + escHtml(bbnT('admin.settings_restart.tooltip')) + '">' + bbnT('admin.settings_restart.text') + '</span>'
         : '';
       html.push('    <div class="col-12 col-sm-6 col-md-4">');
       html.push('      <label class="form-label small mb-1" for="setting-' + escHtml(s.key) + '">');
@@ -841,7 +857,7 @@ async function renderSettingsTab() {
       html.push('        <input type="number" class="form-control" id="setting-' + escHtml(s.key) + '"');
       html.push('               data-setting-key="' + escHtml(s.key) + '"');
       html.push('               value="' + escHtml(String(s.value)) + '" min="0" />');
-      html.push('        <button class="btn btn-bbn-primary btn-sm" data-save-setting="' + escHtml(s.key) + '">Save</button>');
+      html.push('        <button class="btn btn-bbn-primary btn-sm" data-save-setting="' + escHtml(s.key) + '">' + bbnT('admin.save.button') + '</button>');
       html.push('      </div>');
       html.push('      <div id="setting-msg-' + escHtml(s.key) + '" class="small mt-1" style="min-height:1em"></div>');
       html.push('    </div>');
@@ -852,8 +868,8 @@ async function renderSettingsTab() {
 
   // Location section — placeholder updated once config loads
   html.push('<div class="bbn-section mb-4" id="locConfigSection">');
-  html.push('  <h6 class="mb-3"><i class="bi bi-geo-alt me-2"></i>Location</h6>');
-  html.push('  <p class="small text-muted-bb" id="locConfigStatus">Loading…</p>');
+  html.push('  <h6 class="mb-3"><i class="bi bi-geo-alt me-2"></i>' + bbnT('admin.location.heading') + '</h6>');
+  html.push('  <p class="small text-muted-bb" id="locConfigStatus">' + bbnT('admin.loading.status') + '</p>');
   html.push('</div>');
 
   html.push('</div>');
@@ -874,7 +890,7 @@ async function renderSettingsTab() {
       var sec = document.getElementById('locConfigSection');
       if (!sec) return;
       var locHtml = ['<div class="row g-3">'];
-      LOCATION_CONFIG_FIELDS.forEach(function (field) {
+      _locationConfigFields().forEach(function (field) {
         var val = locData[field.key];
         if (val === undefined || val === null) return;
         locHtml.push('  <div class="col-12 col-sm-6 col-md-4">');
@@ -889,7 +905,7 @@ async function renderSettingsTab() {
     })
     .catch(function () {
       var statusEl = document.getElementById('locConfigStatus');
-      if (statusEl) statusEl.textContent = 'Location config unavailable.';
+      if (statusEl) statusEl.textContent = bbnT('admin.location_config_unavailable.error');
     });
 }
 
@@ -900,19 +916,19 @@ async function saveSettingValue(key) {
   var val = parseInt(inp.value, 10);
   if (isNaN(val) || val < 0) {
     msg.style.color = 'var(--bbn-danger, #e74c3c)';
-    msg.textContent = 'Must be a non-negative integer.';
+    msg.textContent = bbnT('admin.setting_invalid.error');
     return;
   }
   msg.style.color = '';
-  msg.textContent = 'Saving…';
+  msg.textContent = bbnT('admin.saving.status');
   try {
     await window.Api.adminUpdateSetting(key, val);
     msg.style.color = 'var(--bbn-success, #00e5a0)';
-    msg.textContent = 'Saved.';
-    setTimeout(function () { if (msg.textContent === 'Saved.') msg.textContent = ''; }, 2000);
+    msg.textContent = bbnT('admin.saved.status');
+    setTimeout(function () { if (msg.textContent === bbnT('admin.saved.status')) msg.textContent = ''; }, 2000);
   } catch (err) {
     msg.style.color = 'var(--bbn-danger, #e74c3c)';
-    msg.textContent = err.message || 'Error saving.';
+    msg.textContent = err.message || bbnT('admin.save_failed.error');
   }
 }
 

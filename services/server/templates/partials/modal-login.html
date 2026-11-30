@@ -6,8 +6,8 @@
     <div class="modal-content">
 
       <div class="modal-header border-0 pb-0">
-        <h5 class="modal-title">Welcome back</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        <h5 class="modal-title">{{ t(key="login.title.heading") }}</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="{{ t(key='login.close.aria') }}"></button>
       </div>
 
       <form id="loginForm" autocomplete="on" onsubmit="return false">
@@ -15,20 +15,20 @@
         <div id="loginError" class="alert alert-danger d-none mb-3" role="alert"></div>
 
         <div class="mb-3">
-          <label class="form-label" for="loginEmail">Email</label>
+          <label class="form-label" for="loginEmail">{{ t(key="login.email.label") }}</label>
           <input
             type="email"
             class="form-control"
             id="loginEmail"
             name="email"
             autocomplete="email"
-            placeholder="you@example.com"
+            placeholder="{{ t(key='login.email.placeholder') }}"
             required
           />
         </div>
 
         <div class="mb-4">
-          <label class="form-label" for="loginPassword">Password</label>
+          <label class="form-label" for="loginPassword">{{ t(key="login.password.label") }}</label>
           <input
             type="password"
             class="form-control"
@@ -40,13 +40,13 @@
         </div>
 
         <button type="submit" class="btn btn-bbn-primary w-100" id="loginSubmitBtn">
-          Log In
+          {{ t(key="login.submit.button") }}
         </button>
       </div>
 
       <div class="modal-footer border-0 pt-0 justify-content-center">
         <p class="text-muted-bb small mb-0">
-          No account?
+          {{ t(key="login.no_account.text") }}
           <a
             href="#"
             class="text-pink"
@@ -54,7 +54,7 @@
             data-bs-dismiss="modal"
             data-bs-toggle="modal"
             data-bs-target="#registerModal"
-          >Create one</a>
+          >{{ t(key="login.register_link.text") }}</a>
         </p>
       </div>
       </form>

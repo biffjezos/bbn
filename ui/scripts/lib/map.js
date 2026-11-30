@@ -6,6 +6,7 @@
 // ============================================================
 
 import { GeoState } from './geo.js';
+import { t } from './i18n.js';
 import { getMeetList, removeMeet, clearMeet, getMaxTargets, buildMeetRows, meetPillView } from './meet.js';
 
 let map = null;
@@ -98,7 +99,7 @@ function makeLeafIcon(sex, isSelf, accountType){
   const anchor = isSelf?23:19;
   const inner = isVenue?`<i class="bi bi-house-fill"></i>`:markerEmoji(sex);
   return L.divIcon({
-    html:`<div class="${cls}" title="${isSelf?'You':''}">${inner}</div>`,
+    html:`<div class="${cls}" title="${isSelf?t('map.self_marker.tooltip'):''}">${inner}</div>`,
     className:'',
     iconSize:[size,size],
     iconAnchor:[anchor,anchor]

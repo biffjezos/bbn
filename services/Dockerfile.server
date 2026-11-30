@@ -30,6 +30,8 @@ RUN apt-get update \
 COPY --from=builder /build/target/release/server /usr/local/bin/server
 # Templates (Phase 2+)
 COPY services/server/templates /app/templates
+# Language files (i18n/<lang>/*.toml)
+COPY i18n /app/i18n
 # Static assets from ui/
 COPY ui/assets    /app/static/assets
 COPY ui/scripts   /app/static/scripts
@@ -38,5 +40,6 @@ COPY ui/service-worker.js /app/static/service-worker.js
 COPY ui/manifest.json     /app/static/manifest.json
 WORKDIR /app
 ENV STATIC_DIR=/app/static
+ENV I18N_DIR=/app/i18n
 EXPOSE 8080
 CMD ["/usr/local/bin/server"]

@@ -5,6 +5,8 @@
 // agree; pure helpers are exported for testing without Leaflet.
 // ============================================================
 
+import { t } from './i18n.js';
+
 const KEY = 'bbn_meet';
 const DEFAULT_MAX = 5;
 const MAX_CAP = 50;
@@ -100,7 +102,7 @@ function sexCls(sex) { return sex === 'm' ? 'male' : sex === 'f' ? 'female' : 'u
 function distHtml(r, fmtDist) {
   return r.status === 'near'
     ? `<span class="bbn-meet-dist">${fmtDist(r.distM)}</span>`
-    : `<span class="bbn-meet-dist bbn-meet-absent">${r.status}</span>`;
+    : `<span class="bbn-meet-dist bbn-meet-absent">${r.status === 'offline' ? t('meet.offline.status') : t('meet.out_of_range.status')}</span>`;
 }
 
 // One tracked person keeps the compact single pill; several get a list.
@@ -112,21 +114,21 @@ export function meetPillView(rows, max, fmtDist, escHtml) {
       html: `<span class="bbn-meet-icon">🧭</span>` +
             `<span class="bbn-meet-name">${escHtml(r.nickname)}</span>` +
             distHtml(r, fmtDist) +
-            `<button class="bbn-meet-close" data-meet-remove="${escHtml(r.uid)}" title="Stop tracking ${escHtml(r.nickname)}">✕</button>`,
+            `<button class="bbn-meet-close" data-meet-remove="${escHtml(r.uid)}" title="${escHtml(t('meet.remove.tooltip', { name: r.nickname }))}">✕</button>`,
     };
   }
   return {
     single: false, sex: null,
     html: `<div class="bbn-meet-head"><span class="bbn-meet-icon">🧭</span>` +
-          `<span class="bbn-meet-title">Meeting</span>` +
+          `<span class="bbn-meet-title">${escHtml(t('meet.pill.title'))}</span>` +
           `<span class="bbn-meet-count">${rows.length}/${max}</span>` +
-          `<button class="bbn-meet-clear" title="Stop tracking everyone">✕</button></div>` +
+          `<button class="bbn-meet-clear" title="${escHtml(t('meet.clear.tooltip'))}">✕</button></div>` +
           rows.map(r =>
             `<div class="bbn-meet-row bbn-meet-row--${sexCls(r.sex)}">` +
             `<span class="bbn-meet-dot"></span>` +
             `<span class="bbn-meet-name">${escHtml(r.nickname)}</span>` +
             distHtml(r, fmtDist) +
-            `<button class="bbn-meet-close" data-meet-remove="${escHtml(r.uid)}" title="Stop tracking ${escHtml(r.nickname)}">✕</button>` +
+            `<button class="bbn-meet-close" data-meet-remove="${escHtml(r.uid)}" title="${escHtml(t('meet.remove.tooltip', { name: r.nickname }))}">✕</button>` +
             `</div>`).join(''),
   };
 }

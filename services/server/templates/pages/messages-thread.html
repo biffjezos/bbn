@@ -22,7 +22,7 @@
         <ul class="dropdown-menu dropdown-menu-end">
           <li>
             <button class="dropdown-item text-danger" id="threadBlockBtn">
-              <i class="bi bi-slash-circle me-2"></i>Block User
+              <i class="bi bi-slash-circle me-2"></i>{{ t(key="thread.block.button") }}
             </button>
           </li>
         </ul>
@@ -32,7 +32,7 @@
 
   <!-- Messages -->
   <div class="bbn-thread-msgs px-3 px-md-4 py-3" id="threadMsgs">
-    <div class="bbn-loading">Loading messages…</div>
+    <div class="bbn-loading">{{ t(key="thread.loading.status") }}</div>
   </div>
 
   <!-- Compose -->
@@ -43,7 +43,7 @@
         class="form-control bbn-compose-input flex-grow-1"
         rows="2"
         maxlength="144"
-        placeholder="Say something… · Ctrl+Enter to send"
+        placeholder="{{ t(key='thread.compose.placeholder') }}"
       ></textarea>
       <button class="btn btn-bbn-pink px-3 bbn-send-btn" id="sendBtn">
         <i class="bi bi-send-fill"></i>

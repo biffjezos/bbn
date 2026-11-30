@@ -4,6 +4,8 @@
 // ============================================================
 
 import { Api } from './api.js';
+import { t } from './i18n.js';
+import { apiErrorMessage } from './api-errors.js';
 import { requireUnlocked } from './lock.js';
 import { promptBlock } from './blocks.js';
 
@@ -35,9 +37,9 @@ export function escHtml(str) {
 
 export function timeAgo(iso) {
   const diff = Date.now() - new Date(iso).getTime();
-  if (diff < 60000) return 'just now';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  return `${Math.floor(diff / 3600000)}h ago`;
+  if (diff < 60000) return t('messages.time_just_now.text');
+  if (diff < 3600000) return t('messages.time_minutes.text', { n: Math.floor(diff / 60000) });
+  return t('messages.time_hours.text', { n: Math.floor(diff / 3600000) });
 }
 
 export function sexClass(sex) {
@@ -60,7 +62,7 @@ export function isRegistered() {
   return window.Auth?.isRegistered?.() ?? false;
 }
 
-export function loadingHtml(text = 'Loading…') {
+export function loadingHtml(text = t('messages.loading.status')) {
   return `<div class="bbn-loading"><p>${escHtml(text)}</p></div>`;
 }
 
@@ -86,7 +88,7 @@ export async function getPublicKey(userId) {
 }
 
 export async function decryptFrom(payload, senderId, recipientId) {
-  if (!window.BBNCrypto?.isUnlocked()) return '[encrypted]';
+  if (!window.BBNCrypto?.isUnlocked()) return t('messages.encrypted.text');
 
   const myId = getMyId();
   const otherId = myId === senderId ? recipientId : senderId;
@@ -95,7 +97,7 @@ export async function decryptFrom(payload, senderId, recipientId) {
     const key = await getPublicKey(otherId);
     return await window.BBNCrypto.decryptMessage(payload.cipher, key);
   } catch {
-    return '[decryption failed]';
+    return t('messages.decryption_failed.text');
   }
 }
 
@@ -159,8 +161,8 @@ function lockedWithCipher(list) {
 
 const LOCK_NOTICE_HTML =
   '<div class="alert alert-warning small d-flex align-items-center gap-2 py-2 mb-2" data-msg-lock-notice>' +
-  '<i class="bi bi-lock-fill"></i><span class="flex-grow-1">Your messages are locked. Unlock them with your password to read them.</span>' +
-  '<button type="button" class="btn btn-sm btn-bbn-primary" data-msg-unlock>Unlock</button></div>';
+  '<i class="bi bi-lock-fill"></i><span class="flex-grow-1">' + escHtml(t('messages.locked.notice')) + '</span>' +
+  '<button type="button" class="btn btn-sm btn-bbn-primary" data-msg-unlock>' + escHtml(t('messages.unlock.button')) + '</button></div>';
 
 document.addEventListener('click', e => {
   if (e.target.closest?.('[data-msg-unlock]')) promptUnlock();
@@ -208,7 +210,7 @@ function connectMsgWS() {
     if (msg.type === 'conversations') handleConversationsUpdate(msg.messages);
     else if (msg.type === 'thread') handleThreadUpdate(msg.messages, msg.userId);
     else if (msg.type === 'send:error') {
-      showSendError(msg.error || 'Failed to send message.');
+      showSendError(apiErrorMessage({ error: msg.error }, t('thread.send_failed.error')));
       const input = document.getElementById('msgInput');
       if (input && !input.value) { input.value = _lastSentText; input.dispatchEvent(new Event('input')); }
     }
@@ -218,7 +220,7 @@ function connectMsgWS() {
     if (_msgWs === ws) _msgWs = null;
     // 4001 = invalid/expired token, 4003 = registered account required: retrying cannot help.
     if (ev.code === 4001 || ev.code === 4003) {
-      const msg = ev.code === 4003 ? 'A registered account is required.' : 'Your session has expired. Please log in again.';
+      const msg = ev.code === 4003 ? t('messages.registered_required.error') : t('messages.session_expired.error');
       if (document.querySelector('#convListWrap .bbn-loading')) setNotice('convListWrap', msg);
       if (document.querySelector('#threadMsgs .bbn-loading')) setNotice('threadMsgs', msg);
       return;
@@ -255,19 +257,19 @@ export async function handleConversationsUpdate(messages) {
   });
 
   if (threads.size === 0) {
-    wrap.innerHTML = '<div class="bbn-empty"><p>No conversations yet.</p></div>';
+    wrap.innerHTML = `<div class="bbn-empty"><p>${escHtml(t('messages.empty.text'))}</p></div>`;
     return;
   }
 
   const sorted = [...threads.entries()].sort((a, b) => new Date(b[1].sentAt) - new Date(a[1].sentAt));
   const rows = await Promise.all(sorted.map(async ([uid, m]) => {
     const [profile, text] = await Promise.all([getProfileSafe(uid), messageText(m)]);
-    const nick = profile?.nickname || 'Unknown user';
+    const nick = profile?.nickname || t('messages.unknown_user.text');
     const isVenue = profile?.accountType === 'venue';
     const avatarCls = isVenue ? 'unknown' : sexClass(profile?.sex);
     const avatar = isVenue ? '<i class="bi bi-house-fill"></i>' : sexEmoji(profile?.sex);
     const href = `/messages/thread/?uid=${encodeURIComponent(uid)}&name=${encodeURIComponent(nick)}`;
-    const preview = (m.fromUserId === myId ? 'You: ' : '') + text;
+    const preview = m.fromUserId === myId ? t('messages.own_preview.text', { text }) : text;
     return `
       <a class="conv-item" href="${href}">
         <div class="conv-avatar ${avatarCls}">${avatar}</div>
@@ -293,7 +295,7 @@ export async function handleThreadUpdate(messages, userId) {
   const seq = ++_threadSeq;
   const list = Array.isArray(messages) ? messages : [];
   if (list.length === 0) {
-    wrap.innerHTML = '<div class="bbn-empty"><p>No messages yet. Say hello.</p></div>';
+    wrap.innerHTML = `<div class="bbn-empty"><p>${escHtml(t('thread.empty.text'))}</p></div>`;
     return;
   }
 
@@ -330,7 +332,7 @@ export function renderConversationList() {
 // belongs to the page template and must stay intact.
 export function renderThread() {
   const el = document.getElementById('threadMsgs');
-  if (el) el.innerHTML = loadingHtml('Loading messages…');
+  if (el) el.innerHTML = loadingHtml(t('thread.loading.status'));
 }
 
 // ── Thread UI ────────────────────────────────────────────
@@ -352,7 +354,7 @@ export function setupThreadUI() {
 
     // Never send plain text: an encrypted envelope is required.
     if (!promptUnlock()) {
-      showSendError('Unlock your messages with your password to send.');
+      showSendError(t('thread.unlock_required.error'));
       return;
     }
     let payload;
@@ -360,12 +362,12 @@ export function setupThreadUI() {
       const enc = await window.BBNCrypto.encryptMessage(text, await getPublicKey(uid));
       payload = JSON.stringify({ cipher: enc });
     } catch {
-      showSendError('Could not encrypt the message. The recipient may not have set up messaging yet.');
+      showSendError(t('thread.encrypt_failed.error'));
       return;
     }
 
     if (!wsSend({ type: 'send', toUserId: uid, text: payload })) {
-      showSendError('Not connected. Reconnecting — please try again in a moment.');
+      showSendError(t('thread.not_connected.error'));
       return;
     }
     _lastSentText = text;
@@ -400,8 +402,8 @@ async function setupThreadHeader() {
 // ── Init ────────────────────────────────────────────────
 export function initMessagesPage({ thread = false, convList = false } = {}) {
   if (!isRegistered()) {
-    if (convList) setNotice('convListWrap', 'Log in to see your conversations.');
-    if (thread) setNotice('threadMsgs', 'Log in to see this conversation.');
+    if (convList) setNotice('convListWrap', t('messages.login_required.notice'));
+    if (thread) setNotice('threadMsgs', t('thread.login_required.notice'));
     return;
   }
 
@@ -410,7 +412,7 @@ export function initMessagesPage({ thread = false, convList = false } = {}) {
   if (thread) {
     _threadInitialized = true;
     _viewUid = qs('uid') || null;
-    if (!_viewUid) { setNotice('threadMsgs', 'No conversation selected.'); return; }
+    if (!_viewUid) { setNotice('threadMsgs', t('thread.no_conversation.notice')); return; }
     renderThread();
     setupThreadUI();
     setupThreadHeader();

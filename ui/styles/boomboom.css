@@ -1014,3 +1014,23 @@ html, body {
 .leaflet-tile-pane.bbn-tiles-dark {
   filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
 }
+
+/* ============================================================
+   Languages whose scripts the web fonts do not cover
+   (DM Sans / Playfair Display: Latin only; Vietnamese in Playfair only).
+   Put suitable system fonts first so the whole text uses one family
+   instead of mixing per-glyph fallbacks.
+   ============================================================ */
+html:lang(th) {
+  --font-body:    'DM Sans', 'Noto Sans Thai', 'Leelawadee UI', 'Thonburi', Tahoma, system-ui, sans-serif;
+  --font-display: 'Playfair Display', 'Noto Serif Thai', 'Leelawadee UI', 'Thonburi', Georgia, serif;
+}
+html:lang(vi) {
+  --font-body:    'DM Sans', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+html:lang(yue), html:lang(zh-HK) {
+  --font-body:    'DM Sans', 'PingFang HK', 'Microsoft JhengHei', 'Noto Sans HK', 'Noto Sans CJK HK', system-ui, sans-serif;
+  --font-display: 'Playfair Display', 'PingFang HK', 'Microsoft JhengHei', 'Noto Serif HK', 'Noto Serif CJK HK', serif;
+}
+/* Thai and Chinese text needs a little more line height than Latin text */
+html:lang(th) body, html:lang(yue) body { line-height: 1.7; }

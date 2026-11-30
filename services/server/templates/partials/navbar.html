@@ -15,7 +15,7 @@
         <!-- Status badge — shrinks, never wraps -->
         <span class="bbn-status flex-shrink-1 text-truncate me-auto" id="statusBadge" style="min-width:0">
           <span class="bbn-status-dot" id="statusDot"></span>
-          <span id="statusText" class="d-none d-md-inline">locating…</span>
+          <span id="statusText" class="d-none d-md-inline">{{ t(key="nav.status.text") }}</span>
         </span>
 
         <!-- Guest session countdown -->
@@ -28,9 +28,9 @@
         <div class="d-none d-md-flex align-items-center gap-1 flex-shrink-0" id="navLinksDesktop"></div>
 
         <!-- Donation badge -->
-        <a href="/donate/" class="bbn-donate-badge flex-shrink-0" title="Support bOOmbOOm.NOW!">
+        <a href="/donate/" class="bbn-donate-badge flex-shrink-0" title="{{ t(key='nav.support.tooltip') }}">
           <i class="bi bi-heart-fill"></i>
-          <span class="d-none d-sm-inline">Support</span>
+          <span class="d-none d-sm-inline">{{ t(key="nav.support.label") }}</span>
         </a>
 
         <!-- Hamburger — always visible, never pushed to next line -->
@@ -42,7 +42,7 @@
             data-bs-toggle="offcanvas"
             data-bs-target="#appMenu"
             aria-controls="appMenu"
-            aria-label="Menu"
+            aria-label="{{ t(key='nav.menu.aria') }}"
           >
             <span class="navbar-toggler-icon"></span>
           </button>

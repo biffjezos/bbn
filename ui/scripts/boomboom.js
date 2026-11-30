@@ -12,6 +12,7 @@ import { initDebugConsole } from './lib/debug.js';
 import { renderFavourites, initSearchBar } from './lib/favourites.js';
 import { GeoState, initGeo, pushLocation, connectLocWS, closeLocWS } from './lib/geo.js';
 import { initUnlockButton, wireAuthHooks } from './lib/lock.js';
+import { initLanguageSelects, t } from './lib/i18n.js';
 import { BbnPrefs } from './lib/prefs.js';
 import { MapModule } from './lib/map.js';
 import * as Messages from './lib/messages.js';
@@ -25,6 +26,7 @@ import { warmUpBackend } from './lib/warmup.js';
 // ------------------ Constants ------------------
 const BASE = '';
 const $ = (id) => document.getElementById(id);
+const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // Protected routes — guests must not access these
 const PROTECTED_PATHS = [
@@ -56,8 +58,8 @@ function showRateLimitBanner() {
   div.style.cssText = 'border-left:none;border-right:none;border-top:none';
   div.innerHTML =
     '<i class="bi bi-exclamation-triangle-fill flex-shrink-0"></i>' +
-    '<span>You\'ve been rate-limited. Help keep bOOmbOOm.NOW! growing: ' +
-    `<a href="${BASE}/donate/" class="alert-link">Support us &#x2665;</a></span>` +
+    '<span>' + escHtml(t('app.rate_limit.notice')) + ' ' +
+    `<a href="${BASE}/donate/" class="alert-link">${escHtml(t('app.rate_limit_support.text'))}</a></span>` +
     '<button type="button" class="btn-close ms-auto flex-shrink-0"></button>';
 
   div.querySelector('.btn-close').onclick = () => div.remove();
@@ -80,16 +82,16 @@ function buildDesktopNav(isReg) {
 
   if (!isReg) {
     el.innerHTML =
-      '<button class="btn btn-bbn-ghost btn-sm" data-bs-toggle="modal" data-bs-target="#loginModal">Log In</button>' +
-      '<button class="btn btn-bbn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#registerModal">Sign Up</button>';
+      '<button class="btn btn-bbn-ghost btn-sm" data-bs-toggle="modal" data-bs-target="#loginModal">' + escHtml(t('app.nav_login.button')) + '</button>' +
+      '<button class="btn btn-bbn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#registerModal">' + escHtml(t('app.nav_signup.button')) + '</button>';
   } else {
     el.innerHTML = `
       <a href="${BASE}/messages/" class="nav-link ${p.startsWith(BASE + '/messages/') ? 'active' : ''}">
-        <i class="bi bi-chat-dots me-1"></i>Messages</a>
+        <i class="bi bi-chat-dots me-1"></i>${escHtml(t('app.nav_messages.label'))}</a>
       <a href="${BASE}/favourites/" class="nav-link ${p.startsWith(BASE + '/favourites/') ? 'active' : ''}">
-        <i class="bi bi-star me-1"></i>Favourites</a>
+        <i class="bi bi-star me-1"></i>${escHtml(t('app.nav_favourites.label'))}</a>
       <a href="${BASE}/profile/" class="nav-link ${p.startsWith(BASE + '/profile/') ? 'active' : ''}">
-        <i class="bi bi-person-circle me-1"></i>Profile</a>
+        <i class="bi bi-person-circle me-1"></i>${escHtml(t('app.nav_profile.label'))}</a>
     `;
   }
 }
@@ -183,7 +185,7 @@ function wireAuthForms() {
         await Auth.login({ email, password });
         bootstrap.Modal.getInstance(document.getElementById('loginModal'))?.hide();
       } catch (err) {
-        errorEl.textContent = err.message || 'Login failed';
+        errorEl.textContent = err.message || t('app.login_failed.error');
         errorEl.classList.remove('d-none');
       } finally {
         document.getElementById('loginPassword').value = '';
@@ -209,7 +211,7 @@ function wireAuthForms() {
         await Auth.register({ email, nickname, password, age, sex });
         bootstrap.Modal.getInstance(document.getElementById('registerModal'))?.hide();
       } catch (err) {
-        errorEl.textContent = err.message || 'Registration failed';
+        errorEl.textContent = err.message || t('app.register_failed.error');
         errorEl.classList.remove('d-none');
       } finally {
         document.getElementById('regPassword').value = '';
@@ -289,6 +291,7 @@ async function initApp() {
   initSearchBar();
   PWAInstall.init();
   initUnlockButton();
+  initLanguageSelects();
   warmUpBackend();
 
   // Auth wiring — must come before Auth.init() so hooks are set before auth completes

@@ -13,6 +13,7 @@
 //   PORT          — listen port (default 8080)
 //   STATIC_DIR    — path to static assets (default ./static)
 //   TEMPLATES_DIR — path to Tera templates dir (default ./templates)
+//   I18N_DIR      — path to the language folders i18n/<lang>/*.toml (default ./i18n)
 //   ASSET_VERSION — cache-bust string injected into template asset hrefs
 //   MAP_TILE_URL         — Leaflet tile URL template, https only
 //                          (default https://tile.openstreetmap.org/{z}/{x}/{y}.png)
@@ -22,14 +23,15 @@
 // ============================================================
 
 mod guards;
+mod i18n;
 mod proxy;
 
-use std::{env, sync::Arc, time::Duration};
+use std::{collections::HashMap, env, path::Path as FsPath, sync::Arc, time::Duration};
 
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Json, Response},
     routing::{any, get},
     Router,
 };
@@ -77,7 +79,9 @@ async fn fetch_me(
 pub struct AppState {
     pub gateway_url:   String,
     pub http_client:   reqwest::Client,
-    pub tera:          Tera,
+    /// One template engine per language: each has its own `t()` function.
+    pub tera:          HashMap<String, Tera>,
+    pub i18n:          i18n::I18n,
     pub asset_version: String,
     pub jwt_secret:    String,
     pub map: MapConfig,
@@ -116,7 +120,15 @@ impl MapConfig {
 
 // ── Template rendering ────────────────────────────────────────
 
-fn render(state: &AppState, template: &str, mut ctx: Context, auth: AuthContext) -> Response {
+fn render(state: &AppState, headers: &HeaderMap, template: &str, mut ctx: Context, auth: AuthContext) -> Response {
+    let lang = state.i18n.resolve(headers);
+    // The page title comes from the language file (handlers pass its key).
+    if let Some(key) = ctx.get("page_title_key").and_then(|v| v.as_str()).map(str::to_string) {
+        let title = state.i18n.messages(&lang).and_then(|m| m.get(&key).cloned()).unwrap_or(key);
+        ctx.insert("page_title", &title);
+    }
+    ctx.insert("lang",           &lang);
+    ctx.insert("languages",      state.i18n.available());
     ctx.insert("asset_version",  &state.asset_version);
     ctx.insert("map_tile_url",   &state.map.tile_url);
     ctx.insert("map_tile_attr",  &state.map.attribution);
@@ -127,12 +139,25 @@ fn render(state: &AppState, template: &str, mut ctx: Context, auth: AuthContext)
     ctx.insert("tier",           &auth.tier);
     ctx.insert("role",           &auth.role);
     ctx.insert("sex",            &auth.sex);
-    match state.tera.render(template, &ctx) {
+    let tera = state.tera.get(&lang).or_else(|| state.tera.get(i18n::DEFAULT_LANG)).expect("default language engine");
+    match tera.render(template, &ctx) {
         Ok(html) => Html(html).into_response(),
         Err(e) => {
             tracing::error!("template render error for {template}: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "Template error").into_response()
         }
+    }
+}
+
+// GET /i18n/<lang>.json — the same messages as the pages use, for the browser scripts.
+async fn i18n_json(State(state): State<Arc<AppState>>, Path(file): Path<String>) -> Response {
+    let Some(code) = file.strip_suffix(".json") else { return StatusCode::NOT_FOUND.into_response() };
+    match state.i18n.messages(code) {
+        Some(m) => (
+            [(axum::http::header::CACHE_CONTROL, "no-cache")],
+            Json(&*m),
+        ).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -151,7 +176,7 @@ async fn page_index(
     let auth = guards::check_auth(&headers, &state.jwt_secret);
     let mut ctx = Context::new();
     ctx.insert("page_title", "");
-    render(&state, "pages/index.html", ctx, auth)
+    render(&state, &headers, "pages/index.html", ctx, auth)
 }
 
 async fn page_donate(
@@ -160,8 +185,8 @@ async fn page_donate(
 ) -> impl IntoResponse {
     let auth = guards::check_auth(&headers, &state.jwt_secret);
     let mut ctx = Context::new();
-    ctx.insert("page_title", "Support bOOmbOOm.NOW!");
-    render(&state, "pages/donate.html", ctx, auth)
+    ctx.insert("page_title_key", "donate.page.title");
+    render(&state, &headers, "pages/donate.html", ctx, auth)
 }
 
 async fn page_profile_view(
@@ -170,8 +195,8 @@ async fn page_profile_view(
 ) -> impl IntoResponse {
     let auth = guards::check_auth(&headers, &state.jwt_secret);
     let mut ctx = Context::new();
-    ctx.insert("page_title", "Profile");
-    render(&state, "pages/profile-view.html", ctx, auth)
+    ctx.insert("page_title_key", "profile_view.page.title");
+    render(&state, &headers, "pages/profile-view.html", ctx, auth)
 }
 
 // Protected pages — require valid user JWT
@@ -183,8 +208,8 @@ async fn page_messages(
     match guards::require_user(&headers, &state.jwt_secret) {
         Ok(auth) => {
             let mut ctx = Context::new();
-            ctx.insert("page_title", "Conversations");
-            render(&state, "pages/messages.html", ctx, auth)
+            ctx.insert("page_title_key", "messages.page.title");
+            render(&state, &headers, "pages/messages.html", ctx, auth)
         }
         Err(redirect) => redirect,
     }
@@ -197,8 +222,8 @@ async fn page_messages_thread(
     match guards::require_user(&headers, &state.jwt_secret) {
         Ok(auth) => {
             let mut ctx = Context::new();
-            ctx.insert("page_title", "Message Thread");
-            render(&state, "pages/messages-thread.html", ctx, auth)
+            ctx.insert("page_title_key", "thread.page.title");
+            render(&state, &headers, "pages/messages-thread.html", ctx, auth)
         }
         Err(redirect) => redirect,
     }
@@ -215,9 +240,9 @@ async fn page_profile(
                 None    => None,
             };
             let mut ctx = Context::new();
-            ctx.insert("page_title", "My Profile");
+            ctx.insert("page_title_key", "profile.page.title");
             ctx.insert("ssr_me", &me);
-            render(&state, "pages/profile.html", ctx, auth)
+            render(&state, &headers, "pages/profile.html", ctx, auth)
         }
         Err(redirect) => redirect,
     }
@@ -230,8 +255,8 @@ async fn page_favourites(
     match guards::require_user(&headers, &state.jwt_secret) {
         Ok(auth) => {
             let mut ctx = Context::new();
-            ctx.insert("page_title", "Favourites");
-            render(&state, "pages/favourites.html", ctx, auth)
+            ctx.insert("page_title_key", "favourites.page.title");
+            render(&state, &headers, "pages/favourites.html", ctx, auth)
         }
         Err(redirect) => redirect,
     }
@@ -248,9 +273,9 @@ async fn page_settings(
                 None    => None,
             };
             let mut ctx = Context::new();
-            ctx.insert("page_title", "Settings");
+            ctx.insert("page_title_key", "settings.page.title");
             ctx.insert("ssr_me", &me);
-            render(&state, "pages/settings.html", ctx, auth)
+            render(&state, &headers, "pages/settings.html", ctx, auth)
         }
         Err(redirect) => redirect,
     }
@@ -265,8 +290,8 @@ async fn page_admin(
     match guards::require_admin(&headers, &state.jwt_secret) {
         Ok(auth) => {
             let mut ctx = Context::new();
-            ctx.insert("page_title", "Admin");
-            render(&state, "pages/admin.html", ctx, auth)
+            ctx.insert("page_title_key", "admin.page.title");
+            render(&state, &headers, "pages/admin.html", ctx, auth)
         }
         Err(redirect) => redirect,
     }
@@ -295,14 +320,25 @@ async fn main() {
 
     validate_gateway_url(&gateway_url, &gateway_host);
 
-    // ── Tera ─────────────────────────────────────────────
-    let tera = Tera::new(&format!("{templates_dir}/**/*.html"))
+    // ── Translations + Tera (one engine per language) ───
+    let i18n_dir = env::var("I18N_DIR").unwrap_or_else(|_| "./i18n".into());
+    let i18n = i18n::I18n::load(FsPath::new(&i18n_dir))
+        .unwrap_or_else(|e| panic!("failed to load translations from {i18n_dir}: {e}"));
+    let base_tera = Tera::new(&format!("{templates_dir}/**/*.html"))
         .unwrap_or_else(|e| panic!("failed to load templates from {templates_dir}: {e}"));
+    let mut tera: HashMap<String, Tera> = HashMap::new();
+    for code in i18n.codes() {
+        let mut t = base_tera.clone();
+        t.register_function("t", i18n::tera_function(i18n.messages(code).expect("messages")));
+        tera.insert(code.clone(), t);
+    }
+    tracing::info!("languages loaded: {:?}", i18n.available().iter().map(|l| l.code.as_str()).collect::<Vec<_>>());
 
     let state = Arc::new(AppState {
         gateway_url: gateway_url.trim_end_matches('/').to_string(),
         http_client: reqwest::Client::new(),
         tera,
+        i18n,
         asset_version,
         jwt_secret,
         map: MapConfig::from_env(),
@@ -312,6 +348,7 @@ async fn main() {
     let app = Router::new()
         // Health
         .route("/health", get(health))
+        .route("/i18n/{file}", get(i18n_json))
         // API proxy — all methods
         .route("/api/{*rest}", any(proxy::proxy_api))
         // WebSocket proxy

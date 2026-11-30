@@ -277,6 +277,16 @@ struct UpdateMeBody {
     public_key:            Option<String>,
     #[serde(rename = "encryptedPrivateKey")]
     encrypted_private_key: Option<serde_json::Value>,
+    /// Preferred interface language, e.g. "en", "de", "de-AT" (the server picks the closest available one).
+    language:              Option<String>,
+}
+
+/// A language code like "de" or "de-AT": letters/digits and single dashes only, max 12 characters.
+fn is_valid_language_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 12
+        && code.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && code.split('-').all(|p| !p.is_empty() && p.len() <= 8 && p.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 async fn put_me(
@@ -331,6 +341,14 @@ async fn put_me(
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "sex must be 'm' or 'f'." }))).into_response();
         }
         update.insert("sex", sex);
+    }
+
+    if let Some(lang) = body.language {
+        let lang = lang.trim().to_string();
+        if !is_valid_language_code(&lang) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid language code." }))).into_response();
+        }
+        update.insert("language", lang);
     }
 
     // Accept key update (profile update only — not tied to password change)
@@ -1900,4 +1918,15 @@ async fn main() {
         .unwrap();
     println!("[users] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::is_valid_language_code;
+
+    #[test]
+    fn language_codes() {
+        for ok in ["en", "de", "fil", "de-AT", "zh-Hans"] { assert!(is_valid_language_code(ok), "{ok}"); }
+        for bad in ["", "1de", "de_AT", "../x", "de--AT", "-de", "de-", "abcdefghijklm", "de AT", "<s>"] { assert!(!is_valid_language_code(bad), "{bad}"); }
+    }
 }
