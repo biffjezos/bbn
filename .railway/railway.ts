@@ -8,6 +8,9 @@ export const partial = "bbn-iac";
 
 const REPO = "biffjezos/bbn";
 const BRANCH = "dev";
+// Deployment region for every service and the database (keep them together for
+// latency). europe-west4-drams3a = EU West, Amsterdam (Netherlands).
+const REGION = "europe-west4-drams3a";
 const DB_NAME = "boomboom"; // must be identical across all backend services
 const PUBLIC_ORIGIN = "https://boom.up.railway.app";
 
@@ -29,7 +32,7 @@ const internal = (n: Name) => `http://${n}.railway.internal:${PORT[n]}`;
 const host = (n: Name) => `${n}.railway.internal`;
 
 export default defineRailway(() => {
-  const db = mongo("MongoDB");
+  const db = mongo("MongoDB", { region: REGION });
 
   // Secrets are never stored in this file: preserve() keeps whatever value
   // Railway already holds. Set them with `railway variable set --stdin`.
@@ -47,6 +50,7 @@ export default defineRailway(() => {
         healthcheckTimeout: 120,
         restartPolicyType: "ON_FAILURE",
         restartPolicyMaxRetries: 5,
+        region: REGION,
       },
       env: { PORT: String(PORT[n]), ...env },
     });
