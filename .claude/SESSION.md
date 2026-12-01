@@ -1,6 +1,6 @@
 # Session State
 
-> **Read this file FIRST on every session resume** — before AUDIT.md, before TICKETS.md.
+> **Read this file FIRST on every session resume** (the ticket and audit files were deleted on 2026-12-01; this file is the only handoff).
 > Updated by Claude at session-start and before every commit.
 > This file is the bridge across context compactions. Keep it honest and current.
 
@@ -8,7 +8,7 @@
 
 **Branch:** `claude/vigilant-bardeen-bqaly9` (everything below is merged into `dev`; last PR: #117)
 **Session date:** 2026-11-30
-**Last updated:** 2026-11-30T22:00Z
+**Last updated:** 2026-12-01
 
 ---
 
@@ -51,11 +51,14 @@ deployed app (languages, layout on a phone, saved language across devices) and f
 
 ## Open items / ideas (not done)
 
+- Ideas from the deleted tickets (text in git history, `git log -- .claude/tickets`): profile data encryption (T-24), per-user OPRF key rotation (T-25), encrypted block notes (T-05b), device notifications (T-07b), analytics (T-02), spec for `opaque-client.js` (T-34).
+- Owner plans to split the auth service into its own GitHub project (next, bigger session).
+
 - Native-speaker review of de/th/vi/yue (flagged phrases are listed in PR #117).
 - The meeting pill shows "out of range" for the first few seconds after the map opens (before the first nearby update): proposed label "locating…" until the first update. Not implemented.
 - Move the 8 app services to EU West (owner, dashboard) — see Regions above.
 - Services only see users within the regular-tier nearby radius; tracked people outside it show "out of range".
-- AUDIT.md items INFRA-1.3 (CORS_ORIGINS) and INFRA-1.4 (identical JWT_SECRET) are satisfied by the new deployment (`CORS_ORIGINS=https://boom.up.railway.app`, one shared secret) — close them when verified. PERF-4.1 (gateway rate buckets are in-process) still means: run ONE gateway replica.
+- Gateway rate buckets are in-process: run ONE gateway replica. Known nuisance: the password is asked twice on a cold login → messages flow.
 - Reddit promotion postponed by the owner. Before inviting public testers: privacy policy, Impressum, terms, 18+ notice, backups, abuse/reporting.
 
 ---

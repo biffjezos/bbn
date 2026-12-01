@@ -29,7 +29,7 @@ cat >&2 <<'EOF'
 Before compaction proceeds:
 1. Update .claude/SESSION.md with the complete current state:
    - What is in progress right now
-   - Key decisions made this session (that aren't yet in TICKETS.md)
+   - Key decisions made this session (that aren't yet in SESSION.md)
    - Handoff notes for the next session
 2. Tell the owner: "Context compaction is about to happen. SESSION.md has been updated."
 
