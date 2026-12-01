@@ -1,0 +1,9 @@
+commit: 5773b68eb2c08427a74049f97fe2d557a3cf2228
+tag: none
+cargo-lock-sha256: a3151ca2d51b65e91df8c5b025ba2391b9bc47829dfffbdeed7639dda6d15ee9
+rust-toolchain: 1.97.0
+rustc: commit-hash: 2d8144b7880597b6e6d3dfd63a9a9efae3f533d3 release: 1.97.0 
+cargo: cargo 1.97.0 (c980f4866 2026-06-30)
+wasm-bindgen: 0.2.130
+binaryen: wasm-opt version 121 (version_121)
+target: wasm32-unknown-unknown (profile release, see Cargo.toml at the commit)
