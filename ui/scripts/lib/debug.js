@@ -37,11 +37,12 @@ export function initDebugConsole() {
       <div id="dbgBox" style="position:fixed;bottom:0;left:0;right:0;max-height:40vh;background:#000;color:#0f0;font-size:11px;font-family:monospace;z-index:99999;overflow-y:auto;border-top:2px solid #0f0;padding:4px">
         <div style="display:flex;justify-content:space-between;padding:2px 4px">
           <strong>🐛 DEBUG</strong>
-          <button onclick="document.getElementById('dbgBox').style.display='none'">✕</button>
+          <button id="dbgClose">✕</button>
         </div>
         <pre id="dbgOut" style="margin:0;white-space:pre-wrap;word-break:break-all"></pre>
       </div>`;
     document.body.appendChild(div);
+    document.getElementById('dbgClose')?.addEventListener('click', () => { document.getElementById('dbgBox').style.display = 'none'; });
     console.log(`Debug ready — URL: ${location.href}`);
   });
 }

@@ -20,6 +20,7 @@
 //   MAP_TILE_ATTRIBUTION — attribution HTML shown on the map (default: OpenStreetMap)
 //   MAP_TILE_MAX_ZOOM    — max zoom of the tile provider (default 19)
 //   MAP_TILE_DARK_FILTER — "1" darkens the tiles with a CSS filter (default off)
+//   CSP_MODE             — "off" | "report" (default) | "enforce": Content-Security-Policy, see security.rs
 //   PASSWORD_MIN_LENGTH  — minimum length of a NEW password, 8–128 (default 8). The server never sees
 //                          passwords (OPAQUE), so it defines the rule here once and every page hands it
 //                          to the browser, which enforces it for registration and password change.
@@ -28,6 +29,7 @@
 mod guards;
 mod i18n;
 mod proxy;
+mod security;
 
 use std::{collections::HashMap, env, path::Path as FsPath, sync::Arc, time::Duration};
 
@@ -35,7 +37,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Json, Response},
-    routing::{any, get},
+    routing::{any, get, post},
     Router,
 };
 use guards::AuthContext;
@@ -353,6 +355,13 @@ async fn main() {
         .expect("PORT must be a number");
     let static_dir    = env::var("STATIC_DIR").unwrap_or_else(|_| "./static".into());
     let templates_dir = env::var("TEMPLATES_DIR").unwrap_or_else(|_| "./templates".into());
+    let csp_mode = security::CspMode::parse(env::var("CSP_MODE").ok().as_deref())
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    let map = MapConfig::from_env();
+    let security_cfg = security::SecurityConfig {
+        mode: csp_mode,
+        tile_origin: security::origin_of_tile_url(&map.tile_url),
+    };
     let password_min_length = parse_password_min_length(env::var("PASSWORD_MIN_LENGTH").ok().as_deref())
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let asset_version = env::var("ASSET_VERSION")
@@ -382,7 +391,7 @@ async fn main() {
         i18n,
         asset_version,
         jwt_secret,
-        map: MapConfig::from_env(),
+        map,
         password_min_length,
     });
 
@@ -411,6 +420,9 @@ async fn main() {
         .nest_service("/assets", ServeDir::new(format!("{static_dir}/assets")))
         .nest_service("/scripts", ServeDir::new(format!("{static_dir}/scripts")))
         .nest_service("/styles", ServeDir::new(format!("{static_dir}/styles")))
+        .nest_service("/vendor", ServeDir::new(format!("{static_dir}/vendor")))
+        // CSP violation reports (size-limited and rate-limited, logs directive + origin only)
+        .route("/csp-report", post(security::csp_report))
         // Root-level static files
         .route_service(
             "/service-worker.js",
@@ -420,7 +432,8 @@ async fn main() {
             "/manifest.json",
             ServeFile::new(format!("{static_dir}/manifest.json")),
         )
-        .with_state(state);
+        .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(security_cfg, security::headers));
 
     // ── Start ────────────────────────────────────────────
     tracing::info!("server listening on 0.0.0.0:{port}");

@@ -5,7 +5,7 @@
   <div class="modal-dialog modal-dialog-centered" style="max-width:440px">
     <div class="modal-content">
 
-      <form id="registerForm" autocomplete="off" onsubmit="return false">
+      <form id="registerForm" autocomplete="off">
 
       <div class="modal-header border-0 pb-0">
         <h5 class="modal-title">{{ t(key="register.title.heading") }}</h5>
@@ -57,7 +57,6 @@
             autocomplete="new-password"
             placeholder="{{ t(key='register.password.placeholder', min=password_min) }}"
             readonly
-            onfocus="this.removeAttribute('readonly');"
             minlength="{{ password_min }}"
             required
           />

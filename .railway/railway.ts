@@ -145,6 +145,9 @@ export default defineRailway(() => {
     // Minimum length of a NEW password (8-128). Defined once here; registration and password change
     // both follow it. The server refuses to start with a value outside the range.
     PASSWORD_MIN_LENGTH: "8",
+    // Content-Security-Policy: "report" (log violations, block nothing) -> "enforce" once
+    // the server log shows no "[csp]" lines from the app's own pages. "off" disables it.
+    CSP_MODE: "report",
     // Credit line on the map (HTML allowed). Change it together with MAP_TILE_URL.
     MAP_TILE_ATTRIBUTION:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',

@@ -194,6 +194,10 @@ function wireAuthForms() {
     });
   }
 
+  // The password field starts read-only so browsers do not autofill it; typing/focus enables it.
+  // (An inline onfocus attribute would need 'unsafe-inline' in the Content-Security-Policy.)
+  document.getElementById('regPassword')?.addEventListener('focus', (e) => e.target.removeAttribute('readonly'), { once: true });
+
   const registerForm = document.getElementById('registerForm');
   if (registerForm) {
     registerForm.addEventListener('submit', async (e) => {
