@@ -8,6 +8,7 @@ import { adoptSavedLanguage, currentLanguageForAccount } from './i18n.js';
 const STORAGE_TOKEN_KEY = 'bbn_token';
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
 const STORAGE_NICK_KEY  = 'bbn_nickname';
+const STORAGE_SEX_KEY   = 'bbn_sex';
 const STORAGE_GUEST_EXP = 'bbn_guest_exp';
 const GUEST_TTL_MS      = 15 * 60 * 1000;
 const GUEST_CLEANUP_MS  = 60 * 60 * 1000; // 1 hour
@@ -52,6 +53,7 @@ export const Auth = (() => {
     function saveToStorage() {
         if (_token)    sessionStorage.setItem(STORAGE_TOKEN_KEY, _token);
         if (_nickname) sessionStorage.setItem(STORAGE_NICK_KEY, _nickname);
+        if (_sex)      sessionStorage.setItem(STORAGE_SEX_KEY, _sex);
     }
 
     function setBbnCookie(token) {
@@ -65,6 +67,7 @@ export const Auth = (() => {
     function clearUserStorage() {
         sessionStorage.removeItem(STORAGE_TOKEN_KEY);
         sessionStorage.removeItem(STORAGE_NICK_KEY);
+        sessionStorage.removeItem(STORAGE_SEX_KEY);
         localStorage.removeItem('bbn_meet');
         clearBbnCookie();
     }
@@ -101,7 +104,8 @@ export const Auth = (() => {
             if (stored && !isTokenExpired(stored)) {
                 _token = stored;
                 _nickname = sessionStorage.getItem(STORAGE_NICK_KEY);
-                _sex = parseJwt(stored)?.sex || null;
+                // The token carries no personal data; sex is kept next to the nickname.
+                _sex = sessionStorage.getItem(STORAGE_SEX_KEY) ?? parseJwt(stored)?.sex ?? null; // old tokens (before this change) still carry it
                 _isUser = true;
                 setBbnCookie(stored);
                 Auth.onLogin?.({ nickname: _nickname, sex: _sex });
@@ -206,7 +210,7 @@ export const Auth = (() => {
         },
 
         updateProfile(fields) {
-            if (fields.sex !== undefined) _sex = fields.sex;
+            if (fields.sex !== undefined) { _sex = fields.sex; if (_sex) sessionStorage.setItem(STORAGE_SEX_KEY, _sex); }
             if (fields.nickname !== undefined) { _nickname = fields.nickname; sessionStorage.setItem(STORAGE_NICK_KEY, _nickname); }
         },
 
