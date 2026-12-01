@@ -182,6 +182,7 @@ messages.locked.notice             = "Your messages are locked. Unlock them with
 messages.unlock.button             = "Unlock"
 messages.registered_required.error = "A registered account is required."
 messages.session_expired.error     = "Your session has expired. Please log in again."
+messages.load_failed.error = "The conversations could not be loaded. Please try again in a moment."
 messages.empty.text                = "No conversations yet."
 messages.unknown_user.text         = "Unknown user"
 messages.own_preview.text          = "You: {text}"
@@ -531,3 +532,4 @@ errors.venue_not_found.error             = "Venue not found."
 # ── password policy (one rule for registration and password change; {min} comes from the server) ──
 password.too_short.error = "Your password must be at least {min} characters long."
 password.policy_missing.error = "The password rules could not be loaded. Please reload the page."
+password.not_accepted.error = "This password is not accepted. Please choose a different one."

@@ -107,7 +107,8 @@ impl Config {
 #[derive(Clone)]
 pub struct AppState {
     pub cors_origins:    Vec<String>,
-    pub jwt_secret:      String,
+    /// Verifies user tokens (WebSocket handshake). Holds no signing key.
+    pub decoder:         bbn_auth::TokenDecoder,
     pub service_secret:  String,
     pub authority_url:   String,
     pub user_url:        String,
@@ -135,6 +136,12 @@ async fn main() {
         .init();
 
     let cfg = Config::from_env().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1); });
+    proxy::set_log_shape(env::var("LOG_XFF_SHAPE").map(|v| v == "1").unwrap_or(false));
+    // How many proxies in front of the gateway write X-Forwarded-For (see proxy::client_ip).
+    proxy::set_trusted_hops(
+        proxy::parse_trusted_hops(env::var("TRUSTED_PROXY_HOPS").ok().as_deref())
+            .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
+    );
 
     let svc_cache = Arc::new(ServiceTokenCache::new());
     let http      = reqwest::Client::builder()
@@ -157,9 +164,11 @@ async fn main() {
         }
     }
 
+    let decoder = bbn_auth::TokenDecoder::from_env(&cfg.jwt_secret)
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let state = AppState {
         cors_origins:    cfg.cors_origins.clone(),
-        jwt_secret:      cfg.jwt_secret,
+        decoder,
         service_secret:  cfg.service_secret,
         authority_url:   cfg.authority_url,
         user_url:        cfg.user_url,

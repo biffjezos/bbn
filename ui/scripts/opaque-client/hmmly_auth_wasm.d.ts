@@ -18,14 +18,31 @@ export function login_finish(password: Uint8Array | number[], server_response: s
 export function login_start(password: Uint8Array | number[]): string;
 
 /**
- * Finish registration with the server's base64 response. Returns the base64 upload for the server.
+ * Finish registration with the server's base64 response. Returns the base64 upload for the server. The password
+ * is checked again (it is passed in again here).
  */
 export function register_finish(password: Uint8Array | number[], server_response: string): string;
 
 /**
- * Start registration. Returns the base64 request for the server.
+ * Start registration. Returns the base64 request for the server. Throws `NO_PASSWORD_POLICY` until a policy
+ * was set, and `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `PASSWORD_NOT_TEXT` or `PASSWORD_DENIED` for a
+ * password that does not meet it.
  */
 export function register_start(password: Uint8Array | number[]): string;
+
+/**
+ * Optionally supply a function `(password: string) => boolean` that returns true for passwords that must be
+ * refused (for example a list of common passwords). Pass `null` to remove it. It runs in the browser: the
+ * library makes no network request.
+ */
+export function set_password_denylist(callback?: Function | null): void;
+
+/**
+ * Set the rule new passwords must meet: a minimum length (8 to 128) and an optional maximum, counted in
+ * Unicode characters of the password as typed (no trimming, no normalization). Throws
+ * `INVALID_PASSWORD_POLICY` for bounds outside those limits. Registration refuses until this was called.
+ */
+export function set_password_policy(min: number, max?: number | null): void;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -36,6 +53,8 @@ export interface InitOutput {
     readonly login_start: (a: number, b: number) => [number, number, number, number];
     readonly register_finish: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly register_start: (a: number, b: number) => [number, number, number, number];
+    readonly set_password_denylist: (a: number) => void;
+    readonly set_password_policy: (a: number, b: number) => [number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

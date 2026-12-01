@@ -23,18 +23,130 @@ pub fn bad_gw() -> axum::response::Response {
 
 // ── Header helpers ────────────────────────────────────────────────────────────
 
-pub fn real_ip(headers: &HeaderMap) -> IpAddr {
-    // Prefer CF-Connecting-IP (SEC-1.3): Cloudflare sets this to the true client IP.
-    headers.get("cf-connecting-ip")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse().ok())
-        .or_else(|| {
-            headers.get("x-forwarded-for")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.split(',').next())
-                .and_then(|s| s.trim().parse().ok())
-        })
+/// How many proxies sit in front of the gateway and append the address they saw to `X-Forwarded-For`
+/// (env `TRUSTED_PROXY_HOPS`, default 1 = the platform's edge). Set once at start.
+static TRUSTED_HOPS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// `TRUSTED_PROXY_HOPS`: unset = 1, otherwise a whole number 1..=5; anything else stops the gateway at start,
+/// because a wrong value either lets anyone dodge the per-IP limits or puts every user in one bucket.
+pub fn parse_trusted_hops(raw: Option<&str>) -> Result<usize, String> {
+    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else { return Ok(1) };
+    match raw.parse::<usize>() {
+        Ok(n) if (1..=5).contains(&n) => Ok(n),
+        _ => Err(format!("TRUSTED_PROXY_HOPS must be a whole number from 1 to 5, got '{raw}'")),
+    }
+}
+
+pub fn set_trusted_hops(hops: usize) {
+    let _ = TRUSTED_HOPS.set(hops);
+}
+
+/// The client address used for per-IP rate limits.
+///
+/// Only what OUR proxies wrote can be trusted. Each trusted proxy appends the address it saw to the RIGHT of
+/// `X-Forwarded-For`; everything to the left was sent by the client and may be forged. So with `hops`
+/// proxies the client is the entry `hops` places from the right. `CF-Connecting-IP` and `X-Real-IP` are
+/// plain request headers that any client can set when nothing strips them, so they are ignored.
+/// (Before this, the first entry of `X-Forwarded-For` and `CF-Connecting-IP` were believed, which let anyone
+/// pick a fresh "IP" per request and walk around every limit, including the login limit.)
+pub fn client_ip(headers: &HeaderMap, hops: usize) -> IpAddr {
+    let entries: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .collect();
+    entries
+        .len()
+        .checked_sub(hops)
+        .and_then(|i| entries.get(i))
+        .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| IpAddr::from([127, 0, 0, 1]))
+}
+
+/// `LOG_XFF_SHAPE=1`: log how many `X-Forwarded-For` entries arrive (a number only, never an address), at most
+/// 20 lines per minute. Used once to check `TRUSTED_PROXY_HOPS` against the real proxy chain; leave it off otherwise.
+static LOG_SHAPE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static SHAPE_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SHAPE_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn set_log_shape(on: bool) {
+    let _ = LOG_SHAPE.set(on);
+}
+
+fn log_shape(headers: &HeaderMap) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !LOG_SHAPE.get().copied().unwrap_or(false) { return; }
+    let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    if SHAPE_WINDOW.swap(minute, Relaxed) != minute { SHAPE_COUNT.store(0, Relaxed); }
+    if SHAPE_COUNT.fetch_add(1, Relaxed) >= 20 { return; }
+    let entries = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).count();
+    let lines = headers.get_all("x-forwarded-for").iter().count();
+    eprintln!("[gateway] xff shape: {entries} entries in {lines} header line(s), cf-connecting-ip {}, x-real-ip {}",
+        if headers.contains_key("cf-connecting-ip") { "present" } else { "absent" },
+        if headers.contains_key("x-real-ip") { "present" } else { "absent" });
+}
+
+pub fn real_ip(headers: &HeaderMap) -> IpAddr {
+    log_shape(headers);
+    client_ip(headers, *TRUSTED_HOPS.get().unwrap_or(&1))
+}
+
+#[cfg(test)]
+mod ip_tests {
+    use super::*;
+
+    fn h(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        for (k, v) in pairs { m.append(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), v.parse().unwrap()); }
+        m
+    }
+    fn ip(s: &str) -> IpAddr { s.parse().unwrap() }
+
+    #[test]
+    fn the_entry_our_proxy_wrote_wins_over_anything_the_client_sent() {
+        // the edge appended the real address (203.0.113.9) after the client's forged ones
+        let headers = h(&[("x-forwarded-for", "10.0.0.1, 198.51.100.77, 203.0.113.9")]);
+        assert_eq!(client_ip(&headers, 1), ip("203.0.113.9"));
+        // two trusted proxies: the second entry from the right
+        assert_eq!(client_ip(&headers, 2), ip("198.51.100.77"));
+    }
+
+    #[test]
+    fn rotating_forged_values_still_map_to_the_same_client() {
+        let a = h(&[("x-forwarded-for", "192.0.2.1, 203.0.113.9")]);
+        let b = h(&[("x-forwarded-for", "192.0.2.2, 203.0.113.9")]);
+        assert_eq!(client_ip(&a, 1), client_ip(&b, 1), "a forged left part must not change the bucket");
+    }
+
+    #[test]
+    fn cf_connecting_ip_and_x_real_ip_are_ignored() {
+        let headers = h(&[("cf-connecting-ip", "192.0.2.55"), ("x-real-ip", "192.0.2.56"), ("x-forwarded-for", "203.0.113.9")]);
+        assert_eq!(client_ip(&headers, 1), ip("203.0.113.9"));
+        assert_eq!(client_ip(&h(&[("cf-connecting-ip", "192.0.2.55")]), 1), ip("127.0.0.1"), "without an XFF entry there is no client address to trust");
+    }
+
+    #[test]
+    fn missing_short_or_garbage_headers_fall_back_to_one_shared_bucket() {
+        assert_eq!(client_ip(&HeaderMap::new(), 1), ip("127.0.0.1"));
+        assert_eq!(client_ip(&h(&[("x-forwarded-for", "203.0.113.9")]), 2), ip("127.0.0.1"), "fewer entries than trusted hops");
+        assert_eq!(client_ip(&h(&[("x-forwarded-for", "not-an-ip")]), 1), ip("127.0.0.1"));
+        assert_eq!(client_ip(&h(&[("x-forwarded-for", "203.0.113.9,")]), 1), ip("127.0.0.1"), "an empty last entry is not an address");
+    }
+
+    #[test]
+    fn several_header_lines_and_ipv6_are_handled() {
+        let headers = h(&[("x-forwarded-for", "192.0.2.1"), ("x-forwarded-for", "2001:db8::1")]);
+        assert_eq!(client_ip(&headers, 1), ip("2001:db8::1"));
+    }
+
+    #[test]
+    fn hops_setting_is_validated() {
+        assert_eq!(parse_trusted_hops(None), Ok(1));
+        assert_eq!(parse_trusted_hops(Some(" 2 ")), Ok(2));
+        for bad in ["0", "6", "-1", "x", "1.5"] { assert!(parse_trusted_hops(Some(bad)).is_err(), "{bad}"); }
+    }
 }
 
 pub fn auth_hdr(headers: &HeaderMap) -> String {

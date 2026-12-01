@@ -20,6 +20,8 @@ let _viewUid = null;          // thread being viewed (thread page only)
 let _lastConvMsgs = null;     // last frames, re-rendered after unlock
 let _lastThreadMsgs = null;
 let _lastSentText = '';
+let _wsConvSeen = false;       // a conversations frame arrived over the WebSocket
+let _wsThreadSeen = false;
 let _convSeq = 0;             // guards against out-of-order async renders
 let _threadSeq = 0;
 const MAX_LEN = 144;
@@ -207,8 +209,8 @@ function connectMsgWS() {
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
 
-    if (msg.type === 'conversations') handleConversationsUpdate(msg.messages);
-    else if (msg.type === 'thread') handleThreadUpdate(msg.messages, msg.userId);
+    if (msg.type === 'conversations') { _wsConvSeen = true; handleConversationsUpdate(msg.messages); }
+    else if (msg.type === 'thread') { _wsThreadSeen = true; handleThreadUpdate(msg.messages, msg.userId); }
     else if (msg.type === 'send:error') {
       showSendError(apiErrorMessage({ error: msg.error }, t('thread.send_failed.error')));
       const input = document.getElementById('msgInput');
@@ -399,6 +401,23 @@ async function setupThreadHeader() {
   }
 }
 
+// ── First load over plain requests ───────────────────────
+// The WebSocket pushes every update, but a page that only waits for it shows "loading" forever when the
+// socket cannot connect (a deploy in progress, a flaky mobile network, a proxy). So the first state is
+// also fetched with an ordinary request; once a WebSocket frame has arrived it is the newer truth and
+// the request's answer is dropped.
+async function loadFirstState(containerId, fetchMessages, apply, alreadyLive) {
+  try {
+    const messages = await fetchMessages();
+    if (alreadyLive()) return;
+    await apply(Array.isArray(messages) ? messages : (messages?.messages ?? []));
+  } catch (err) {
+    const el = document.getElementById(containerId);
+    // Only replace the loading placeholder; the WebSocket may still deliver the real content.
+    if (el?.querySelector('.bbn-loading') && err?.status !== 401) setNotice(containerId, t('messages.load_failed.error'));
+  }
+}
+
 // ── Init ────────────────────────────────────────────────
 export function initMessagesPage({ thread = false, convList = false } = {}) {
   if (!isRegistered()) {
@@ -407,13 +426,17 @@ export function initMessagesPage({ thread = false, convList = false } = {}) {
     return;
   }
 
-  if (convList) renderConversationList();
+  if (convList) {
+    renderConversationList();
+    loadFirstState('convListWrap', () => Api.getConversations(), handleConversationsUpdate, () => _wsConvSeen);
+  }
 
   if (thread) {
     _threadInitialized = true;
     _viewUid = qs('uid') || null;
     if (!_viewUid) { setNotice('threadMsgs', t('thread.no_conversation.notice')); return; }
     renderThread();
+    loadFirstState('threadMsgs', () => Api.getConversation(_viewUid), msgs => handleThreadUpdate(msgs, _viewUid), () => _wsThreadSeen);
     setupThreadUI();
     setupThreadHeader();
   }

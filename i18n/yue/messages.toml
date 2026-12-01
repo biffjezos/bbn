@@ -183,6 +183,7 @@ messages.locked.notice             = "你嘅訊息已鎖定。輸入密碼解鎖
 messages.unlock.button             = "解鎖"
 messages.registered_required.error = "需要註冊帳戶。"
 messages.session_expired.error     = "你嘅登入已過期，請重新登入。"
+messages.load_failed.error = "載入唔到對話，請稍後再試。"
 messages.empty.text                = "仲未有對話。"
 messages.unknown_user.text         = "未知用戶"
 messages.own_preview.text          = "你：{text}"
@@ -532,3 +533,4 @@ errors.venue_not_found.error             = "搵唔到場所。"
 # ── password policy (one rule for registration and password change; {min} comes from the server) ──
 password.too_short.error = "密碼最少要有 {min} 個字元。"
 password.policy_missing.error = "載入唔到密碼規則，請重新載入頁面。"
+password.not_accepted.error = "呢個密碼唔接受，請揀另一個。"

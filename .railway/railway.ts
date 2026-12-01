@@ -128,6 +128,12 @@ export default defineRailway(() => {
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     BLOCKS_SERVICE_URL: internal("blocks"),
     BLOCKS_SERVICE_ALLOWED_HOST: host("blocks"),
+    // Proxies in front of the gateway that append to X-Forwarded-For: the per-IP rate limits trust the entry this
+    // many places from the right (services/gateway/src/proxy.rs). A wrong value lets clients dodge the limits or
+    // puts everyone in one bucket.
+    TRUSTED_PROXY_HOPS: "1",
+    // TEMPORARY: logs only the NUMBER of X-Forwarded-For entries, to check the value above. Remove afterwards.
+    LOG_XFF_SHAPE: "1",
     RUST_LOG: "info",
   });
 
@@ -145,9 +151,9 @@ export default defineRailway(() => {
     // Minimum length of a NEW password (8-128). Defined once here; registration and password change
     // both follow it. The server refuses to start with a value outside the range.
     PASSWORD_MIN_LENGTH: "8",
-    // Content-Security-Policy: "report" (log violations, block nothing) -> "enforce" once
-    // the server log shows no "[csp]" lines from the app's own pages. "off" disables it.
-    CSP_MODE: "report",
+    // Content-Security-Policy: "enforce" (blocks violations; enforced since 2026-12-01 after a clean
+    // report phase). "report" only logs "[csp]" lines, "off" disables it.
+    CSP_MODE: "enforce",
     // Credit line on the map (HTML allowed). Change it together with MAP_TILE_URL.
     MAP_TILE_ATTRIBUTION:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',

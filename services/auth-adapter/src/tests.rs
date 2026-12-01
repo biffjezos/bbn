@@ -47,12 +47,12 @@ async fn app() -> Router {
         .with_state(State { auth })
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }
 
 /// Sign arbitrary claims the way the old code did (HS256, plain `jsonwebtoken`).
-fn old_sign(secret: &str, claims: &Value) -> String {
+pub(crate) fn old_sign(secret: &str, claims: &Value) -> String {
     encode(&Header::new(Algorithm::HS256), claims, &EncodingKey::from_secret(secret.as_bytes())).unwrap()
 }
 
@@ -106,7 +106,8 @@ async fn old_guest_token_is_accepted() {
 
 #[tokio::test]
 async fn old_user_token_decodes_with_all_fields() {
-    let c = decode_user_token(&old_user_token("user"), JWT).unwrap();
+    let decoder = TokenDecoder::from_config(&AuthConfig::from_values(JWT, SVC, None, None, None, None).unwrap()).unwrap();
+    let c = decoder.decode(&old_user_token("user")).unwrap();
     assert_eq!(c.sub, "65f000000000000000000001");
     assert_eq!((c.role.as_str(), c.tv), ("user", Some(3)));
     // tokens issued before the change still carry nickname/sex/age: they decode and are ignored
@@ -144,7 +145,7 @@ async fn issued_tokens_keep_the_old_json_shape() {
     assert_eq!(gj["exp"].as_u64().unwrap() - gj["iat"].as_u64().unwrap(), 15 * 60);
 }
 
-fn b64url_decode(s: &str) -> Vec<u8> {
+pub(crate) fn b64url_decode(s: &str) -> Vec<u8> {
     // tiny base64url decoder (tests only, avoids another dependency)
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let (mut out, mut buf, mut bits) = (Vec::new(), 0u32, 0u32);

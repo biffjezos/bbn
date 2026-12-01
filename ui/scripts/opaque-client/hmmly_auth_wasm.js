@@ -60,7 +60,8 @@ export function login_start(password) {
 }
 
 /**
- * Finish registration with the server's base64 response. Returns the base64 upload for the server.
+ * Finish registration with the server's base64 response. Returns the base64 upload for the server. The password
+ * is checked again (it is passed in again here).
  * @param {Uint8Array | number[]} password
  * @param {string} server_response
  * @returns {string}
@@ -96,7 +97,9 @@ export function register_finish(password, server_response) {
 }
 
 /**
- * Start registration. Returns the base64 request for the server.
+ * Start registration. Returns the base64 request for the server. Throws `NO_PASSWORD_POLICY` until a policy
+ * was set, and `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `PASSWORD_NOT_TEXT` or `PASSWORD_DENIED` for a
+ * password that does not meet it.
  * @param {Uint8Array | number[]} password
  * @returns {string}
  */
@@ -120,9 +123,37 @@ export function register_start(password) {
         wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
 }
+
+/**
+ * Optionally supply a function `(password: string) => boolean` that returns true for passwords that must be
+ * refused (for example a list of common passwords). Pass `null` to remove it. It runs in the browser: the
+ * library makes no network request.
+ * @param {Function | null} [callback]
+ */
+export function set_password_denylist(callback) {
+    wasm.set_password_denylist(isLikeNone(callback) ? 0 : addToExternrefTable0(callback));
+}
+
+/**
+ * Set the rule new passwords must meet: a minimum length (8 to 128) and an optional maximum, counted in
+ * Unicode characters of the password as typed (no trimming, no normalization). Throws
+ * `INVALID_PASSWORD_POLICY` for bounds outside those limits. Registration refuses until this was called.
+ * @param {number} min
+ * @param {number | null} [max]
+ */
+export function set_password_policy(min, max) {
+    const ret = wasm.set_password_policy(min, isLikeNone(max) ? Number.MAX_SAFE_INTEGER : (max) >>> 0);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg___wbindgen_is_falsy_d864b623500ae65d: function(arg0) {
+            const ret = !arg0;
+            return ret;
+        },
         __wbg___wbindgen_is_function_741ff2bb612836f5: function(arg0) {
             const ret = typeof(arg0) === 'function';
             return ret;

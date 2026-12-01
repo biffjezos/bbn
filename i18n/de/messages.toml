@@ -182,6 +182,7 @@ messages.locked.notice             = "Deine Nachrichten sind gesperrt. Entsperre
 messages.unlock.button             = "Entsperren"
 messages.registered_required.error = "Dafür brauchst du ein registriertes Konto."
 messages.session_expired.error     = "Deine Sitzung ist abgelaufen. Bitte melde dich erneut an."
+messages.load_failed.error = "Die Unterhaltungen konnten nicht geladen werden. Bitte versuche es gleich noch einmal."
 messages.empty.text                = "Noch keine Unterhaltungen."
 messages.unknown_user.text         = "Unbekannter Nutzer"
 messages.own_preview.text          = "Du: {text}"
@@ -531,3 +532,4 @@ errors.venue_not_found.error             = "Venue nicht gefunden."
 # ── password policy (one rule for registration and password change; {min} comes from the server) ──
 password.too_short.error = "Das Passwort muss mindestens {min} Zeichen lang sein."
 password.policy_missing.error = "Die Passwortregeln konnten nicht geladen werden. Bitte lade die Seite neu."
+password.not_accepted.error = "Dieses Passwort wird nicht akzeptiert. Bitte wähle ein anderes."

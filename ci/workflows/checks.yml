@@ -1,0 +1,42 @@
+# Checks on every pull request and every push to dev.
+# NOT ACTIVE YET: it must be copied to .github/workflows/checks.yml by someone who may add workflow files
+# (the assistant that wrote it may not push there). The action pin was copied from the hmmly-auth library's
+# own workflow (ci/workflows/ci.yml there); it was not verified independently by the author of this file.
+name: checks
+on:
+  push:
+    branches: [dev]
+  pull_request:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  rust:
+    # Builds and tests all services, including the guard tests (password rule, CSP/pages, service worker
+    # list, files the server image copies must be tracked) and the OPAQUE interop tests.
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: services } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+
+  vendored-assets:
+    # ui/vendor must be exactly the pinned npm packages (Bootstrap, Icons, Leaflet, fonts).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: scripts/vendor-assets.sh
+
+  browser-client:
+    # The committed OPAQUE browser client must be byte-for-byte what the pinned hmmly-auth release builds.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # must equal the version in the library's Cargo.lock for the pinned release
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: scripts/build-auth-wasm.sh --verify

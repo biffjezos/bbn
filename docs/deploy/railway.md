@@ -75,7 +75,7 @@ All values below come from reading the code; secrets are the only blanks.
 | location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
 | messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
 | gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks | `RUST_LOG` |
-| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `CSP_MODE` (`off`/`report`/`enforce`, default `report`: Content-Security-Policy, see `services/server/src/security.rs`), `PASSWORD_MIN_LENGTH` (8–128, default 8: the one password rule for registration and password change), `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
+| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `CSP_MODE` (`off`/`report`/`enforce`, default `report`, **`enforce` on Railway**: Content-Security-Policy, see `services/server/src/security.rs`), `PASSWORD_MIN_LENGTH` (8–128, default 8: the one password rule for registration and password change), `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
 
 - `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
 - `ADMIN_BOOTSTRAP_USER_ID` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty
@@ -143,3 +143,22 @@ If the first account is deleted before an admin exists, the slot is freed after 
 The server reads the language files from `i18n/<lang>/*.toml` (copied into the image; `I18N_DIR` points to them). Adding a
 language is adding a folder with a `messages.toml`; it then appears in the language menu (guests) and in Settings (users).
 See [`i18n/README.md`](../../i18n/README.md) for the key convention and how to translate.
+
+
+## User-token keys (Ed25519 rollout)
+
+User tokens were signed with one shared secret (`JWT_SECRET`) that every service held, so any compromised service could mint an admin token. They move to Ed25519: only the **authority** holds a private key; every other service only has public keys. Variables (all optional; nothing set = the old behaviour):
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `USER_TOKEN_PUBLIC_KEYS` | every service that checks tokens (gateway, server, authority, users, location, messages, favourites, blocks) | `kid:base64,...` public keys (32 bytes) that are accepted |
+| `USER_TOKEN_SIGNING_KEY` | **authority only** (secret) | base64 PKCS#8 Ed25519 private key; its public key must be listed in `USER_TOKEN_PUBLIC_KEYS` (checked at start) |
+| `USER_TOKEN_KEY_ID` | authority | key id of the signing key (default `k1`) |
+| `USER_TOKEN_LEGACY_HS256` | all | `off` stops accepting HS256 tokens (set after the longest token lifetime, 24 h by default) |
+
+Generate a pair without printing the private key: `cargo run -p bbn-auth --example keygen -- <dir> k1`, then `railway variable set USER_TOKEN_SIGNING_KEY --stdin --service authority < <dir>/k1.private.b64`, delete the file. Order: (1) public keys on **all** services, (2) signing key on the authority, (3) after 24 h `USER_TOKEN_LEGACY_HS256=off`, then `JWT_SECRET` can be removed from every service except where still needed.
+
+
+## Client address for rate limits (`TRUSTED_PROXY_HOPS`)
+
+The gateway limits logins, registrations, guest tokens and API calls per client address. The address comes from `X-Forwarded-For`, and only the entry written by OUR proxies is believed: with `TRUSTED_PROXY_HOPS=n` (gateway, default 1 = the platform edge) it is the entry `n` places from the right; everything to the left was sent by the client and can be forged. `CF-Connecting-IP` and `X-Real-IP` are ignored. Before 2026-12-01 the first entry and `CF-Connecting-IP` were believed, so any client could pick a fresh address per request and was never limited (shown on the live site: 45 login attempts with a changing header were never refused). A wrong `n` either re-opens that hole (too small) or puts every user into one bucket (too large). `LOG_XFF_SHAPE=1` logs only how many entries arrive (never an address) so the value can be checked against the real chain; switch it off afterwards.

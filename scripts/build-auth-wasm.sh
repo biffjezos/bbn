@@ -2,34 +2,53 @@
 # ============================================================
 # build-auth-wasm.sh
 # Builds the browser OPAQUE client from the hmmly-auth library at a pinned release and writes the
-# artifacts to ui/scripts/opaque-client/ (they are committed; CI does not rebuild).
+# artifacts to ui/scripts/opaque-client/ (they are committed; CI does not rebuild them, it VERIFIES them).
 #
-# The size-optimized recipe (wasm-bindgen with the name section removed, then wasm-opt -Oz) belongs
-# to the library, so this script only fetches the pinned version and runs the library's own
-# scripts/build-wasm.sh.
+#   scripts/build-auth-wasm.sh            # rebuild and overwrite ui/scripts/opaque-client/
+#   scripts/build-auth-wasm.sh --verify   # rebuild into a temp dir and compare with the committed
+#                                         # SHA256SUMS; changes nothing; exit 1 on any difference
 #
-# Run manually only when bumping the library version (keep it equal to the one in
-# services/auth-adapter/Cargo.toml, otherwise browser and server can drift apart).
+# The recipe (pinned compiler, `--locked`, path remapping, wasm-bindgen without name section, wasm-opt -Oz)
+# belongs to the library: this script fetches the pinned version and runs the library's own
+# scripts/release-assets.sh, which also writes SHA256SUMS, SRI (sha384) and BUILD-INFO next to the files.
+# Same inputs give byte-identical files, whatever directory or machine builds them.
 #
-#   scripts/build-auth-wasm.sh                      # builds HMMLY_AUTH_REF below
-#   HMMLY_AUTH_REF=v0.2.1 scripts/build-auth-wasm.sh   # a tag or a full commit hash
+# Bump HMMLY_AUTH_REF together with the tag in services/auth-adapter/Cargo.toml, otherwise browser and
+# server can drift apart:   HMMLY_AUTH_REF=v0.3.2 scripts/build-auth-wasm.sh
 #
-# Needs: git, a Rust toolchain with the wasm32-unknown-unknown target, wasm-bindgen-cli at EXACTLY the
-# version the library's Cargo.lock resolves, and wasm-opt (binaryen; e.g. `npm i binaryen`, then put
-# node_modules/binaryen/bin on PATH). The library's script checks the versions and stops on a mismatch.
+# Needs: git, rustup (the library pins its compiler in rust-toolchain.toml and installs it), curl, openssl,
+# and wasm-bindgen-cli at EXACTLY the version in the library's Cargo.lock (`cargo install wasm-bindgen-cli
+# --version <v> --locked`). binaryen (wasm-opt) is downloaded here and checked against the SHA-256 below.
 # ============================================================
 set -euo pipefail
 
-HMMLY_AUTH_REF="${HMMLY_AUTH_REF:-v0.2.0}"
+HMMLY_AUTH_REF="${HMMLY_AUTH_REF:-v0.3.1}"
 REPO="https://github.com/biffjezos/hmmly-auth"
+
+# binaryen release the library pins (scripts/toolchain.env). The SHA-256 was computed from the downloaded
+# tarball and equals the published .sha256 of that GitHub release (2026-12-01). Once the library fills in the
+# same value in its toolchain.env, this block can call the library's scripts/install-binaryen.sh instead.
+BINARYEN_VERSION=121
+BINARYEN_SHA256=c90e0e295e8f8484ba5b47da92f26e5d1d18db6cd2fcc0c5cc265a5a73609f17
+
+MODE=build
+[ "${1:-}" = "--verify" ] && MODE=verify
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="$ROOT_DIR/ui/scripts/opaque-client"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-command -v wasm-opt >/dev/null || { echo "[auth-wasm] wasm-opt (binaryen) is required for the size-optimized build." >&2; exit 1; }
-rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
+if ! command -v wasm-opt >/dev/null || ! wasm-opt --version | grep -q "version ${BINARYEN_VERSION} "; then
+  echo "[auth-wasm] Installing binaryen ${BINARYEN_VERSION} (checked against its SHA-256)..."
+  name="binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+  curl --fail --silent --show-error --location -o "$WORK/$name" \
+    "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/$name"
+  echo "$BINARYEN_SHA256  $WORK/$name" | sha256sum --check --status || { echo "[auth-wasm] binaryen checksum mismatch" >&2; exit 1; }
+  mkdir -p "$WORK/binaryen"
+  tar -xzf "$WORK/$name" -C "$WORK/binaryen" --strip-components=1
+  export PATH="$WORK/binaryen/bin:$PATH"
+fi
 
 echo "[auth-wasm] Fetching $REPO at $HMMLY_AUTH_REF..."
 git init --quiet "$WORK/src"
@@ -37,18 +56,24 @@ git -C "$WORK/src" fetch --quiet --depth 1 "$REPO" "$HMMLY_AUTH_REF"
 git -C "$WORK/src" checkout --quiet FETCH_HEAD
 COMMIT="$(git -C "$WORK/src" rev-parse HEAD)"
 
-echo "[auth-wasm] Building with the library's scripts/build-wasm.sh..."
-# (the library's script expects its default target/ directory inside the checkout)
-(cd "$WORK/src" && cargo fetch --locked --quiet && scripts/build-wasm.sh "$WORK/out")
+echo "[auth-wasm] Building with the library's scripts/release-assets.sh..."
+(cd "$WORK/src" && cargo fetch --locked --quiet && scripts/release-assets.sh "$WORK/out")
 
-BINDGEN="$(wasm-bindgen --version | awk '{print $2}')"
+if [ "$MODE" = "verify" ]; then
+  # Compare the rebuilt files with what is committed (hash of every built file).
+  if (cd "$OUT_DIR" && sha256sum --check --quiet SHA256SUMS) && diff -u "$OUT_DIR/SHA256SUMS" "$WORK/out/SHA256SUMS"; then
+    echo "[auth-wasm] OK: the committed browser client is exactly what $HMMLY_AUTH_REF builds."
+    exit 0
+  fi
+  echo "[auth-wasm] MISMATCH: the committed browser client differs from a rebuild of $HMMLY_AUTH_REF." >&2
+  exit 1
+fi
+
 rm -f "$OUT_DIR"/*
-cp "$WORK/out"/hmmly_auth_wasm* "$OUT_DIR"/
-
+cp "$WORK/out"/* "$OUT_DIR"/
 cat > "$OUT_DIR/VERSION" <<EOF
 hmmly-auth $HMMLY_AUTH_REF
 commit $COMMIT
-wasm-bindgen $BINDGEN
 EOF
 
 echo "[auth-wasm] Done. Artifacts written to ui/scripts/opaque-client/:"
