@@ -23,14 +23,18 @@ pub fn bad_gw() -> axum::response::Response {
 
 // ── Header helpers ────────────────────────────────────────────────────────────
 
-/// How many proxies sit in front of the gateway and append the address they saw to `X-Forwarded-For`
-/// (env `TRUSTED_PROXY_HOPS`, default 1 = the platform's edge). Set once at start.
+/// Which `X-Forwarded-For` entry, counted from the right, is the client (env `TRUSTED_PROXY_HOPS`, default 2).
+/// MEASURED on Railway (2026-12-01, salted fingerprints matched against the edge's own HTTP log): the edge
+/// delivers exactly two entries, `[client, edge node]`, and drops whatever entries the client sent. So the
+/// client is the second entry from the right. Counting only 1 would pick the edge node: a handful of values
+/// shared by ALL users (one user could then exhaust the login limit for everybody). Set once at start.
+const DEFAULT_HOPS: usize = 2;
 static TRUSTED_HOPS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
-/// `TRUSTED_PROXY_HOPS`: unset = 1, otherwise a whole number 1..=5; anything else stops the gateway at start,
-/// because a wrong value either lets anyone dodge the per-IP limits or puts every user in one bucket.
+/// `TRUSTED_PROXY_HOPS`: unset = 2 (see above), otherwise a whole number 1..=5; anything else stops the gateway
+/// at start, because a wrong value either lets anyone dodge the per-IP limits or puts every user in one bucket.
 pub fn parse_trusted_hops(raw: Option<&str>) -> Result<usize, String> {
-    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else { return Ok(1) };
+    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else { return Ok(DEFAULT_HOPS) };
     match raw.parse::<usize>() {
         Ok(n) if (1..=5).contains(&n) => Ok(n),
         _ => Err(format!("TRUSTED_PROXY_HOPS must be a whole number from 1 to 5, got '{raw}'")),
@@ -104,7 +108,7 @@ fn log_shape(headers: &HeaderMap) {
 
 pub fn real_ip(headers: &HeaderMap) -> IpAddr {
     log_shape(headers);
-    client_ip(headers, *TRUSTED_HOPS.get().unwrap_or(&1))
+    client_ip(headers, *TRUSTED_HOPS.get().unwrap_or(&DEFAULT_HOPS))
 }
 
 #[cfg(test)]
@@ -125,6 +129,18 @@ mod ip_tests {
         assert_eq!(client_ip(&headers, 1), ip("203.0.113.9"));
         // two trusted proxies: the second entry from the right
         assert_eq!(client_ip(&headers, 2), ip("198.51.100.77"));
+    }
+
+    #[test]
+    fn railway_edge_shape_client_first_edge_node_second() {
+        // Measured: the edge writes exactly `[client, edge node]`; the second entry takes a few values for
+        // all users. The default (2) must pick the client, never the shared edge node.
+        let a = h(&[("x-forwarded-for", "203.0.113.9, 10.9.0.1")]);
+        let b = h(&[("x-forwarded-for", "203.0.113.9, 10.9.0.2")]);
+        let other = h(&[("x-forwarded-for", "198.51.100.4, 10.9.0.1")]);
+        assert_eq!(client_ip(&a, DEFAULT_HOPS), ip("203.0.113.9"));
+        assert_eq!(client_ip(&a, DEFAULT_HOPS), client_ip(&b, DEFAULT_HOPS), "the same client behind different edge nodes is one bucket");
+        assert_ne!(client_ip(&a, DEFAULT_HOPS), client_ip(&other, DEFAULT_HOPS), "two clients behind the same edge node are two buckets");
     }
 
     #[test]
@@ -157,7 +173,7 @@ mod ip_tests {
 
     #[test]
     fn hops_setting_is_validated() {
-        assert_eq!(parse_trusted_hops(None), Ok(1));
+        assert_eq!(parse_trusted_hops(None), Ok(2), "the default matches Railway's [client, edge node]");
         assert_eq!(parse_trusted_hops(Some(" 2 ")), Ok(2));
         for bad in ["0", "6", "-1", "x", "1.5"] { assert!(parse_trusted_hops(Some(bad)).is_err(), "{bad}"); }
     }

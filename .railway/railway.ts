@@ -128,13 +128,11 @@ export default defineRailway(() => {
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     BLOCKS_SERVICE_URL: internal("blocks"),
     BLOCKS_SERVICE_ALLOWED_HOST: host("blocks"),
-    // Proxies in front of the gateway that append to X-Forwarded-For: the per-IP rate limits trust the entry this
-    // many places from the right (services/gateway/src/proxy.rs). A wrong value lets clients dodge the limits or
-    // puts everyone in one bucket.
-    TRUSTED_PROXY_HOPS: "1",
-    // TEMPORARY: "1" logs the NUMBER of X-Forwarded-For entries, "2" also a salted 4-hex fingerprint per entry
-    // (no addresses), to check the value above against the real proxy chain. Remove afterwards.
-    LOG_XFF_SHAPE: "2",
+    // Which X-Forwarded-For entry, counted from the right, is the client (services/gateway/src/proxy.rs).
+    // Measured on Railway: the edge writes exactly [client, edge node], so 2. A wrong value lets clients dodge
+    // the per-IP limits (too small a pick of an edge node = shared by everyone, too large = client-forgeable).
+    TRUSTED_PROXY_HOPS: "2",
+    // Diagnostic (leave unset): LOG_XFF_SHAPE=1 logs entry counts, =2 adds salted fingerprints, never addresses.
     RUST_LOG: "info",
   });
 
