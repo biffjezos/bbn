@@ -128,6 +128,12 @@ export default defineRailway(() => {
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     BLOCKS_SERVICE_URL: internal("blocks"),
     BLOCKS_SERVICE_ALLOWED_HOST: host("blocks"),
+    // Proxies in front of the gateway that append to X-Forwarded-For: the per-IP rate limits trust the entry this
+    // many places from the right (services/gateway/src/proxy.rs). A wrong value lets clients dodge the limits or
+    // puts everyone in one bucket.
+    TRUSTED_PROXY_HOPS: "1",
+    // TEMPORARY: logs only the NUMBER of X-Forwarded-For entries, to check the value above. Remove afterwards.
+    LOG_XFF_SHAPE: "1",
     RUST_LOG: "info",
   });
 

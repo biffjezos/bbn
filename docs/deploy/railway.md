@@ -157,3 +157,8 @@ User tokens were signed with one shared secret (`JWT_SECRET`) that every service
 | `USER_TOKEN_LEGACY_HS256` | all | `off` stops accepting HS256 tokens (set after the longest token lifetime, 24 h by default) |
 
 Generate a pair without printing the private key: `cargo run -p bbn-auth --example keygen -- <dir> k1`, then `railway variable set USER_TOKEN_SIGNING_KEY --stdin --service authority < <dir>/k1.private.b64`, delete the file. Order: (1) public keys on **all** services, (2) signing key on the authority, (3) after 24 h `USER_TOKEN_LEGACY_HS256=off`, then `JWT_SECRET` can be removed from every service except where still needed.
+
+
+## Client address for rate limits (`TRUSTED_PROXY_HOPS`)
+
+The gateway limits logins, registrations, guest tokens and API calls per client address. The address comes from `X-Forwarded-For`, and only the entry written by OUR proxies is believed: with `TRUSTED_PROXY_HOPS=n` (gateway, default 1 = the platform edge) it is the entry `n` places from the right; everything to the left was sent by the client and can be forged. `CF-Connecting-IP` and `X-Real-IP` are ignored. Before 2026-12-01 the first entry and `CF-Connecting-IP` were believed, so any client could pick a fresh address per request and was never limited (shown on the live site: 45 login attempts with a changing header were never refused). A wrong `n` either re-opens that hole (too small) or puts every user into one bucket (too large). `LOG_XFF_SHAPE=1` logs only how many entries arrive (never an address) so the value can be checked against the real chain; switch it off afterwards.

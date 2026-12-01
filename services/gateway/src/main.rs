@@ -136,6 +136,12 @@ async fn main() {
         .init();
 
     let cfg = Config::from_env().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1); });
+    proxy::set_log_shape(env::var("LOG_XFF_SHAPE").map(|v| v == "1").unwrap_or(false));
+    // How many proxies in front of the gateway write X-Forwarded-For (see proxy::client_ip).
+    proxy::set_trusted_hops(
+        proxy::parse_trusted_hops(env::var("TRUSTED_PROXY_HOPS").ok().as_deref())
+            .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
+    );
 
     let svc_cache = Arc::new(ServiceTokenCache::new());
     let http      = reqwest::Client::builder()
