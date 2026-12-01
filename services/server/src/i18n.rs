@@ -408,6 +408,96 @@ mod coverage {
         }).collect()
     }
 
+    // ── One password rule ────────────────────────────────────────────────────────────────
+    // The server defines PASSWORD_MIN_LENGTH once (the browser enforces it: passwords never reach the
+    // server). This test fails if a password feature starts using a rule of its own.
+
+    fn read(p: &Path) -> String { std::fs::read_to_string(p).unwrap() }
+
+    #[test]
+    fn password_rules_have_one_source() {
+        let mut problems: Vec<String> = Vec::new();
+
+        // 1. Templates: every new-password input takes its minlength from the server's value, and no
+        //    password input carries a hand-written number.
+        let mut templates = Vec::new();
+        walk(&repo("templates"), "html", &mut templates);
+        assert!(!templates.is_empty(), "no templates found: the password check would pass without checking anything");
+        let mut password_inputs = 0;
+        for f in &templates {
+            let text = read(f);
+            for (i, _) in text.match_indices("<input") {
+                let end = text[i..].find("/>").map_or(text.len(), |j| i + j);
+                let el = &text[i..end];
+                if !el.contains("type=\"password\"") { continue; }
+                password_inputs += 1;
+                if el.contains("autocomplete=\"new-password\"") && !el.contains("minlength=\"{{ password_min }}\"") {
+                    problems.push(format!("{}: a new-password input must use minlength=\"{{{{ password_min }}}}\"", f.display()));
+                }
+                if let Some(k) = el.find("minlength=\"") {
+                    if el[k + 11..].starts_with(|c: char| c.is_ascii_digit()) {
+                        problems.push(format!("{}: hand-written minlength on a password input", f.display()));
+                    }
+                }
+            }
+        }
+
+        assert!(password_inputs >= 3, "expected the login, register and lock password inputs, found {password_inputs}");
+
+        // 2. Scripts: new-password inputs only in files that use the policy module; passwords are only
+        //    registered through OpaqueClient.registerStart (called from api.js), and that function
+        //    validates.
+        let mut scripts = Vec::new();
+        walk(&repo("../../ui/scripts"), "js", &mut scripts);
+        assert!(scripts.len() > 5, "no scripts found: the password check would pass without checking anything");
+        for f in &scripts {
+            let name = f.display().to_string();
+            if name.contains("/opaque-client/") { continue; } // generated browser client
+            let text = read(f);
+            if text.contains("autocomplete=\"new-password\"")
+                && !(text.contains("password-policy.js") && text.contains("PASSWORD_MIN_LENGTH") && text.contains("validateNewPassword("))
+            {
+                problems.push(format!("{name}: builds a new-password input without using lib/password-policy.js"));
+            }
+            let is_bridge = name.ends_with("lib/opaque-client.js");
+            if text.contains("registerStart(") && !is_bridge && !name.ends_with("lib/api.js") {
+                problems.push(format!("{name}: registers a password directly; go through lib/api.js"));
+            }
+            if is_bridge {
+                let start = text.find("async registerStart(").expect("OpaqueClient.registerStart exists");
+                let body = &text[start..text[start..].find("\n  },").map_or(text.len(), |j| start + j)];
+                if !body.contains("validateNewPassword(") {
+                    problems.push(format!("{name}: registerStart must call validateNewPassword()"));
+                }
+            }
+        }
+
+        // 3. Messages: the number comes from {min}, in every language.
+        let root = repo("../../i18n");
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() { continue; }
+            let code = entry.file_name().to_string_lossy().to_string();
+            let mut files = Vec::new();
+            walk(&dir, "toml", &mut files);
+            let mut m = Messages::new();
+            for f in files {
+                let v: toml::Value = read(&f).parse().unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                flatten("", &v, &mut m);
+            }
+            for key in ["register.password.placeholder", "profile.new_password.placeholder", "password.too_short.error"] {
+                match m.get(key) {
+                    Some(text) if text.contains("{min}") => {}
+                    Some(_) => problems.push(format!("{code}: {key} must contain {{min}}, not a fixed number")),
+                    None if code == DEFAULT_LANG => problems.push(format!("{code}: {key} is missing")),
+                    None => {} // falls back to English
+                }
+            }
+        }
+
+        assert!(problems.is_empty(), "password rule is not defined in one place:\n  {}", problems.join("\n  "));
+    }
+
     #[test]
     fn every_used_key_exists_in_english() {
         let en: Messages = load_en_files().into_iter().flat_map(|(_, m)| m).collect();

@@ -15,6 +15,7 @@
 // OpaqueClient.ready is a Promise that resolves when the WASM is loaded.
 // ============================================================
 
+import { validateNewPassword } from './password-policy.js';
 import initWasm, { init, register_start, register_finish, login_start, login_finish } 
   from '../opaque-client/hmmly_auth_wasm.js';
 
@@ -60,7 +61,9 @@ export const OpaqueClient = {
     return hashEmail(email);
   },
 
+  // Every new password (registration AND password change) starts here, so the rule cannot be skipped.
   async registerStart(password) {
+    validateNewPassword(password);
     await ready;
     return register_start(toBytes(password));
   },

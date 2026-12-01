@@ -7,6 +7,7 @@ import { Api } from './api.js';
 import { Auth } from './auth.js';
 import { promptBlock } from './blocks.js';
 import { t } from './i18n.js';
+import { PASSWORD_MIN_LENGTH, validateNewPassword } from './password-policy.js';
 
 // ── Utilities ─────────────────────────────────────────────
 function escHtml(str) {
@@ -209,7 +210,7 @@ async function renderMyProfile() {
       <div class="mb-3"><label class="form-label" for="currentPw">${t('profile.current_password.label')}</label>
         <input type="password" class="form-control" id="currentPw" autocomplete="current-password" /></div>
       <div class="mb-3"><label class="form-label" for="newPw">${t('profile.new_password.label')}</label>
-        <input type="password" class="form-control" id="newPw" autocomplete="new-password" placeholder="${t('profile.new_password.placeholder')}" /></div>
+        <input type="password" class="form-control" id="newPw" autocomplete="new-password" minlength="${PASSWORD_MIN_LENGTH ?? ''}" placeholder="${t('profile.new_password.placeholder', { min: PASSWORD_MIN_LENGTH })}" /></div>
       <div class="mb-4"><label class="form-label" for="confirmPw">${t('profile.confirm_password.label')}</label>
         <input type="password" class="form-control" id="confirmPw" autocomplete="new-password" /></div>
       <button class="btn btn-bbn-primary" id="savePwBtn"><i class="bi bi-check2 me-2"></i>${t('profile.update_password.button')}</button>`;
@@ -228,6 +229,7 @@ async function renderMyProfile() {
         return;
       }
       try {
+        validateNewPassword(nw); // same rule as registration; nothing is re-encrypted or sent before it passes
         // Re-encrypt private key blob locally before touching the server.
         // curr/nw never leave the browser.
         let newPublicKey = null, newEncBlob = null;

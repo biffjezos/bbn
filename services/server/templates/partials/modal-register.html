@@ -55,10 +55,10 @@
             class="form-control"
             id="regPassword"
             autocomplete="new-password"
-            placeholder="{{ t(key='register.password.placeholder') }}"
+            placeholder="{{ t(key='register.password.placeholder', min=password_min) }}"
             readonly
             onfocus="this.removeAttribute('readonly');"
-            minlength="8"
+            minlength="{{ password_min }}"
             required
           />
         </div>

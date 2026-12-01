@@ -4,6 +4,7 @@
 
 import { Api } from './api.js';
 import { adoptSavedLanguage, currentLanguageForAccount } from './i18n.js';
+import { validateNewPassword } from './password-policy.js';
 
 const STORAGE_TOKEN_KEY = 'bbn_token';
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
@@ -179,6 +180,7 @@ export const Auth = (() => {
         },
 
         async register(fields) {
+            validateNewPassword(fields.password); // before any key is generated
             let publicKeyB64 = null, encBlob = null;
             if (window.BBNCrypto) {
                 try {
