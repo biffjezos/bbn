@@ -107,7 +107,8 @@ impl Config {
 #[derive(Clone)]
 pub struct AppState {
     pub cors_origins:    Vec<String>,
-    pub jwt_secret:      String,
+    /// Verifies user tokens (WebSocket handshake). Holds no signing key.
+    pub decoder:         bbn_auth::TokenDecoder,
     pub service_secret:  String,
     pub authority_url:   String,
     pub user_url:        String,
@@ -157,9 +158,11 @@ async fn main() {
         }
     }
 
+    let decoder = bbn_auth::TokenDecoder::from_env(&cfg.jwt_secret)
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let state = AppState {
         cors_origins:    cfg.cors_origins.clone(),
-        jwt_secret:      cfg.jwt_secret,
+        decoder,
         service_secret:  cfg.service_secret,
         authority_url:   cfg.authority_url,
         user_url:        cfg.user_url,

@@ -1,7 +1,7 @@
 // ============================================================
 // bOOmbOOm.NOW! — server route guards
 //
-// Reads the `bbn_tok` cookie, validates the JWT (HS256), and
+// Reads the `bbn_tok` cookie, validates the token (bbn-auth's verifier), and
 // returns an AuthContext for template injection.
 //
 // Guard functions return Err(redirect) on auth failure so
@@ -12,22 +12,7 @@ use axum::{
     http::HeaderMap,
     response::{IntoResponse, Redirect, Response},
 };
-use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
-use serde::{Deserialize, Serialize};
-
-// ── JWT claims ────────────────────────────────────────────────
-
-/// Subset of user JWT claims the server needs for guards and SSR context.
-/// Must match the claims issued by the gateway (common::auth::UserClaims).
-#[derive(Debug, Serialize, Deserialize)]
-pub struct UserClaims {
-    pub sub:      String,
-    pub role:     String, // "user" | "admin" | "venue_manager" | "guest"
-    pub tier:     Option<String>,
-    pub nickname: Option<String>,
-    pub sex:      Option<String>,
-    pub exp:      u64,
-}
+use bbn_auth::{TokenDecoder, UserClaims};
 
 // ── Template-facing auth context ──────────────────────────────
 
@@ -74,19 +59,12 @@ fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     })
 }
 
-/// Decode and validate the `bbn_tok` cookie JWT.
+/// Decode and validate the `bbn_tok` cookie token (signature and expiry, with the one shared
+/// verifier from `bbn-auth`: no token-decoding code of its own lives here).
 /// Returns `Some((raw_token, claims))` on success, `None` otherwise.
-fn decode_bbn_tok(headers: &HeaderMap, jwt_secret: &str) -> Option<(String, UserClaims)> {
+fn decode_bbn_tok(headers: &HeaderMap, decoder: &TokenDecoder) -> Option<(String, UserClaims)> {
     let token = extract_cookie(headers, "bbn_tok")?;
-    let mut validation = Validation::new(Algorithm::HS256);
-    validation.validate_exp = true;
-    let claims = decode::<UserClaims>(
-        &token,
-        &DecodingKey::from_secret(jwt_secret.as_bytes()),
-        &validation,
-    )
-    .ok()?
-    .claims;
+    let claims = decoder.decode(&token).ok()?;
     Some((token, claims))
 }
 
@@ -95,14 +73,15 @@ fn decode_bbn_tok(headers: &HeaderMap, jwt_secret: &str) -> Option<(String, User
 /// Read the bbn_tok cookie and return an AuthContext.
 /// Always succeeds — falls back to `AuthContext::guest()` if the cookie is
 /// absent, invalid, or expired.
-pub fn check_auth(headers: &HeaderMap, jwt_secret: &str) -> AuthContext {
-    match decode_bbn_tok(headers, jwt_secret) {
+pub fn check_auth(headers: &HeaderMap, decoder: &TokenDecoder) -> AuthContext {
+    match decode_bbn_tok(headers, decoder) {
         Some((token, c)) => AuthContext {
             is_logged_in: true,
-            nickname:     c.nickname,
+            // Tokens carry no personal data; the page fills the nickname in the browser.
+            nickname:     None,
             tier:         c.tier,
             role:         Some(c.role),
-            sex:          c.sex,
+            sex:          None,
             raw_token:    Some(token),
         },
         None => AuthContext::guest(),
@@ -111,8 +90,8 @@ pub fn check_auth(headers: &HeaderMap, jwt_secret: &str) -> AuthContext {
 
 /// Guard: require a valid JWT with role in [user, admin, venue_manager].
 /// Returns `Err(302 → /)` if the cookie is missing, expired, or role is wrong.
-pub fn require_user(headers: &HeaderMap, jwt_secret: &str) -> Result<AuthContext, Response> {
-    let ctx = check_auth(headers, jwt_secret);
+pub fn require_user(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthContext, Response> {
+    let ctx = check_auth(headers, decoder);
     if ctx.is_logged_in
         && matches!(
             ctx.role.as_deref(),
@@ -127,8 +106,8 @@ pub fn require_user(headers: &HeaderMap, jwt_secret: &str) -> Result<AuthContext
 
 /// Guard: require a valid JWT with role == admin.
 /// Returns `Err(302 → /)` otherwise.
-pub fn require_admin(headers: &HeaderMap, jwt_secret: &str) -> Result<AuthContext, Response> {
-    let ctx = check_auth(headers, jwt_secret);
+pub fn require_admin(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthContext, Response> {
+    let ctx = check_auth(headers, decoder);
     if ctx.is_logged_in && ctx.role.as_deref() == Some("admin") {
         Ok(ctx)
     } else {

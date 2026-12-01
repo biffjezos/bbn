@@ -21,7 +21,7 @@ use axum::{
 };
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Claims, Denied, Policy, ServiceKeys, TokenVersionStore, User, UserKeys, Verifier, Service,
+    App, Claims, Denied, Policy, ServiceKeys, Signer, TokenVersionStore, User, UserKeys, Verifier, Service,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,9 @@ use tokio::sync::Mutex;
 
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
+mod config;
 mod opaque;
+pub use config::{AuthConfig, TokenDecoder};
 pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_b64};
 
 // ── Claims ────────────────────────────────────────────────────────────────────
@@ -158,44 +160,76 @@ impl Policy<Bbn> for Admin {
 /// `FromRef<AppState> for AuthContext`; the extractors below read it from there.
 #[derive(Clone)]
 pub struct AuthContext {
+    /// Legacy HS256 keys: used to sign only while no Ed25519 signing key is configured.
     user_keys: Arc<UserKeys>,
+    /// Ed25519 signer: present only on the service that issues tokens.
+    user_signer: Option<Arc<Signer<User>>>,
+    /// May this service still sign with the legacy HS256 secret (only while that secret is accepted)?
+    legacy_signing: bool,
     /// Verify-only views: the extractors never see a key that can sign.
     user_verifier: Arc<Verifier<User>>,
     service_verifier: Arc<Verifier<Service>>,
-    service_keys: Arc<ServiceKeys>,
     versions: Arc<MongoVersions>,
 }
 
 impl AuthContext {
+    /// HS256 only (what every service did before the Ed25519 variables existed).
     pub fn new(jwt_secret: &str, service_secret: &str, db: Database) -> Self {
-        let user_keys = UserKeys::hs256(jwt_secret.as_bytes());
-        let service_keys = ServiceKeys::hs256(service_secret.as_bytes());
-        Self {
-            user_verifier: Arc::new(user_keys.verifier().clone()),
-            service_verifier: Arc::new(service_keys.verifier().clone()),
-            user_keys: Arc::new(user_keys),
-            service_keys: Arc::new(service_keys),
-            versions: Arc::new(MongoVersions { db }),
+        let cfg = AuthConfig::from_values(jwt_secret, service_secret, None, None, None, None).expect("defaults are valid");
+        Self::with_config(&cfg, db).expect("HS256 defaults are valid")
+    }
+
+    /// What a service calls at start: the two secrets from its own config plus the optional
+    /// `USER_TOKEN_*` variables (see `config.rs`). A bad value stops the service with a clear message.
+    pub fn configure(jwt_secret: &str, service_secret: &str, db: Database) -> Result<Self, String> {
+        let cfg = AuthConfig::from_env(jwt_secret, service_secret)?;
+        Self::with_config(&cfg, db)
+    }
+
+    pub fn with_config(cfg: &AuthConfig, db: Database) -> Result<Self, String> {
+        let user_keys = UserKeys::hs256(cfg.jwt_secret.as_bytes());
+        let service_keys = ServiceKeys::hs256(cfg.service_secret.as_bytes());
+        let verifier = cfg.user_verifier().map_err(|e| format!("user token keys: {e}"))?;
+        let signer = cfg.user_signer().map_err(|e| format!("USER_TOKEN_SIGNING_KEY: {e}"))?;
+        if let Some(s) = &signer {
+            cfg.self_check(s, &verifier)?;
         }
+        Ok(Self {
+            user_verifier: Arc::new(verifier),
+            service_verifier: Arc::new(service_keys.verifier().clone()),
+            user_signer: signer.map(Arc::new),
+            legacy_signing: cfg.legacy_hs256,
+            user_keys: Arc::new(user_keys),
+            versions: Arc::new(MongoVersions { db }),
+        })
     }
 
     /// Verify signature and expiry only (no token-version check): for callers that check it themselves.
     pub fn decode_user_token(&self, token: &str) -> Result<UserClaims, AuthError> {
-        self.user_keys.verify_user::<BbnExt>(token).map(UserClaims::from)
+        self.user_verifier.verify_user::<BbnExt>(token).map(UserClaims::from)
+    }
+
+    fn sign(&self, claims: &Claims<BbnExt>) -> Result<String, AuthError> {
+        match (&self.user_signer, self.legacy_signing) {
+            (Some(signer), _) => signer.issue(claims),
+            (None, true) => self.user_keys.issue(claims),
+            // A verify-only service must never be able to mint a token.
+            (None, false) => Err(AuthError::internal("this service has no token signing key")),
+        }
     }
 
     /// Sign a user token. The lifetime is the admin-configured one.
     pub fn issue_user_token(&self, p: UserTokenParams<'_>) -> Result<String, AuthError> {
         let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string() };
         let claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs), ext);
-        self.user_keys.issue(&claims)
+        self.sign(&claims)
     }
 
     /// Sign a guest token (15 minutes, no token version).
     pub fn issue_guest_token(&self, guest_id: &str) -> Result<String, AuthError> {
         let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
         let claims = Claims::new(guest_id, "guest", None, GUEST_TOKEN_TTL, ext);
-        self.user_keys.issue(&claims)
+        self.sign(&claims)
     }
 }
 
@@ -225,11 +259,6 @@ pub struct UserTokenParams<'a> {
     pub tv: u32,
     pub account_type: &'a str,
     pub ttl_secs: u64,
-}
-
-/// Verify signature and expiry only, from a bare secret (for services that hold no [`AuthContext`]).
-pub fn decode_user_token(token: &str, jwt_secret: &str) -> Result<UserClaims, AuthError> {
-    UserKeys::hs256(jwt_secret.as_bytes()).verify_user::<BbnExt>(token).map(UserClaims::from)
 }
 
 // ── Error bodies (unchanged shape: { error, code }) ───────────────────────────
@@ -504,5 +533,7 @@ impl Default for ServiceTokenCache {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_keys;
 #[cfg(test)]
 mod tests_opaque;

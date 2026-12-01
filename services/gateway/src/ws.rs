@@ -7,7 +7,6 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use bbn_auth::decode_user_token;
 use common::geo::haversine_distance;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -74,7 +73,7 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
         Some(t) if !t.is_empty() => t.to_string(),
         _ => { tx.send(ws_close(4001, "Auth required")).ok(); sender_task.abort(); return; }
     };
-    if decode_user_token(&token, &state.jwt_secret).is_err() {
+    if state.decoder.decode(&token).is_err() {
         tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return;
     }
 
@@ -213,7 +212,7 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
         Some(t) if !t.is_empty() => t.to_string(),
         _ => { tx.send(ws_close(4001, "Auth required")).ok(); sender_task.abort(); return; }
     };
-    let claims = match decode_user_token(&token, &state.jwt_secret) {
+    let claims = match state.decoder.decode(&token) {
         Ok(c)  => c,
         Err(_) => { tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return; }
     };

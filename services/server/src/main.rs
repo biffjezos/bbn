@@ -7,7 +7,7 @@
 // Required env vars:
 //   GATEWAY_URL            — full URL of the gateway service
 //   GATEWAY_ALLOWED_HOST   — hostname validation for GATEWAY_URL
-//   JWT_SECRET             — HS256 key (same key used by gateway)
+//   JWT_SECRET             — legacy HS256 key (optional once USER_TOKEN_LEGACY_HS256=off; see auth-adapter/src/config.rs)
 //
 // Optional env vars:
 //   PORT          — listen port (default 8080)
@@ -88,7 +88,8 @@ pub struct AppState {
     pub tera:          HashMap<String, Tera>,
     pub i18n:          i18n::I18n,
     pub asset_version: String,
-    pub jwt_secret:    String,
+    /// Verifies the `bbn_tok` cookie. Holds no signing key.
+    pub decoder:       bbn_auth::TokenDecoder,
     pub map: MapConfig,
     /// The one password rule (see PASSWORD_MIN_LENGTH).
     pub password_min_length: usize,
@@ -181,7 +182,7 @@ async fn page_index(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let auth = guards::check_auth(&headers, &state.jwt_secret);
+    let auth = guards::check_auth(&headers, &state.decoder);
     let mut ctx = Context::new();
     ctx.insert("page_title", "");
     render(&state, &headers, "pages/index.html", ctx, auth)
@@ -191,7 +192,7 @@ async fn page_donate(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let auth = guards::check_auth(&headers, &state.jwt_secret);
+    let auth = guards::check_auth(&headers, &state.decoder);
     let mut ctx = Context::new();
     ctx.insert("page_title_key", "donate.page.title");
     render(&state, &headers, "pages/donate.html", ctx, auth)
@@ -201,7 +202,7 @@ async fn page_profile_view(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let auth = guards::check_auth(&headers, &state.jwt_secret);
+    let auth = guards::check_auth(&headers, &state.decoder);
     let mut ctx = Context::new();
     ctx.insert("page_title_key", "profile_view.page.title");
     render(&state, &headers, "pages/profile-view.html", ctx, auth)
@@ -213,7 +214,7 @@ async fn page_messages(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    match guards::require_user(&headers, &state.jwt_secret) {
+    match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
             ctx.insert("page_title_key", "messages.page.title");
@@ -227,7 +228,7 @@ async fn page_messages_thread(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    match guards::require_user(&headers, &state.jwt_secret) {
+    match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
             ctx.insert("page_title_key", "thread.page.title");
@@ -241,7 +242,7 @@ async fn page_profile(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    match guards::require_user(&headers, &state.jwt_secret) {
+    match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let me = match &auth.raw_token {
                 Some(t) => fetch_me(&state.http_client, &state.gateway_url, t).await,
@@ -260,7 +261,7 @@ async fn page_favourites(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    match guards::require_user(&headers, &state.jwt_secret) {
+    match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
             ctx.insert("page_title_key", "favourites.page.title");
@@ -274,7 +275,7 @@ async fn page_settings(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    match guards::require_user(&headers, &state.jwt_secret) {
+    match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let me = match &auth.raw_token {
                 Some(t) => fetch_me(&state.http_client, &state.gateway_url, t).await,
@@ -295,7 +296,7 @@ async fn page_admin(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    match guards::require_admin(&headers, &state.jwt_secret) {
+    match guards::require_admin(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
             ctx.insert("page_title_key", "admin.page.title");
@@ -348,7 +349,10 @@ async fn main() {
     let gateway_url = env::var("GATEWAY_URL").expect("GATEWAY_URL is required");
     let gateway_host =
         env::var("GATEWAY_ALLOWED_HOST").expect("GATEWAY_ALLOWED_HOST is required");
-    let jwt_secret = env::var("JWT_SECRET").expect("JWT_SECRET is required");
+    // JWT_SECRET is the legacy HS256 secret: optional once USER_TOKEN_LEGACY_HS256=off (see bbn-auth config).
+    let jwt_secret = env::var("JWT_SECRET").unwrap_or_default();
+    let decoder = bbn_auth::TokenDecoder::from_env(&jwt_secret)
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let port: u16 = env::var("PORT")
         .unwrap_or_else(|_| "8080".into())
         .parse()
@@ -390,7 +394,7 @@ async fn main() {
         tera,
         i18n,
         asset_version,
-        jwt_secret,
+        decoder,
         map,
         password_min_length,
     });

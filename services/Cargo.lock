@@ -2692,8 +2692,8 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bbn-auth",
  "futures-util",
- "jsonwebtoken",
  "reqwest",
  "serde",
  "serde_json",

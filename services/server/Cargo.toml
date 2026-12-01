@@ -10,7 +10,7 @@ reqwest            = { workspace = true }
 tower-http         = { workspace = true, features = ["fs"] }
 tera               = { workspace = true }
 toml               = { workspace = true }
-jsonwebtoken       = { workspace = true }
+bbn-auth           = { path = "../auth-adapter" }
 tokio-tungstenite  = { workspace = true }
 url                = { workspace = true }
 futures-util       = { workspace = true }
