@@ -20,7 +20,7 @@
 # ============================================================
 set -euo pipefail
 
-HMMLY_AUTH_REF="${HMMLY_AUTH_REF:-baeebd3d1ffe68c99ffd422668e5421a1ec47213}"   # v0.2.0
+HMMLY_AUTH_REF="${HMMLY_AUTH_REF:-v0.2.0}"
 REPO="https://github.com/biffjezos/hmmly-auth"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
