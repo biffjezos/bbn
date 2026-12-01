@@ -136,7 +136,7 @@ async fn main() {
         .init();
 
     let cfg = Config::from_env().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1); });
-    proxy::set_log_shape(env::var("LOG_XFF_SHAPE").map(|v| v == "1").unwrap_or(false));
+    proxy::set_log_shape(match env::var("LOG_XFF_SHAPE").as_deref() { Ok("1") => 1, Ok("2") => 2, _ => 0 });
     // How many proxies in front of the gateway write X-Forwarded-For (see proxy::client_ip).
     proxy::set_trusted_hops(
         proxy::parse_trusted_hops(env::var("TRUSTED_PROXY_HOPS").ok().as_deref())
