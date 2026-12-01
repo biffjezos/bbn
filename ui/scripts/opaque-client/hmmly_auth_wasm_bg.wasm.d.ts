@@ -6,6 +6,8 @@ export const login_finish: (a: number, b: number, c: number, d: number) => [numb
 export const login_start: (a: number, b: number) => [number, number, number, number];
 export const register_finish: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const register_start: (a: number, b: number) => [number, number, number, number];
+export const set_password_denylist: (a: number) => void;
+export const set_password_policy: (a: number, b: number) => [number, number];
 export const __wbindgen_exn_store: (a: number) => void;
 export const __externref_table_alloc: () => number;
 export const __wbindgen_externrefs: WebAssembly.Table;

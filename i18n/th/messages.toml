@@ -532,3 +532,4 @@ errors.venue_not_found.error             = "ไม่พบสถานที่
 # ── password policy (one rule for registration and password change; {min} comes from the server) ──
 password.too_short.error = "รหัสผ่านต้องมีอย่างน้อย {min} ตัวอักษร"
 password.policy_missing.error = "โหลดกฎของรหัสผ่านไม่สำเร็จ กรุณารีเฟรชหน้านี้"
+password.not_accepted.error = "ไม่รับรหัสผ่านนี้ กรุณาเลือกรหัสผ่านอื่น"

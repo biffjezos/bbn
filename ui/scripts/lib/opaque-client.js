@@ -15,8 +15,9 @@
 // OpaqueClient.ready is a Promise that resolves when the WASM is loaded.
 // ============================================================
 
-import { validateNewPassword } from './password-policy.js';
-import initWasm, { init, register_start, register_finish, login_start, login_finish } 
+import { PASSWORD_MIN_LENGTH, validateNewPassword } from './password-policy.js';
+import { t } from './i18n.js';
+import initWasm, { init, set_password_policy, register_start, register_finish, login_start, login_finish } 
   from '../opaque-client/hmmly_auth_wasm.js';
 
 const enc = new TextEncoder();
@@ -50,8 +51,29 @@ async function hashEmail(email) {
     .join('');
 }
 
-// Initialise the WASM module exactly once
-const ready = initWasm().then(() => init());
+// Initialise the WASM module exactly once.
+// The library refuses to register any password until it has been told the rule (NO_PASSWORD_POLICY), so
+// a forgotten policy fails closed. The rule is the server's PASSWORD_MIN_LENGTH (see password-policy.js);
+// when the page did not provide it nothing is set and registration stays refused.
+const ready = initWasm().then(() => {
+  init();
+  if (PASSWORD_MIN_LENGTH !== null) set_password_policy(PASSWORD_MIN_LENGTH, null);
+});
+
+// The library checks the rule again (at both registration steps). validateNewPassword() runs first, so
+// these are the second line of defence; they are shown in the user's language like every other error.
+function policyError(err) {
+  const code = typeof err === 'string' ? err : err?.message;
+  switch (code) {
+    case 'PASSWORD_TOO_SHORT': return new Error(t('password.too_short.error', { min: PASSWORD_MIN_LENGTH }));
+    case 'NO_PASSWORD_POLICY':
+    case 'INVALID_PASSWORD_POLICY': return new Error(t('password.policy_missing.error'));
+    case 'PASSWORD_TOO_LONG':
+    case 'PASSWORD_NOT_TEXT':
+    case 'PASSWORD_DENIED': return new Error(t('password.not_accepted.error'));
+    default: return err;
+  }
+}
 
 export const OpaqueClient = {
   ready,
@@ -65,12 +87,12 @@ export const OpaqueClient = {
   async registerStart(password) {
     validateNewPassword(password);
     await ready;
-    return register_start(toBytes(password));
+    try { return register_start(toBytes(password)); } catch (err) { throw policyError(err); }
   },
 
   async registerFinish(password, serverResponse) {
     await ready;
-    return register_finish(toBytes(password), serverResponse);
+    try { return register_finish(toBytes(password), serverResponse); } catch (err) { throw policyError(err); }
   },
 
   async loginStart(password) {

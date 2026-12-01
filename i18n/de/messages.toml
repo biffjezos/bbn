@@ -532,3 +532,4 @@ errors.venue_not_found.error             = "Venue nicht gefunden."
 # ── password policy (one rule for registration and password change; {min} comes from the server) ──
 password.too_short.error = "Das Passwort muss mindestens {min} Zeichen lang sein."
 password.policy_missing.error = "Die Passwortregeln konnten nicht geladen werden. Bitte lade die Seite neu."
+password.not_accepted.error = "Dieses Passwort wird nicht akzeptiert. Bitte wähle ein anderes."
