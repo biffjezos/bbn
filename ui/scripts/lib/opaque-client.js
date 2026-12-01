@@ -2,7 +2,8 @@
 // ============================================================
 // bOOmbOOm.NOW! — OPAQUE client bridge (ES6 module version)
 //
-// Loads the opaque-ke WASM module and exposes OpaqueClient as an export.
+// Loads the hmmly-auth OPAQUE WASM client (built by scripts/build-auth-wasm.sh from a pinned
+// library tag, see ui/scripts/opaque-client/VERSION) and exposes OpaqueClient as an export.
 //
 // Exposed API (all async):
 //   OpaqueClient.hashEmail(email)                          → hex string
@@ -15,7 +16,7 @@
 // ============================================================
 
 import initWasm, { init, register_start, register_finish, login_start, login_finish } 
-  from '../opaque-client/opaque_client_wasm.js';
+  from '../opaque-client/hmmly_auth_wasm.js';
 
 const enc = new TextEncoder();
 

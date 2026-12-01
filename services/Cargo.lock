@@ -1164,8 +1164,8 @@ dependencies = [
 
 [[package]]
 name = "hmmly-auth-axum"
-version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.1.0#1586c13a12545576826f343768e9144502550338"
+version = "0.2.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.2.0#baeebd3d1ffe68c99ffd422668e5421a1ec47213"
 dependencies = [
  "axum",
  "hmmly-auth-core",
@@ -1174,18 +1174,19 @@ dependencies = [
 
 [[package]]
 name = "hmmly-auth-core"
-version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.1.0#1586c13a12545576826f343768e9144502550338"
+version = "0.2.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.2.0#baeebd3d1ffe68c99ffd422668e5421a1ec47213"
 dependencies = [
  "jsonwebtoken",
+ "ring",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "hmmly-auth-opaque"
-version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.1.0#1586c13a12545576826f343768e9144502550338"
+version = "0.2.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.2.0#baeebd3d1ffe68c99ffd422668e5421a1ec47213"
 dependencies = [
  "base64",
  "hex",

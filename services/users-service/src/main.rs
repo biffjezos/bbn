@@ -84,9 +84,6 @@ impl FromRef<AppState> for Database {
 struct UserForToken {
     #[serde(rename = "_id")]
     id:            mongodb::bson::oid::ObjectId,
-    nickname:      Option<String>,
-    sex:           Option<String>,
-    age:           Option<i32>,
     role:          Option<String>,
     tier:          Option<String>,
     #[serde(rename = "accountType")]
@@ -176,9 +173,6 @@ fn make_token(user: &UserForToken, auth: &AuthContext, ttl_secs: u64) -> Result<
     auth.issue_user_token(
         UserTokenParams {
             sub:          &user.id.to_hex(),
-            nickname:     user.nickname.as_deref().unwrap_or(""),
-            sex:          user.sex.as_deref().unwrap_or(""),
-            age:          user.age.map(|a| a.max(0) as u32),
             role:         match user.role.as_deref() { Some("admin") => "admin", Some("venue_manager") => "venue_manager", _ => "user" },
             tier:         user.tier.as_deref().unwrap_or("regular"),
             tv:           user.token_version.unwrap_or(0).max(0) as u32,

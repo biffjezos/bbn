@@ -48,7 +48,6 @@ pub struct UserForLogin {
     pub id:            mongodb::bson::oid::ObjectId,
     pub nickname:      String,
     pub sex:           Option<String>,
-    pub age:           Option<i32>,
     pub tier:          Option<String>,
     pub role:          Option<String>,
     #[serde(rename = "accountType")]
@@ -274,7 +273,7 @@ async fn auth_register_finish(
     }
 
     let token = match state.auth.issue_user_token(UserTokenParams {
-        sub: &inserted_id, nickname: &nickname, sex: &sex, age: Some(age),
+        sub: &inserted_id,
         role: "user", tier: "regular", tv: 0, account_type: "user",
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
@@ -359,8 +358,7 @@ async fn auth_login_finish(
     }
 
     let token = match state.auth.issue_user_token(UserTokenParams {
-        sub: &user.id.to_hex(), nickname: &user.nickname,
-        sex: user.sex.as_deref().unwrap_or(""), age: user.age.map(|a| a.max(0) as u32),
+        sub: &user.id.to_hex(),
         role: &role, tier: &tier, tv, account_type: &user.account_type,
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {

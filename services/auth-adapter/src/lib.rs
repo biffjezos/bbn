@@ -5,7 +5,7 @@
 //! change request to the library touches this crate and nothing else.
 //!
 //! What lives here (bbn-specific, deliberately not in the library):
-//! * [`BbnExt`]: the bbn claims next to the registered ones (tier, nickname, age, sex, accountType),
+//! * [`BbnExt`]: the bbn claims next to the registered ones (tier, accountType),
 //! * the MongoDB token-version store ([`MongoVersions`]) used for revocation,
 //! * the policies (any user, registered user, admin) and their old JSON error bodies,
 //! * the gateway-injected identity (`X-Auth-*` headers, radii, features), unchanged in behaviour,
@@ -15,13 +15,13 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{FromRef, FromRequestParts},
-    http::{StatusCode, header::AUTHORIZATION, request::Parts},
+    http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
     Json,
 };
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Claims, Denied, Policy, ServiceKeys, TokenVersionStore, UserKeys, bearer,
+    App, Claims, Denied, Policy, ServiceKeys, TokenVersionStore, User, UserKeys, Verifier, Service,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
@@ -43,17 +43,12 @@ fn is_registered_role(role: &str) -> bool {
 
 /// bbn's claims next to the library's registered ones (`sub`, `role`, `tv`, `iat`, `exp`).
 /// The JSON names are the ones bbn has always used, so tokens issued before the migration verify.
-/// Guest tokens only carry `tier` and `accountType`.
+/// No personal data (nickname, age, sex) is put in tokens: tokens travel in every request and in a
+/// cookie. Tokens issued before that change still carry those fields; they are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BbnExt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nickname: Option<String>,
-    #[serde(default)]
-    pub age: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sex: Option<String>,
     pub account_type: String,
 }
 
@@ -66,9 +61,6 @@ pub struct UserClaims {
     pub tier: Option<String>,
     /// Token version.
     pub tv: Option<u32>,
-    pub nickname: Option<String>,
-    pub age: Option<u32>,
-    pub sex: Option<String>,
     pub account_type: String,
 }
 
@@ -79,9 +71,6 @@ impl From<Claims<BbnExt>> for UserClaims {
             role: c.role,
             tier: c.ext.tier,
             tv: c.tv,
-            nickname: c.ext.nickname,
-            age: c.ext.age,
-            sex: c.ext.sex,
             account_type: c.ext.account_type,
         }
     }
@@ -170,15 +159,22 @@ impl Policy<Bbn> for Admin {
 #[derive(Clone)]
 pub struct AuthContext {
     user_keys: Arc<UserKeys>,
+    /// Verify-only views: the extractors never see a key that can sign.
+    user_verifier: Arc<Verifier<User>>,
+    service_verifier: Arc<Verifier<Service>>,
     service_keys: Arc<ServiceKeys>,
     versions: Arc<MongoVersions>,
 }
 
 impl AuthContext {
     pub fn new(jwt_secret: &str, service_secret: &str, db: Database) -> Self {
+        let user_keys = UserKeys::hs256(jwt_secret.as_bytes());
+        let service_keys = ServiceKeys::hs256(service_secret.as_bytes());
         Self {
-            user_keys: Arc::new(UserKeys::hs256(jwt_secret.as_bytes())),
-            service_keys: Arc::new(ServiceKeys::hs256(service_secret.as_bytes())),
+            user_verifier: Arc::new(user_keys.verifier().clone()),
+            service_verifier: Arc::new(service_keys.verifier().clone()),
+            user_keys: Arc::new(user_keys),
+            service_keys: Arc::new(service_keys),
             versions: Arc::new(MongoVersions { db }),
         }
     }
@@ -190,26 +186,14 @@ impl AuthContext {
 
     /// Sign a user token. The lifetime is the admin-configured one.
     pub fn issue_user_token(&self, p: UserTokenParams<'_>) -> Result<String, AuthError> {
-        let ext = BbnExt {
-            tier: Some(p.tier.to_string()),
-            nickname: Some(p.nickname.to_string()),
-            age: p.age,
-            sex: Some(p.sex.to_string()),
-            account_type: p.account_type.to_string(),
-        };
+        let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string() };
         let claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs), ext);
         self.user_keys.issue(&claims)
     }
 
     /// Sign a guest token (15 minutes, no token version).
     pub fn issue_guest_token(&self, guest_id: &str) -> Result<String, AuthError> {
-        let ext = BbnExt {
-            tier: Some("guest".into()),
-            nickname: None,
-            age: None,
-            sex: None,
-            account_type: "guest".into(),
-        };
+        let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
         let claims = Claims::new(guest_id, "guest", None, GUEST_TOKEN_TTL, ext);
         self.user_keys.issue(&claims)
     }
@@ -217,14 +201,14 @@ impl AuthContext {
 
 const GUEST_TOKEN_TTL: Duration = Duration::from_secs(15 * 60);
 
-impl FromRef<AuthContext> for Arc<UserKeys> {
+impl FromRef<AuthContext> for Arc<Verifier<User>> {
     fn from_ref(c: &AuthContext) -> Self {
-        c.user_keys.clone()
+        c.user_verifier.clone()
     }
 }
-impl FromRef<AuthContext> for Arc<ServiceKeys> {
+impl FromRef<AuthContext> for Arc<Verifier<Service>> {
     fn from_ref(c: &AuthContext) -> Self {
-        c.service_keys.clone()
+        c.service_verifier.clone()
     }
 }
 impl FromRef<AuthContext> for Arc<MongoVersions> {
@@ -236,9 +220,6 @@ impl FromRef<AuthContext> for Arc<MongoVersions> {
 /// Parameters for [`AuthContext::issue_user_token`].
 pub struct UserTokenParams<'a> {
     pub sub: &'a str,
-    pub nickname: &'a str,
-    pub sex: &'a str,
-    pub age: Option<u32>,
     pub role: &'a str,
     pub tier: &'a str,
     pub tv: u32,
@@ -282,6 +263,10 @@ fn static_message(e: &AuthError) -> &'static str {
         AuthError::NoCredential => "Not found.",
         AuthError::LockedOut => "Too many attempts. Try again later.",
         AuthError::Internal(_) => "Internal error.",
+        AuthError::NoAssertion => "No identity assertion.",
+        AuthError::AssertionInvalid => "Identity assertion invalid or expired.",
+        // `Error` is non-exhaustive: anything new is reported as an internal error until mapped.
+        _ => "Internal error.",
     }
 }
 
@@ -411,7 +396,8 @@ fn header<'a>(parts: &'a Parts, name: &str) -> Option<&'a str> {
     parts.headers.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// Reads the X-Auth-* headers when `X-Auth-Sub` is present; otherwise falls back to [`AuthToken`].
+/// Reads the X-Auth-* headers when `X-Auth-Sub` is present (and a valid service token comes with
+/// them); otherwise falls back to [`AuthToken`].
 pub struct AuthedByGateway(pub GatewayIdentity);
 
 impl<S> FromRequestParts<S> for AuthedByGateway
@@ -423,7 +409,12 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
         if let Some(sub) = header(parts, "x-auth-sub").map(String::from) {
-            // Gateway has already verified this identity — trust the headers.
+            // The headers are only believed from a caller that proves it is a bbn service: without
+            // this, anyone who can reach a service port could claim any identity (admin included).
+            // Handlers also take `ServiceToken`, but the check lives here so a new handler cannot forget it.
+            let ctx = AuthContext::from_ref(state);
+            let ServiceAuth(_) = ServiceAuth::from_request_parts(parts, &ctx).await?;
+            // The gateway has already verified this identity — trust the headers.
             let identity = GatewayIdentity {
                 sub,
                 role: header(parts, "x-auth-role").unwrap_or("user").to_string(),
@@ -470,35 +461,6 @@ where
             return Err(ApiRejection(AuthError::Denied("REGISTERED_REQUIRED")));
         }
         Ok(Self(identity))
-    }
-}
-
-/// Display profile decoded from the user token. Display-only: no token-version check, and it
-/// never fails (fields are `None` on any error).
-#[derive(Debug, Clone, Default)]
-pub struct TokenProfile {
-    pub sex: Option<String>,
-    pub nickname: Option<String>,
-    pub age: Option<u32>,
-}
-
-pub struct ProfileFromToken(pub TokenProfile);
-
-impl<S> FromRequestParts<S> for ProfileFromToken
-where
-    AuthContext: FromRef<S>,
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let ctx = AuthContext::from_ref(state);
-        let raw = header(parts, AUTHORIZATION.as_str()).unwrap_or("");
-        let profile = ctx
-            .decode_user_token(bearer(raw))
-            .map(|c| TokenProfile { sex: c.sex, nickname: c.nickname, age: c.age })
-            .unwrap_or_default();
-        Ok(Self(profile))
     }
 }
 

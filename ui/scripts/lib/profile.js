@@ -89,9 +89,9 @@ async function renderMyProfile() {
     console.warn('[Profile] getMe failed:', err.message);
     const p = Auth.getProfile?.();
     current = {
-      nickname: p?.nickname || getJwtField('nickname'),
-      sex:      p?.sex      || getJwtField('sex'),
-      age:      getJwtField('age'),
+      nickname: p?.nickname || null,
+      sex:      p?.sex      || null,
+      age:      null,
     };
   }
 

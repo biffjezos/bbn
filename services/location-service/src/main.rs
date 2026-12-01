@@ -23,7 +23,7 @@ use axum::{
     routing::{delete, get, post, put},
     Router,
 };
-use bbn_auth::{AuthContext, AuthedByGateway, ProfileFromToken, ServiceToken, ServiceTokenCache};
+use bbn_auth::{AuthContext, AuthedByGateway, ServiceToken, ServiceTokenCache};
 use common::{
     models::BlockDoc,
 };
@@ -333,6 +333,33 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
 
 // ── PUT /location ─────────────────────────────────────────────────────────────
 
+/// Display fields of a registered account (shown to others on the map).
+#[derive(Default)]
+struct Profile {
+    nickname: Option<String>,
+    sex:      Option<String>,
+    age:      Option<i32>,
+}
+
+/// One indexed lookup by `_id`; any failure yields an empty profile (the entry is still stored).
+async fn load_profile(db: &Database, user_id: &str) -> Profile {
+    let Some(oid) = common::mongo::safe_object_id(user_id) else { return Profile::default() };
+    let found = db
+        .collection::<Document>("users")
+        .find_one(doc! { "_id": oid })
+        .projection(doc! { "nickname": 1, "sex": 1, "age": 1 })
+        .await;
+    match found {
+        Ok(Some(d)) => Profile {
+            nickname: d.get_str("nickname").ok().map(str::to_string),
+            sex:      d.get_str("sex").ok().map(str::to_string),
+            age:      d.get_i32("age").ok(),
+        },
+        Ok(None) => Profile::default(),
+        Err(e) => { eprintln!("[location] profile lookup: {e}"); Profile::default() }
+    }
+}
+
 #[derive(Deserialize)]
 struct PutLocationBody {
     lat:      Option<f64>,
@@ -343,7 +370,6 @@ struct PutLocationBody {
 async fn put_location(
     _svc: ServiceToken,
     AuthedByGateway(identity): AuthedByGateway,
-    ProfileFromToken(profile): ProfileFromToken,
     State(state): State<AppState>,
     Json(body): Json<PutLocationBody>,
 ) -> impl IntoResponse {
@@ -363,6 +389,9 @@ async fn put_location(
     let is_user  = matches!(identity.role.as_str(), "user" | "admin");
     let accuracy = if body.accuracy.as_deref() == Some("ip") { "ip" } else { "gps" };
 
+    // Display profile: read from the account (tokens carry no personal data). Guests have none.
+    let profile = if identity.is_registered() { load_profile(&state.db, user_id).await } else { Profile::default() };
+
     // First push of a session: user not yet in the store.
     let is_first_push = state.store.get_user(user_id).await.is_none();
 
@@ -371,9 +400,9 @@ async fn put_location(
         lat,
         lon,
         is_registered: is_user,
-        sex:           profile.sex.clone(),
-        nickname:      profile.nickname.clone(),
-        age:           profile.age.map(|a| a as i32),
+        sex:           profile.sex,
+        nickname:      profile.nickname,
+        age:           profile.age,
         accuracy:      accuracy.to_string(),
         updated_at:    std::time::Instant::now(),
     };

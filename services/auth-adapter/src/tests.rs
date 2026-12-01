@@ -44,7 +44,6 @@ async fn app() -> Router {
                 format!("{}|{}|{}|{}|{:?}|{}", i.sub, i.role, i.tier, i.radii.nearby_m, i.radii.message_m, i.has_feature("x"))
             }),
         )
-        .route("/profile", get(|ProfileFromToken(p): ProfileFromToken| async move { format!("{:?}|{:?}|{:?}", p.nickname, p.age, p.sex) }))
         .with_state(State { auth })
 }
 
@@ -109,9 +108,9 @@ async fn old_guest_token_is_accepted() {
 async fn old_user_token_decodes_with_all_fields() {
     let c = decode_user_token(&old_user_token("user"), JWT).unwrap();
     assert_eq!(c.sub, "65f000000000000000000001");
-    assert_eq!((c.role.as_str(), c.tv, c.age), ("user", Some(3), Some(30)));
-    assert_eq!(c.nickname.as_deref(), Some("Biff"));
-    assert_eq!((c.tier.as_deref(), c.sex.as_deref(), c.account_type.as_str()), (Some("regular"), Some("m"), "user"));
+    assert_eq!((c.role.as_str(), c.tv), ("user", Some(3)));
+    // tokens issued before the change still carry nickname/sex/age: they decode and are ignored
+    assert_eq!((c.tier.as_deref(), c.account_type.as_str()), (Some("regular"), "user"));
 }
 
 #[tokio::test]
@@ -120,14 +119,17 @@ async fn issued_tokens_keep_the_old_json_shape() {
     let ctx = AuthContext::new(JWT, SVC, client.database("unused"));
     let t = ctx
         .issue_user_token(UserTokenParams {
-            sub: "65f000000000000000000001", nickname: "Biff", sex: "m", age: Some(30), role: "user",
+            sub: "65f000000000000000000001", role: "user",
             tier: "regular", tv: 3, account_type: "user", ttl_secs: 600,
         })
         .unwrap();
     let payload = t.split('.').nth(1).unwrap();
     let json: Value = serde_json::from_slice(&b64url_decode(payload)).unwrap();
-    for k in ["sub", "role", "tv", "iat", "exp", "tier", "nickname", "age", "sex", "account_type"] {
+    for k in ["sub", "role", "tv", "iat", "exp", "tier", "account_type"] {
         assert!(json.get(k).is_some(), "missing claim {k}: {json}");
+    }
+    for k in ["nickname", "age", "sex"] {
+        assert!(json.get(k).is_none(), "personal data {k} must not be in the token: {json}");
     }
     assert_eq!(json["tv"], 3);
     // and the old decoder accepted this shape, so the new decoder must too:
@@ -254,7 +256,9 @@ async fn service_token_cache_issues_tokens_the_service_check_accepts() {
 #[tokio::test]
 async fn gateway_identity_headers_are_read_as_before() {
     let r = app().await;
+    let svc = ("x-service-token", old_service_token("service", SVC));
     let h = [
+        svc.clone(),
         ("x-auth-sub", "u1".to_string()),
         ("x-auth-role", "admin".to_string()),
         ("x-auth-tier", "premium".to_string()),
@@ -264,22 +268,24 @@ async fn gateway_identity_headers_are_read_as_before() {
     let (st, b) = call(&r, "/gateway", &h).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "u1|admin|premium|1000|Some(500)|true"));
     // missing optional headers use the old defaults
-    let (st, b) = call(&r, "/gateway", &[("x-auth-sub", "u2".to_string())]).await;
+    let (st, b) = call(&r, "/gateway", &[svc.clone(), ("x-auth-sub", "u2".to_string())]).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "u2|user|regular|0|None|false"));
+    // identity headers WITHOUT a valid service token are refused (nobody else may claim an identity)
+    let spoof = [("x-auth-sub", "admin-1".to_string()), ("x-auth-role", "admin".to_string())];
+    let (st, b) = call(&r, "/gateway", &spoof).await;
+    assert_eq!((st, body(&b)["code"].clone()), (StatusCode::UNAUTHORIZED, json!("NO_SERVICE_TOKEN")));
+    let bad = [("x-service-token", "nope".to_string()), ("x-auth-sub", "admin-1".to_string()), ("x-auth-role", "admin".to_string())];
+    let (st, b) = call(&r, "/gateway", &bad).await;
+    assert_eq!((st, body(&b)["code"].clone()), (StatusCode::UNAUTHORIZED, json!("SERVICE_TOKEN_INVALID")));
+    // a user token is not a service token either
+    let user_as_service = [("x-service-token", old_guest_token("g", 600)), ("x-auth-sub", "admin-1".to_string())];
+    let (st, _) = call(&r, "/gateway", &user_as_service).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
     // without headers it falls back to the token (guest tokens need no database)
     let (st, b) = call(&r, "/gateway", &bearer_header(&old_guest_token("g9", 600))).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "g9|guest|guest|0|None|false"));
     let (st, _) = call(&r, "/gateway", &[]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn profile_from_token_never_fails() {
-    let r = app().await;
-    let (st, b) = call(&r, "/profile", &bearer_header(&old_user_token("user"))).await;
-    assert_eq!((st, b.as_str()), (StatusCode::OK, "Some(\"Biff\")|Some(30)|Some(\"m\")"));
-    let (st, b) = call(&r, "/profile", &[]).await;
-    assert_eq!((st, b.as_str()), (StatusCode::OK, "None|None|None"));
 }
 
 #[tokio::test]
