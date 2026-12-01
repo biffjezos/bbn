@@ -640,11 +640,15 @@ async fn put_keys(
         None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
     };
 
+    // The public key is fixed once set (contacts pin it). Setting it for the first time, or re-sending the same
+    // key with a new wrapped private key, is allowed; any other key is refused.
+    let filter = doc! { "$and": [ doc! { "_id": oid }, key_unchanged_filter(&pk) ] };
     match state.db.collection::<Document>("users")
-        .update_one(doc! { "_id": oid }, doc! { "$set": { "publicKey": pk, "encryptedPrivateKey": epk_bson } })
+        .update_one(filter, doc! { "$set": { "publicKey": pk, "encryptedPrivateKey": epk_bson } })
         .await
     {
-        Ok(_)  => Json(json!({ "ok": true })).into_response(),
+        Ok(r) if r.matched_count == 1 => Json(json!({ "ok": true })).into_response(),
+        Ok(_)  => key_locked(),
         Err(e) => { eprintln!("[users/me/keys PUT] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
     }
 }
@@ -1637,6 +1641,20 @@ fn valid_wrapped_key(blob: &str) -> bool {
     blob.len() <= 24 * 1024 && blob.starts_with("hw1:") && blob[4..].bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
+/// Filter part that keeps an account's public key fixed: the update only matches while the account has no public
+/// key yet or already has exactly this one. A different key never matches (nothing is written).
+fn key_unchanged_filter(public_key: &str) -> Document {
+    doc! { "$or": [
+        { "publicKey": { "$exists": false } },
+        { "publicKey": mongodb::bson::Bson::Null },
+        { "publicKey": public_key },
+    ] }
+}
+
+fn key_locked() -> axum::response::Response {
+    (StatusCode::CONFLICT, Json(json!({ "error": "The account's public key cannot be changed.", "code": "KEY_LOCKED" }))).into_response()
+}
+
 async fn users_me_password_finish(
     _svc: ServiceToken,
     RequireRegistered(claims): RequireRegistered,
@@ -1669,19 +1687,23 @@ async fn users_me_password_finish(
     // Update the record (and the wrapped key, if sent) in ONE update and bump tokenVersion
     // (invalidates all existing sessions).
     let mut set = doc! { "opaqueRecord": opaque_record };
+    let mut filter = doc! { "_id": oid };
     if let Some((pk, blob)) = new_keys {
+        // The public key stays what it is: the update does not match (and changes nothing) for any other key.
+        filter = doc! { "$and": [ doc! { "_id": oid }, key_unchanged_filter(&pk) ] };
         set.insert("publicKey", pk);
         set.insert("encryptedPrivateKey", blob);
     }
-    if let Err(e) = state.db.collection::<Document>("users")
-        .update_one(
-            doc! { "_id": oid },
-            doc! { "$set": set, "$inc": { "tokenVersion": 1 } },
-        )
+    match state.db.collection::<Document>("users")
+        .update_one(filter, doc! { "$set": set, "$inc": { "tokenVersion": 1 } })
         .await
     {
-        eprintln!("[users/me/password/finish] DB update: {e}");
-        return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.");
+        Ok(r) if r.matched_count == 1 => {}
+        Ok(_) => return key_locked(),
+        Err(e) => {
+            eprintln!("[users/me/password/finish] DB update: {e}");
+            return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.");
+        }
     }
 
     // Return a fresh JWT with the new tokenVersion
@@ -1812,5 +1834,19 @@ mod wrapped_key_tests {
             assert!(!valid_wrapped_key(bad), "{bad}");
         }
         assert!(!valid_wrapped_key(&format!("hw1:{}", "A".repeat(24 * 1024))));
+    }
+}
+
+#[cfg(test)]
+mod key_lock_tests {
+    use super::key_unchanged_filter;
+
+    #[test]
+    fn filter_allows_unset_null_or_same_key_only() {
+        let f = key_unchanged_filter("PUB");
+        let branches = f.get_array("$or").expect("$or");
+        assert_eq!(branches.len(), 3);
+        let text = format!("{f:?}");
+        assert!(text.contains("$exists") && text.contains("Null") && text.contains("PUB"), "{text}");
     }
 }

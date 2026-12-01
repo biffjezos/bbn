@@ -21,6 +21,11 @@
         </button>
         <ul class="dropdown-menu dropdown-menu-end">
           <li>
+            <button class="dropdown-item d-none" id="threadKeyBtn">
+              <i class="bi bi-shield-check me-2"></i>{{ t(key="thread.key.button") }}
+            </button>
+          </li>
+          <li>
             <button class="dropdown-item text-danger" id="threadBlockBtn">
               <i class="bi bi-slash-circle me-2"></i>{{ t(key="thread.block.button") }}
             </button>
@@ -37,6 +42,7 @@
 
   <!-- Compose -->
   <div class="bbn-thread-compose px-3 px-md-4 py-3">
+    <div id="keyBlockedNotice" class="alert alert-danger py-2 small d-none" role="alert"></div>
     <div class="d-flex gap-2">
       <textarea
         id="msgInput"
@@ -57,4 +63,5 @@
 
 </div>
 {% include "partials/modal-block.html" %}
+{% include "partials/modal-key.html" %}
 {% endblock content %}

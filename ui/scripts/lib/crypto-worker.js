@@ -8,19 +8,16 @@
 // The private key is stored wrapped by hmmly-keys ("hw1:" blob): Argon2id of the password AND the OPAQUE
 // export key of the current login, AES-256-GCM, all inside the library (ui/scripts/keys-client/VERSION).
 // The export key is kept here, in memory, for the session (setSession/endSession); it is not stored anywhere.
-// Blobs from before (PBKDF2 JSON) can still be opened and are replaced by a wrapped one at the next unlock.
 // hmmly-keys has had no independent human review (AI agents only); see docs.
 // ============================================================
 
 import initKeys, { wrap_private_key, unwrap_private_key, blob_needs_rewrap } from '../keys-client/hmmly_keys_wasm.js';
-import { passwordForms, passwordNew } from './password-normalize.js';
+import { passwordNew } from './password-normalize.js';
 
 const keysReady = initKeys();
 
 const ECDH_PARAMS = { name: 'ECDH', namedCurve: 'P-256' };
 const AES_PARAMS  = { name: 'AES-GCM', length: 256 };
-const PBKDF2_ITER = 200000;
-const PBKDF2_HASH = 'SHA-256';
 
 let _privateKey = null;  // extractable: false — never exported
 let _publicKey  = null;  // extractable: true  — public by definition
@@ -57,20 +54,14 @@ function wipe(bytes) { try { bytes.fill(0); } catch { /* best effort */ } }
 // hmmly-keys throws plain strings (stable codes); WebCrypto throws Error objects.
 function codeOf(e) { return typeof e === 'string' ? e : (e && e.message) || ''; }
 
-const isV1 = (blob) => typeof blob === 'string' && blob.startsWith('hw1:');
-
-// Opens a v1 blob with each accepted password form (NFC first, raw second for older accounts).
-// Returns { pkcs8, form } or { reason }. DECRYPT_FAILED means "wrong password / export key / account".
+// Opens an hw1 blob. Returns { pkcs8 } or { reason }. DECRYPT_FAILED means "wrong password / export key / account".
 async function openV1(blob, password, exportKey, account) {
   await keysReady;
-  for (const form of passwordForms(password)) {
-    try {
-      return { pkcs8: new Uint8Array(unwrap_private_key(blob, enc.encode(form), exportKey, account)), form };
-    } catch (e) {
-      if (codeOf(e) !== 'DECRYPT_FAILED') return { reason: 'bad_blob' };
-    }
+  try {
+    return { pkcs8: new Uint8Array(unwrap_private_key(blob, enc.encode(passwordNew(password)), exportKey, account)) };
+  } catch (e) {
+    return { reason: codeOf(e) === 'DECRYPT_FAILED' ? 'wrong_password' : 'bad_blob' };
   }
-  return { reason: 'wrong_password' };
 }
 
 async function wrapV1(pkcs8, password, exportKey, account) {
@@ -78,24 +69,8 @@ async function wrapV1(pkcs8, password, exportKey, account) {
   return wrap_private_key(pkcs8, enc.encode(passwordNew(password)), exportKey, account);
 }
 
-async function deriveKeyFromPassword(password, saltB64) {
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']
-  );
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: b642buf(saltB64), iterations: PBKDF2_ITER, hash: PBKDF2_HASH },
-    keyMaterial, AES_PARAMS, false, ['encrypt', 'decrypt']
-  );
-}
-
 async function exportPublicKey(key) {
   return buf2b64(await crypto.subtle.exportKey('raw', key));
-}
-
-async function decryptPkcs8(blob, password) {
-  const aesKey = await deriveKeyFromPassword(password, blob.saltB64);
-  const iv     = new Uint8Array(b642buf(blob.ivB64));
-  return crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, b642buf(blob.encryptedB64));
 }
 
 async function deriveSharedKey(theirPublicKeyB64) {
@@ -151,27 +126,18 @@ const CMD = {
   },
 
   // Result: { ok:true, newBlob? } or { ok:false, reason: 'wrong_password' | 'needs_login' | 'bad_blob' }.
-  // newBlob is set when the stored blob should be replaced (legacy blob migrated, or weaker parameters).
+  // newBlob is set when the stored blob should be replaced because its parameters are weaker than today's.
   async unlock({ encBlob, password, publicKeyB64 }) {
-    let pkcs8 = null, migrate = false;
+    let pkcs8 = null;
     try {
-      if (isV1(encBlob)) {
-        if (!_exportKey || !_account) return { ok: false, reason: 'needs_login' };
-        const r = await openV1(encBlob, password, _exportKey, _account);
-        if (!r.pkcs8) return { ok: false, reason: r.reason };
-        pkcs8 = r.pkcs8;
-        await keysReady;
-        migrate = blob_needs_rewrap(encBlob);
-      } else {
-        // Legacy PBKDF2 blob: opened with the password only, replaced by a wrapped one when a session exists.
-        for (const form of passwordForms(password)) {
-          try { pkcs8 = new Uint8Array(await decryptPkcs8(encBlob, form)); break; } catch { /* next form */ }
-        }
-        if (!pkcs8) return { ok: false, reason: 'wrong_password' };
-        migrate = true;
-      }
+      if (typeof encBlob !== 'string') return { ok: false, reason: 'bad_blob' };
+      if (!_exportKey || !_account) return { ok: false, reason: 'needs_login' };
+      const r = await openV1(encBlob, password, _exportKey, _account);
+      if (!r.pkcs8) return { ok: false, reason: r.reason };
+      pkcs8 = r.pkcs8;
+      await keysReady;
       let newBlob = null;
-      if (migrate && _exportKey && _account) {
+      if (blob_needs_rewrap(encBlob)) {
         // Wrap, open it again and compare before anything is replaced; a failure keeps the old blob.
         try {
           const candidate = await wrapV1(pkcs8, password, _exportKey, _account);
@@ -196,22 +162,15 @@ const CMD = {
     return {};
   },
 
-  // Password change: open the blob with the OLD password and OLD export key (or the legacy blob with the old
-  // password), wrap it for the NEW password and the NEW export key. Nothing is stored here; the caller sends
-  // the result together with the new OPAQUE record in one request.
+  // Password change: open the blob with the OLD password and OLD export key, wrap it for the NEW password and
+  // the NEW export key. Nothing is stored here; the caller sends the result together with the new OPAQUE
+  // record in one request.
   async rewrap({ encBlob, oldPassword, oldExportKeyB64, newPassword, newExportKeyB64, account }) {
     let pkcs8 = null;
     try {
-      if (isV1(encBlob)) {
-        const r = await openV1(encBlob, oldPassword, exportKeyFromB64(oldExportKeyB64), String(account));
-        if (!r.pkcs8) throw new Error(r.reason);
-        pkcs8 = r.pkcs8;
-      } else {
-        for (const form of passwordForms(oldPassword)) {
-          try { pkcs8 = new Uint8Array(await decryptPkcs8(encBlob, form)); break; } catch { /* next form */ }
-        }
-        if (!pkcs8) throw new Error('wrong_password');
-      }
+      const r = await openV1(encBlob, oldPassword, exportKeyFromB64(oldExportKeyB64), String(account));
+      if (!r.pkcs8) throw new Error(r.reason);
+      pkcs8 = r.pkcs8;
       return { encBlob: await wrapV1(pkcs8, newPassword, exportKeyFromB64(newExportKeyB64), String(account)) };
     } finally { if (pkcs8) wipe(pkcs8); }
   },

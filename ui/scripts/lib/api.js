@@ -4,7 +4,7 @@
 
 import { t } from './i18n.js';
 import { apiErrorMessage } from './api-errors.js';
-import { passwordForms } from './password-normalize.js';
+import { passwordNew } from './password-normalize.js';
 
 const DEBUG = true;
 const API_BASE = '/api';
@@ -78,34 +78,27 @@ export const Api = {
         return { ...data, exportKey };
     },
 
-    // Accounts created before passwords were normalized hashed the raw text: the NFC form is tried first and the
-    // raw form second, only when it differs (password-normalize.js). Resolves to the server's answer plus `exportKey`.
+    // Resolves to the server's answer plus `exportKey` (base64, the OPAQUE export key of this login).
     login: async ({ email, password, guestId }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
-        let wrong = null;
-        for (const form of passwordForms(password)) {
-            const loginReq = await opaque.loginStart(form);
-            const startRes = await apiFetch('/auth/login/start', {
-                method: 'POST',
-                body: JSON.stringify({ emailHash, credentialRequest: loginReq, guestId }),
-            });
-            let finishData;
-            try {
-                finishData = await opaque.loginFinish(form, startRes.credentialResponse);
-            } catch (err) { wrong = err; continue; } // wrong password in this form: try the next one
-            const data = await apiFetch('/auth/login/finish', {
-                method: 'POST',
-                body: JSON.stringify({
-                    emailHash,
-                    stateToken: startRes.stateToken,
-                    credentialFinalization: finishData.finalization,
-                    guestId,
-                }),
-            });
-            return { ...data, exportKey: finishData.exportKey };
-        }
-        throw wrong;
+        const pw = passwordNew(password);
+        const loginReq = await opaque.loginStart(pw);
+        const startRes = await apiFetch('/auth/login/start', {
+            method: 'POST',
+            body: JSON.stringify({ emailHash, credentialRequest: loginReq, guestId }),
+        });
+        const finishData = await opaque.loginFinish(pw, startRes.credentialResponse);
+        const data = await apiFetch('/auth/login/finish', {
+            method: 'POST',
+            body: JSON.stringify({
+                emailHash,
+                stateToken: startRes.stateToken,
+                credentialFinalization: finishData.finalization,
+                guestId,
+            }),
+        });
+        return { ...data, exportKey: finishData.exportKey };
     },
 
     // Changing the password requires proof of the current one (OPAQUE login),
@@ -115,18 +108,18 @@ export const Api = {
     changePassword: async ({ currentPassword, password }) => {
         const opaque = window.OpaqueClient;
         const registrationRequest = await opaque.registerStart(password);
-        let startRes, proof;
-        let wrong = null;
-        for (const form of passwordForms(currentPassword)) {
-            const credentialRequest = await opaque.loginStart(form);
-            startRes = await apiFetch('/users/me/password/start', {
-                method: 'POST',
-                body: JSON.stringify({ credentialRequest, registrationRequest }),
-            });
-            try { proof = await opaque.loginFinish(form, startRes.credentialResponse); break; }
-            catch (err) { wrong = err; }
+        const current = passwordNew(currentPassword);
+        const credentialRequest = await opaque.loginStart(current);
+        const startRes = await apiFetch('/users/me/password/start', {
+            method: 'POST',
+            body: JSON.stringify({ credentialRequest, registrationRequest }),
+        });
+        let proof;
+        try {
+            proof = await opaque.loginFinish(current, startRes.credentialResponse);
+        } catch {
+            throw new Error(t('auth.current_password_wrong.error'));
         }
-        if (!proof) throw new Error(t('auth.current_password_wrong.error'));
         const { upload: registrationUpload, exportKey: newExportKey } =
             await opaque.registerFinish(password, startRes.registrationResponse);
 

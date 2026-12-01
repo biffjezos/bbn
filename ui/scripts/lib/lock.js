@@ -147,7 +147,7 @@ export function initUnlockButton() {
           throw new Error(r.reason === 'needs_login' ? t('lock.needs_login.error') : t('lock.password_wrong.error'));
         }
         if (r.newBlob) {
-          // A legacy blob was migrated (or its parameters raised): it was already opened again and compared in the worker.
+          // The blob had weaker parameters than today's: it was re-wrapped, opened again and compared in the worker.
           try { await window.Api.saveKeys(keys.publicKey, r.newBlob); }
           catch (e) { if (DEBUG) console.warn('[Lock] Could not store the wrapped key; the old one stays:', e.message); }
         }

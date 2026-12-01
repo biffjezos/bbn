@@ -21,6 +21,8 @@
 //   MAP_TILE_MAX_ZOOM    — max zoom of the tile provider (default 19)
 //   MAP_TILE_DARK_FILTER — "1" darkens the tiles with a CSS filter (default off)
 //   CSP_MODE             — "off" | "report" (default) | "enforce": Content-Security-Policy, see security.rs
+//   KEY_FINGERPRINT      — `on` (default) or `off`: the optional fingerprint (safety number) panel in message
+//                          threads. Key pinning and the block after an unexpected key change are always on.
 //   PASSWORD_MIN_LENGTH  — minimum length of a NEW password, 8–128 (default 8). The server never sees
 //                          passwords (OPAQUE), so it defines the rule here once and every page hands it
 //                          to the browser, which enforces it for registration and password change.
@@ -93,6 +95,8 @@ pub struct AppState {
     pub map: MapConfig,
     /// The one password rule (see PASSWORD_MIN_LENGTH).
     pub password_min_length: usize,
+    /// KEY_FINGERPRINT: show the optional fingerprint panel (safety number) in message threads.
+    pub key_fingerprint: bool,
 }
 
 /// Map tile settings exposed to the browser via <meta> tags in base.html.
@@ -139,6 +143,7 @@ fn render(state: &AppState, headers: &HeaderMap, template: &str, mut ctx: Contex
     ctx.insert("languages",      state.i18n.available());
     ctx.insert("asset_version",  &state.asset_version);
     ctx.insert("password_min",   &state.password_min_length);
+    ctx.insert("key_fingerprint", &state.key_fingerprint);
     ctx.insert("map_tile_url",   &state.map.tile_url);
     ctx.insert("map_tile_attr",  &state.map.attribution);
     ctx.insert("map_max_zoom",   &state.map.max_zoom);
@@ -312,6 +317,17 @@ const PASSWORD_MIN_DEFAULT: usize = 8;
 const PASSWORD_MIN_FLOOR:   usize = 8;
 const PASSWORD_MIN_CEIL:    usize = 128;
 
+/// `KEY_FINGERPRINT`: `on` (default, also when unset or empty) or `off`. Anything else stops the server at start,
+/// so a typo cannot silently switch the option off. It only controls the optional fingerprint panel; pinning a
+/// contact's key and blocking messages after an unexpected key change are always on.
+fn parse_key_fingerprint(raw: Option<&str>) -> Result<bool, String> {
+    match raw.map(|r| r.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        Some(other) => Err(format!("KEY_FINGERPRINT must be 'on' or 'off', got '{other}'")),
+    }
+}
+
 /// `PASSWORD_MIN_LENGTH`: unset = 8; anything that is not a number in 8..=128 stops the server at
 /// start, so the rule can never silently end up weaker than intended.
 fn parse_password_min_length(raw: Option<&str>) -> Result<usize, String> {
@@ -368,6 +384,8 @@ async fn main() {
     };
     let password_min_length = parse_password_min_length(env::var("PASSWORD_MIN_LENGTH").ok().as_deref())
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    let key_fingerprint = parse_key_fingerprint(env::var("KEY_FINGERPRINT").ok().as_deref())
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let asset_version = env::var("ASSET_VERSION")
         .or_else(|_| env::var("RAILWAY_GIT_COMMIT_SHA").map(|s| s[..s.len().min(7)].to_string()))
         .unwrap_or_else(|_| "dev".into());
@@ -397,6 +415,7 @@ async fn main() {
         decoder,
         map,
         password_min_length,
+        key_fingerprint,
     });
 
     // ── Routes ───────────────────────────────────────────
@@ -464,4 +483,18 @@ fn validate_gateway_url(raw: &str, expected_host: &str) {
         host == expected_host,
         "GATEWAY_URL host '{host}' does not match GATEWAY_ALLOWED_HOST '{expected_host}'"
     );
+}
+
+#[cfg(test)]
+mod key_fingerprint_tests {
+    use super::parse_key_fingerprint as parse;
+
+    #[test]
+    fn default_on_and_strict() {
+        assert_eq!(parse(None), Ok(true));
+        assert_eq!(parse(Some("")), Ok(true));
+        assert_eq!(parse(Some(" ON ")), Ok(true));
+        assert_eq!(parse(Some("off")), Ok(false));
+        for bad in ["0", "false", "of", "yes", "1"] { assert!(parse(Some(bad)).is_err(), "{bad}"); }
+    }
 }

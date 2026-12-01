@@ -150,6 +150,9 @@ export default defineRailway(() => {
     // Minimum length of a NEW password (8-128). Defined once here; registration and password change
     // both follow it. The server refuses to start with a value outside the range.
     PASSWORD_MIN_LENGTH: "8",
+    // Optional fingerprint (safety number) panel in message threads: "on" or "off". Pinning a contact's key and
+    // the block after an unexpected key change are always on.
+    KEY_FINGERPRINT: "on",
     // Content-Security-Policy: "enforce" (blocks violations; enforced since 2026-12-01 after a clean
     // report phase). "report" only logs "[csp]" lines, "off" disables it.
     CSP_MODE: "enforce",
