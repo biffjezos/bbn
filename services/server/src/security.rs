@@ -357,6 +357,31 @@ mod tests {
         }
     }
 
+    /// The service worker pre-caches a fixed list. An entry that does not exist is a 404 in every
+    /// visitor's network log (`/styles/app.css` once was one), so the list must only name real things.
+    #[test]
+    fn service_worker_precache_names_only_files_and_routes_that_exist() {
+        let sw = std::fs::read_to_string(repo("../../ui/service-worker.js")).unwrap();
+        let start = sw.find("const ASSETS = [").expect("ASSETS list");
+        let list = &sw[start..start + sw[start..].find("];").expect("end of ASSETS")];
+        let main_rs = std::fs::read_to_string(repo("src/main.rs")).unwrap();
+        let mut seen = 0;
+        let mut problems = Vec::new();
+        for line in list.lines().map(str::trim).filter(|l| l.starts_with('\'')) {
+            let entry = line.trim_start_matches('\'').split('\'').next().unwrap_or("");
+            seen += 1;
+            if ["/assets/", "/scripts/", "/styles/", "/vendor/"].iter().any(|d| entry.starts_with(d)) {
+                if !repo("../../ui").join(entry.trim_start_matches('/')).is_file() {
+                    problems.push(format!("{entry}: no such file under ui/"));
+                }
+            } else if entry != "/" && !main_rs.contains(&format!(".route(\"{entry}\"")) {
+                problems.push(format!("{entry}: not a route of the server (pages need their trailing slash)"));
+            }
+        }
+        assert!(seen >= 10, "found only {seen} entries in the precache list: this check would pass without checking anything");
+        assert!(problems.is_empty(), "service worker precache lists things that do not exist:\n  {}", problems.join("\n  "));
+    }
+
     #[test]
     fn every_foreign_service_the_browser_calls_is_in_the_policy() {
         // geo.js lists the IP-geolocation services; each must be allowed by connect-src.

@@ -3,10 +3,10 @@
 // Full cache + fetch handling with offline fallbacks
 // ============================================================
 
-const CACHE_NAME = 'app-v5';
+const CACHE_NAME = 'app-v6';
 const ASSETS = [
     '/',
-    '/donate',
+    '/donate/',
     //'/messages',
     //'/favourites',
     //'/profile',
@@ -29,7 +29,6 @@ const ASSETS = [
     //'/scripts/profile.js',
     //'/scripts/settings.js',
     //'/scripts/warmup.js',
-    '/styles/app.css',
     '/styles/colours.css',
     '/styles/fonts.css'
 ];
