@@ -5,10 +5,10 @@ edition = "2024"
 description = "bbn's adapter around hmmly-auth: the ONLY crate that depends on the auth library."
 
 [dependencies]
-# Pinned to the release tag (v0.3.2 = commit 77bdb5e).
-hmmly-auth-core = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.3.2" }
-hmmly-auth-axum = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.3.2" }
-hmmly-auth-opaque = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.3.2" }
+# Pinned to the release tag (v0.3.3 = commit 71425bf).
+hmmly-auth-core = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.3.3" }
+hmmly-auth-axum = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.3.3" }
+hmmly-auth-opaque = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.3.3" }
 axum       = { workspace = true }
 mongodb    = { workspace = true }
 serde      = { workspace = true }

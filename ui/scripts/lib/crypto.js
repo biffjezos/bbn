@@ -11,12 +11,12 @@ let port = null;
 function initWorker() {
   try {
     if (typeof SharedWorker !== 'undefined') {
-      const sw = new SharedWorker(workerUrl);
+      const sw = new SharedWorker(workerUrl, { type: 'module', name: 'bbn-crypto' });
       port = sw.port;
       port.start();
       console.log('[Crypto] SharedWorker started.');
     } else {
-      port = new Worker(workerUrl);
+      port = new Worker(workerUrl, { type: 'module' });
       console.log('[Crypto] Worker started (fallback).');
     }
   } catch (e) {
@@ -79,16 +79,32 @@ const BBNCrypto = {
     return unlocked;
   },
 
+  // Session secrets of the current login/registration (the OPAQUE export key, as base64, and the account id).
+  // They live in the worker only and are dropped by endSession() (logout, account deletion).
+  async setSession(exportKeyB64, account) {
+    await send('setSession', { exportKeyB64, account });
+  },
+
+  async endSession() {
+    unlocked = false;
+    await send('endSession').catch(() => {});
+  },
+
+  async hasSession() {
+    return (await send('hasSession')).has;
+  },
+
   async setup(password) {
     const r = await send('setup', { password });
     unlocked = true;
     return r; // { publicKeyB64, encBlob }
   },
 
+  // → { ok, reason?, newBlob? }  (reason: 'wrong_password' | 'needs_login' | 'bad_blob')
   async unlock(encBlob, password, publicKeyB64) {
     const r = await send('unlock', { encBlob, password, publicKeyB64 });
     unlocked = r.ok;
-    return r.ok;
+    return r;
   },
 
   lock() {
@@ -96,8 +112,9 @@ const BBNCrypto = {
     send('lock'); // fire-and-forget
   },
 
-  async reencrypt(oldPassword, newPassword, encBlob) {
-    const r = await send('reencrypt', { oldPassword, newPassword, encBlob });
+  // Wrapped key for a password change (nothing is stored by the worker).
+  async rewrap(args) {
+    const r = await send('rewrap', args);
     return r.encBlob;
   },
 

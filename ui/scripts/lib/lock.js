@@ -140,9 +140,17 @@ export function initUnlockButton() {
       if (DEBUG) console.log('[Lock] Key blob received, encryptedPrivateKey:', !!keys.encryptedPrivateKey, 'publicKey:', !!keys.publicKey);
 
       if (keys.encryptedPrivateKey && keys.publicKey) {
-        if (DEBUG) console.log('[Lock] Decrypting private key with PBKDF2…');
-        const ok = await window.BBNCrypto.unlock(keys.encryptedPrivateKey, password, keys.publicKey);
-        if (!ok) throw new Error(t('lock.password_wrong.error'));
+        if (DEBUG) console.log('[Lock] Unwrapping the private key…');
+        const r = await window.BBNCrypto.unlock(keys.encryptedPrivateKey, password, keys.publicKey);
+        if (!r.ok) {
+          // needs_login: the page was reloaded and the crypto worker lost this session's secrets.
+          throw new Error(r.reason === 'needs_login' ? t('lock.needs_login.error') : t('lock.password_wrong.error'));
+        }
+        if (r.newBlob) {
+          // A legacy blob was migrated (or its parameters raised): it was already opened again and compared in the worker.
+          try { await window.Api.saveKeys(keys.publicKey, r.newBlob); }
+          catch (e) { if (DEBUG) console.warn('[Lock] Could not store the wrapped key; the old one stays:', e.message); }
+        }
         if (DEBUG) console.log('[Lock] Keys unlocked successfully.');
       } else {
         if (DEBUG) console.log('[Lock] No keys on server — generating new key pair…');
@@ -156,7 +164,7 @@ export function initUnlockButton() {
       unlock();
     } catch (e) {
       if (DEBUG) console.warn('[Lock] Unlock failed:', e.message);
-      showError(e.message || t('lock.unlock_failed.error'));
+      showError(e.message === 'NEEDS_LOGIN' ? t('lock.needs_login.error') : (e.message || t('lock.unlock_failed.error')));
     } finally {
       if (unlockBtn) { unlockBtn.disabled = false; unlockBtn.innerHTML = '<i class="bi bi-unlock me-2"></i>' + t('lock.unlock.button'); }
     }

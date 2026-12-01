@@ -8,16 +8,20 @@
 // Exposed API (all async):
 //   OpaqueClient.hashEmail(email)                          → hex string
 //   OpaqueClient.registerStart(password)                   → base64 RegistrationRequest
-//   OpaqueClient.registerFinish(password, b64Response)     → base64 RegistrationUpload
+//   OpaqueClient.registerFinish(password, b64Response)     → { upload, exportKey }  (both base64)
 //   OpaqueClient.loginStart(password)                      → base64 LoginRequest
-//   OpaqueClient.loginFinish(password, b64Response)        → { finalization, exportKey }
+//   OpaqueClient.loginFinish(password, b64Response)        → { finalization, exportKey }  (exportKey base64)
+//
+// Passwords go in exactly as the caller passes them. New passwords (registerStart/registerFinish) are turned
+// into NFC here, the one place for that (password-normalize.js); login callers pass each accepted form.
 //
 // OpaqueClient.ready is a Promise that resolves when the WASM is loaded.
 // ============================================================
 
 import { PASSWORD_MIN_LENGTH, validateNewPassword } from './password-policy.js';
 import { t } from './i18n.js';
-import initWasm, { init, set_password_policy, register_start, register_finish, login_start, login_finish } 
+import { passwordNew } from './password-normalize.js';
+import initWasm, { init, set_password_policy, register_start, register_finish_with_key, login_start, login_finish } 
   from '../opaque-client/hmmly_auth_wasm.js';
 
 const enc = new TextEncoder();
@@ -87,12 +91,12 @@ export const OpaqueClient = {
   async registerStart(password) {
     validateNewPassword(password);
     await ready;
-    try { return register_start(toBytes(password)); } catch (err) { throw policyError(err); }
+    try { return register_start(toBytes(passwordNew(password))); } catch (err) { throw policyError(err); }
   },
 
   async registerFinish(password, serverResponse) {
     await ready;
-    try { return register_finish(toBytes(password), serverResponse); } catch (err) { throw policyError(err); }
+    try { return register_finish_with_key(toBytes(passwordNew(password)), serverResponse); } catch (err) { throw policyError(err); }
   },
 
   async loginStart(password) {

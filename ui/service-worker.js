@@ -3,7 +3,7 @@
 // Full cache + fetch handling with offline fallbacks
 // ============================================================
 
-const CACHE_NAME = 'app-v6';
+const CACHE_NAME = 'app-v7';
 const ASSETS = [
     '/',
     '/donate/',
@@ -25,7 +25,9 @@ const ASSETS = [
     '/scripts/lib/lock.js',
     '/scripts/lib/map.js',
     '/scripts/lib/opaque-client.js',
+    '/scripts/lib/password-normalize.js',
     '/scripts/opaque-client/hmmly_auth_wasm.js',
+    '/scripts/keys-client/hmmly_keys_wasm.js',
     //'/scripts/profile.js',
     //'/scripts/settings.js',
     //'/scripts/warmup.js',
