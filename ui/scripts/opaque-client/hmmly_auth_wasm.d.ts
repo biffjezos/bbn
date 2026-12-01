@@ -2,35 +2,30 @@
 /* eslint-disable */
 
 /**
- * Call once after loading the WASM module to set up error reporting.
+ * Call once after loading the module to get readable panic messages.
  */
 export function init(): void;
 
 /**
- * Finish login. `server_response` is the base64 CredentialResponse from the
- * server. Returns a JS object `{ finalization: string, exportKey: string }`
- * (both base64). Throws if the password is wrong.
+ * Finish login with the server's base64 response. Returns `{ finalization, exportKey }`
+ * (both base64) or throws `"Incorrect password."`.
  */
-export function login_finish(password: Uint8Array, server_response: string): any;
+export function login_finish(password: Uint8Array | number[], server_response: string): any;
 
 /**
- * Start login. Returns base64-encoded CredentialRequest to send to the server.
- * Stores client state internally — call login_finish() next.
+ * Start login. Returns the base64 request for the server.
  */
-export function login_start(password: Uint8Array): string;
+export function login_start(password: Uint8Array | number[]): string;
 
 /**
- * Finish registration. `server_response` is the base64 RegistrationResponse
- * from the server. Returns base64-encoded RegistrationUpload to send to the
- * server for storage.
+ * Finish registration with the server's base64 response. Returns the base64 upload for the server.
  */
-export function register_finish(password: Uint8Array, server_response: string): string;
+export function register_finish(password: Uint8Array | number[], server_response: string): string;
 
 /**
- * Start registration. Returns base64-encoded RegistrationRequest to send
- * to the server. Stores client state internally — call register_finish() next.
+ * Start registration. Returns the base64 request for the server.
  */
-export function register_start(password: Uint8Array): string;
+export function register_start(password: Uint8Array | number[]): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 

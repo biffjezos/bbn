@@ -1,7 +1,7 @@
 //! Interoperability with what is already deployed.
 //!
 //! The "old" side below is a copy of bbn's previous OPAQUE code, written directly against
-//! `opaque-ke` (the browser client in `opaque-client-wasm/src/lib.rs` and the old server flows in
+//! `opaque-ke` (the former browser client `opaque-client-wasm`, since replaced by the library's WASM client, and the old server flows in
 //! authority-service / users-service). The "new" side is the hmmly-auth server. Records and
 //! messages must be interchangeable in both directions, otherwise existing accounts break.
 
@@ -28,7 +28,7 @@ fn rng() -> opaque_ke::rand::rngs::OsRng {
     opaque_ke::rand::rngs::OsRng
 }
 
-// ── Old browser client (opaque-client-wasm), as plain Rust ────────────────────
+// ── Old browser client (former opaque-client-wasm crate), as plain Rust ────────────────────
 
 struct OldClientReg(ClientRegistration<OldCs>);
 struct OldClientLogin(ClientLogin<OldCs>);
