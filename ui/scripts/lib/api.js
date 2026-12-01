@@ -4,6 +4,7 @@
 
 import { t } from './i18n.js';
 import { apiErrorMessage } from './api-errors.js';
+import { passwordForms } from './password-normalize.js';
 
 const DEBUG = true;
 const API_BASE = '/api';
@@ -59,6 +60,8 @@ async function apiFetch(path, options = {}, _retries = 1) {
 export const Api = {
     guestAuth: (guestId) => apiFetch('/auth/guest', { method: 'POST', body: JSON.stringify({ guestId }) }),
 
+    // Resolves to the server's answer plus `exportKey` (base64, the OPAQUE export key of the new record). The
+    // caller hands it to the crypto worker and must not store it anywhere else.
     register: async ({ email, nickname, password, age, sex }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
@@ -67,58 +70,85 @@ export const Api = {
             method: 'POST',
             body: JSON.stringify({ emailHash, registrationRequest: regRequest }),
         });
-        const regUpload = await opaque.registerFinish(password, startRes.registrationResponse);
-        return apiFetch('/auth/register/finish', {
+        const { upload: regUpload, exportKey } = await opaque.registerFinish(password, startRes.registrationResponse);
+        const data = await apiFetch('/auth/register/finish', {
             method: 'POST',
             body: JSON.stringify({ emailHash, registrationUpload: regUpload, nickname, age: Number(age), sex }),
         });
+        return { ...data, exportKey };
     },
 
+    // Accounts created before passwords were normalized hashed the raw text: the NFC form is tried first and the
+    // raw form second, only when it differs (password-normalize.js). Resolves to the server's answer plus `exportKey`.
     login: async ({ email, password, guestId }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
-        const loginReq = await opaque.loginStart(password);
-        const startRes = await apiFetch('/auth/login/start', {
-            method: 'POST',
-            body: JSON.stringify({ emailHash, credentialRequest: loginReq, guestId }),
-        });
-        const finishData = await opaque.loginFinish(password, startRes.credentialResponse);
-        return apiFetch('/auth/login/finish', {
-            method: 'POST',
-            body: JSON.stringify({
-                emailHash,
-                stateToken: startRes.stateToken,
-                credentialFinalization: finishData.finalization,
-                guestId,
-            }),
-        });
+        let wrong = null;
+        for (const form of passwordForms(password)) {
+            const loginReq = await opaque.loginStart(form);
+            const startRes = await apiFetch('/auth/login/start', {
+                method: 'POST',
+                body: JSON.stringify({ emailHash, credentialRequest: loginReq, guestId }),
+            });
+            let finishData;
+            try {
+                finishData = await opaque.loginFinish(form, startRes.credentialResponse);
+            } catch (err) { wrong = err; continue; } // wrong password in this form: try the next one
+            const data = await apiFetch('/auth/login/finish', {
+                method: 'POST',
+                body: JSON.stringify({
+                    emailHash,
+                    stateToken: startRes.stateToken,
+                    credentialFinalization: finishData.finalization,
+                    guestId,
+                }),
+            });
+            return { ...data, exportKey: finishData.exportKey };
+        }
+        throw wrong;
     },
 
     // Changing the password requires proof of the current one (OPAQUE login),
     // verified server-side. Passwords never leave the browser.
+    // The wrapped private key is re-wrapped here for the NEW record (it needs the export key of the new record)
+    // and sent in the SAME request as that record, so either both change or neither.
     changePassword: async ({ currentPassword, password }) => {
         const opaque = window.OpaqueClient;
-        const credentialRequest   = await opaque.loginStart(currentPassword);
         const registrationRequest = await opaque.registerStart(password);
-        const startRes = await apiFetch('/users/me/password/start', {
-            method: 'POST',
-            body: JSON.stringify({ credentialRequest, registrationRequest }),
-        });
-        let proof;
-        try {
-            proof = await opaque.loginFinish(currentPassword, startRes.credentialResponse);
-        } catch {
-            throw new Error(t('auth.current_password_wrong.error'));
+        let startRes, proof;
+        let wrong = null;
+        for (const form of passwordForms(currentPassword)) {
+            const credentialRequest = await opaque.loginStart(form);
+            startRes = await apiFetch('/users/me/password/start', {
+                method: 'POST',
+                body: JSON.stringify({ credentialRequest, registrationRequest }),
+            });
+            try { proof = await opaque.loginFinish(form, startRes.credentialResponse); break; }
+            catch (err) { wrong = err; }
         }
-        const registrationUpload = await opaque.registerFinish(password, startRes.registrationResponse);
-        return apiFetch('/users/me/password/finish', {
-            method: 'POST',
-            body: JSON.stringify({
-                stateToken: startRes.stateToken,
-                credentialFinalization: proof.finalization,
-                registrationUpload,
-            }),
-        });
+        if (!proof) throw new Error(t('auth.current_password_wrong.error'));
+        const { upload: registrationUpload, exportKey: newExportKey } =
+            await opaque.registerFinish(password, startRes.registrationResponse);
+
+        const body = { stateToken: startRes.stateToken, credentialFinalization: proof.finalization, registrationUpload };
+        const keys = window.BBNCrypto ? await apiFetch('/users/me/keys') : null;
+        if (keys?.encryptedPrivateKey && keys.publicKey) {
+            let account;
+            try { account = JSON.parse(atob(window.Auth.getToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; }
+            catch { throw new Error(t('profile.password_failed.error')); }
+            try {
+                body.encryptedPrivateKey = await window.BBNCrypto.rewrap({
+                    encBlob: keys.encryptedPrivateKey,
+                    oldPassword: currentPassword, oldExportKeyB64: proof.exportKey,
+                    newPassword: password, newExportKeyB64: newExportKey, account,
+                });
+            } catch {
+                // The server already accepted the proof of the current password; the stored key could not be opened with it.
+                throw new Error(t('profile.password_incorrect.error'));
+            }
+            body.publicKey = keys.publicKey;
+        }
+        return apiFetch('/users/me/password/finish', { method: 'POST', body: JSON.stringify(body) });
     },
 
     getMe: () => apiFetch('/users/me'),

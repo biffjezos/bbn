@@ -20,6 +20,20 @@ function parseJwt(token) {
     } catch { return null; }
 }
 
+// Gives the OPAQUE export key of this login/registration and the account id (the token's sub) to the crypto
+// worker. Resolves to false (and logs nothing sensitive) when that is not possible.
+async function handOverSession(exportKey, token) {
+    try {
+        const account = parseJwt(token)?.sub;
+        if (!window.BBNCrypto || !exportKey || !account) return false;
+        await window.BBNCrypto.setSession(exportKey, account);
+        return true;
+    } catch (e) {
+        console.warn('[Auth] Crypto session failed:', e.message);
+        return false;
+    }
+}
+
 function isTokenExpired(token) {
     const p = parseJwt(token);
     if (!p?.exp) return true;
@@ -160,7 +174,9 @@ export const Auth = (() => {
         },
 
         async login({ email, password }) {
-            const data = await Api.login({ email, password, guestId: _guestId });
+            const { exportKey, ...data } = await Api.login({ email, password, guestId: _guestId });
+            // The export key goes to the crypto worker (the key unwrap needs it) and nowhere else.
+            await handOverSession(exportKey, data.token);
             _token = data.token;
             _nickname = data.nickname;
             _sex = data.sex;
@@ -180,17 +196,18 @@ export const Auth = (() => {
         },
 
         async register(fields) {
-            validateNewPassword(fields.password); // before any key is generated
+            validateNewPassword(fields.password); // before anything is sent
+
+            const { exportKey, ...data } = await Api.register({ ...fields, guestId: _guestId });
+            // The account id is only known now; the key pair is wrapped with this registration's export key.
             let publicKeyB64 = null, encBlob = null;
-            if (window.BBNCrypto) {
+            if (window.BBNCrypto && await handOverSession(exportKey, data.token)) {
                 try {
                     ({ publicKeyB64, encBlob } = await window.BBNCrypto.setup(fields.password));
                 } catch (e) {
                     console.warn('[Auth] Crypto setup failed:', e.message);
                 }
             }
-
-            const data = await Api.register({ ...fields, guestId: _guestId });
             _token = data.token;
             _nickname = data.nickname;
             _sex = data.sex;
@@ -220,6 +237,7 @@ export const Auth = (() => {
 
         logout() {
             Auth.onLogout?.();
+            window.BBNCrypto?.endSession();
             window.BBNCrypto?.lock();
             clearUserStorage();
             _token = _nickname = _sex = null;
@@ -230,6 +248,7 @@ export const Auth = (() => {
         async deleteAccount() {
             await Api.deleteMe();
             Auth.onLogout?.();
+            window.BBNCrypto?.endSession();
             window.BBNCrypto?.lock();
             clearUserStorage();
             _token = _nickname = _sex = null;

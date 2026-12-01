@@ -1623,6 +1623,18 @@ struct PwChangeFinishBody {
     credential_finalization: String, // base64 proof of the current password
     #[serde(rename = "registrationUpload")]
     registration_upload:     String, // base64 RegistrationUpload (new password)
+    /// Wrapped private key for the NEW record (hmmly-keys `hw1:` blob). Stored in the same update as the
+    /// record: the blob is wrapped with the export key of the new record, so one without the other
+    /// would lock the user out. Both or neither.
+    #[serde(rename = "publicKey", default)]
+    public_key:              Option<String>,
+    #[serde(rename = "encryptedPrivateKey", default)]
+    encrypted_private_key:   Option<String>,
+}
+
+/// An `hw1:` blob is one short ASCII string; anything else is refused before it is stored.
+fn valid_wrapped_key(blob: &str) -> bool {
+    blob.len() <= 24 * 1024 && blob.starts_with("hw1:") && blob[4..].bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
 async fn users_me_password_finish(
@@ -1631,6 +1643,13 @@ async fn users_me_password_finish(
     State(state): State<AppState>,
     Json(body): Json<PwChangeFinishBody>,
 ) -> impl IntoResponse {
+    // Both parts of the key pair, or none (a client that does not wrap keys yet).
+    let new_keys = match (&body.public_key, &body.encrypted_private_key) {
+        (None, None) => None,
+        (Some(pk), Some(blob)) if !pk.is_empty() && pk.len() <= 256 && valid_wrapped_key(blob) => Some((pk.clone(), blob.clone())),
+        _ => return pw_err(StatusCode::BAD_REQUEST, "Invalid key data."),
+    };
+
     // The library returns the new record ONLY if the current password was proven; the one-time
     // state is bound to this account and expires after 120 s.
     let record_bytes = match state.opaque
@@ -1647,11 +1666,17 @@ async fn users_me_password_finish(
         None     => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
     };
 
-    // Update the record and bump tokenVersion (invalidates all existing sessions).
+    // Update the record (and the wrapped key, if sent) in ONE update and bump tokenVersion
+    // (invalidates all existing sessions).
+    let mut set = doc! { "opaqueRecord": opaque_record };
+    if let Some((pk, blob)) = new_keys {
+        set.insert("publicKey", pk);
+        set.insert("encryptedPrivateKey", blob);
+    }
     if let Err(e) = state.db.collection::<Document>("users")
         .update_one(
             doc! { "_id": oid },
-            doc! { "$set": { "opaqueRecord": opaque_record }, "$inc": { "tokenVersion": 1 } },
+            doc! { "$set": set, "$inc": { "tokenVersion": 1 } },
         )
         .await
     {
@@ -1771,5 +1796,21 @@ mod language_tests {
     fn language_codes() {
         for ok in ["en", "de", "fil", "de-AT", "zh-Hans"] { assert!(is_valid_language_code(ok), "{ok}"); }
         for bad in ["", "1de", "de_AT", "../x", "de--AT", "-de", "de-", "abcdefghijklm", "de AT", "<s>"] { assert!(!is_valid_language_code(bad), "{bad}"); }
+    }
+}
+
+#[cfg(test)]
+mod wrapped_key_tests {
+    use super::valid_wrapped_key;
+
+    #[test]
+    fn only_hw1_base64_blobs_pass() {
+        assert!(valid_wrapped_key("hw1:AQABAAAAAAADAAAAARAREhMU+/0="));
+        for bad in ["", "hw1:", "hw2:AAAA", "{\"saltB64\":\"x\"}", "hw1:AA AA", "hw1:AA\nAA", "hw1:<script>"] {
+            // "hw1:" alone is an empty payload; the library rejects it on unwrap, here only the alphabet and size matter
+            if bad == "hw1:" { assert!(valid_wrapped_key(bad)); continue; }
+            assert!(!valid_wrapped_key(bad), "{bad}");
+        }
+        assert!(!valid_wrapped_key(&format!("hw1:{}", "A".repeat(24 * 1024))));
     }
 }

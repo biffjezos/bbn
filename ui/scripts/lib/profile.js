@@ -230,25 +230,9 @@ async function renderMyProfile() {
       }
       try {
         validateNewPassword(nw); // same rule as registration; nothing is re-encrypted or sent before it passes
-        // Re-encrypt private key blob locally before touching the server.
-        // curr/nw never leave the browser.
-        let newPublicKey = null, newEncBlob = null;
-        if (window.BBNCrypto) {
-          const keys = await Api.getMyKeys();
-          if (keys.encryptedPrivateKey) {
-            try {
-              newEncBlob = await window.BBNCrypto.reencrypt(curr, nw, keys.encryptedPrivateKey);
-            } catch {
-              // WebCrypto throws an error with an empty message on a wrong password.
-              throw new Error(t('profile.password_incorrect.error'));
-            }
-            newPublicKey = keys.publicKey;
-          }
-        }
-        // Server verifies the current password, then returns a fresh token
-        // (the old one is revoked by the tokenVersion bump).
-        const res = await Api.changePassword({ currentPassword: curr, password: nw });
-        if (newPublicKey && newEncBlob) await Api.saveKeys(newPublicKey, newEncBlob, res.token);
+        // The stored private key is re-wrapped for the new password inside Api.changePassword and stored in the
+        // same request as the new OPAQUE record (curr/nw never leave the browser).
+        await Api.changePassword({ currentPassword: curr, password: nw });
         alertEl.className = 'alert alert-success';
         alertEl.textContent = t('profile.password_updated.status');
         alertEl.classList.remove('d-none');
