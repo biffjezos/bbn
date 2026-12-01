@@ -182,6 +182,7 @@ messages.locked.notice             = "Tin nhắn của bạn đang bị khóa. H
 messages.unlock.button             = "Mở khóa"
 messages.registered_required.error = "Bạn cần có tài khoản đã đăng ký."
 messages.session_expired.error     = "Phiên của bạn đã hết hạn. Vui lòng đăng nhập lại."
+messages.load_failed.error = "Không tải được các cuộc trò chuyện. Vui lòng thử lại sau giây lát."
 messages.empty.text                = "Chưa có cuộc trò chuyện nào."
 messages.unknown_user.text         = "Người dùng không xác định"
 messages.own_preview.text          = "Bạn: {text}"

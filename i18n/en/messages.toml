@@ -182,6 +182,7 @@ messages.locked.notice             = "Your messages are locked. Unlock them with
 messages.unlock.button             = "Unlock"
 messages.registered_required.error = "A registered account is required."
 messages.session_expired.error     = "Your session has expired. Please log in again."
+messages.load_failed.error = "The conversations could not be loaded. Please try again in a moment."
 messages.empty.text                = "No conversations yet."
 messages.unknown_user.text         = "Unknown user"
 messages.own_preview.text          = "You: {text}"

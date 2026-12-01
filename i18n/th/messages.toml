@@ -182,6 +182,7 @@ messages.locked.notice             = "ข้อความของคุณถ
 messages.unlock.button             = "ปลดล็อก"
 messages.registered_required.error = "ต้องมีบัญชีที่สมัครแล้ว"
 messages.session_expired.error     = "เซสชันหมดอายุแล้ว กรุณาเข้าสู่ระบบอีกครั้ง"
+messages.load_failed.error = "โหลดการสนทนาไม่สำเร็จ กรุณาลองใหม่อีกครั้งในอีกสักครู่"
 messages.empty.text                = "ยังไม่มีบทสนทนา"
 messages.unknown_user.text         = "ผู้ใช้ที่ไม่รู้จัก"
 messages.own_preview.text          = "คุณ: {text}"
