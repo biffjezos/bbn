@@ -14,7 +14,7 @@
 # Same inputs give byte-identical files, whatever directory or machine builds them.
 #
 # Bump HMMLY_AUTH_REF together with the tag in services/auth-adapter/Cargo.toml, otherwise browser and
-# server can drift apart:   HMMLY_AUTH_REF=v0.3.2 scripts/build-auth-wasm.sh
+# server can drift apart:   HMMLY_AUTH_REF=v0.3.3 scripts/build-auth-wasm.sh
 #
 # Needs: git, rustup (the library pins its compiler in rust-toolchain.toml and installs it), curl, openssl,
 # and wasm-bindgen-cli at EXACTLY the version in the library's Cargo.lock (`cargo install wasm-bindgen-cli
@@ -22,7 +22,7 @@
 # ============================================================
 set -euo pipefail
 
-HMMLY_AUTH_REF="${HMMLY_AUTH_REF:-v0.3.1}"
+HMMLY_AUTH_REF="${HMMLY_AUTH_REF:-v0.3.2}"
 REPO="https://github.com/biffjezos/hmmly-auth"
 
 # binaryen release the library pins (scripts/toolchain.env). The SHA-256 was computed from the downloaded

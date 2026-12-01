@@ -1,6 +1,6 @@
-commit: 1e90655b58c69bbc6fd46e037b3ac8388189ad38
+commit: 77bdb5e5176ddc5b76f2dec9291cf4105792f76a
 tag: none
-cargo-lock-sha256: 04c62d3d38dff89ac22ca6a920e9ccd8a08d8e22cb9270fb9eea351923f15a0f
+cargo-lock-sha256: 6b6ecdf5a89a8f8b8b8b6a603947b852579bdba10f18dfee352f153ce596a72c
 rust-toolchain: 1.97.0
 rustc: commit-hash: 2d8144b7880597b6e6d3dfd63a9a9efae3f533d3 release: 1.97.0 
 cargo: cargo 1.97.0 (c980f4866 2026-06-30)
