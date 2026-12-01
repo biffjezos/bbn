@@ -97,6 +97,33 @@ export function register_finish(password, server_response) {
 }
 
 /**
+ * Finish registration like `register_finish`, and also return the export key: `{ upload, exportKey }` (both base64).
+ * Use it when something in the browser is protected with the export key; at registration and at a password change the
+ * new key is only available from this call. The password is checked again here, like in `register_finish`.
+ * @param {Uint8Array | number[]} password
+ * @param {string} server_response
+ * @returns {any}
+ */
+export function register_finish_with_key(password, server_response) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passArray8ToWasm0(password, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(server_response, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.register_finish_with_key(ptr0, len0, ptr1, len1);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * Start registration. Returns the base64 request for the server. Throws `NO_PASSWORD_POLICY` until a policy
  * was set, and `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `PASSWORD_NOT_TEXT` or `PASSWORD_DENIED` for a
  * password that does not meet it.

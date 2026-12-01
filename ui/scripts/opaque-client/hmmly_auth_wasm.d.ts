@@ -24,6 +24,13 @@ export function login_start(password: Uint8Array | number[]): string;
 export function register_finish(password: Uint8Array | number[], server_response: string): string;
 
 /**
+ * Finish registration like `register_finish`, and also return the export key: `{ upload, exportKey }` (both base64).
+ * Use it when something in the browser is protected with the export key; at registration and at a password change the
+ * new key is only available from this call. The password is checked again here, like in `register_finish`.
+ */
+export function register_finish_with_key(password: Uint8Array | number[], server_response: string): any;
+
+/**
  * Start registration. Returns the base64 request for the server. Throws `NO_PASSWORD_POLICY` until a policy
  * was set, and `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `PASSWORD_NOT_TEXT` or `PASSWORD_DENIED` for a
  * password that does not meet it.
@@ -52,6 +59,7 @@ export interface InitOutput {
     readonly login_finish: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly login_start: (a: number, b: number) => [number, number, number, number];
     readonly register_finish: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly register_finish_with_key: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly register_start: (a: number, b: number) => [number, number, number, number];
     readonly set_password_denylist: (a: number) => void;
     readonly set_password_policy: (a: number, b: number) => [number, number];

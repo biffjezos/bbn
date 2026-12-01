@@ -5,6 +5,7 @@ export const init: () => void;
 export const login_finish: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const login_start: (a: number, b: number) => [number, number, number, number];
 export const register_finish: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const register_finish_with_key: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const register_start: (a: number, b: number) => [number, number, number, number];
 export const set_password_denylist: (a: number) => void;
 export const set_password_policy: (a: number, b: number) => [number, number];
