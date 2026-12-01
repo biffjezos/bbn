@@ -8,7 +8,7 @@ Each user has a P-256 key pair for messages. The public key is stored in the cle
 the server only as one opaque string (`hw1:` blob, built by `hmmly-keys`, vendored in `ui/scripts/keys-client/`):
 
 - wrap key = HKDF( Argon2id(password) , OPAQUE export key of the current record ), AES-256-GCM, bound to the
-  account id (the token's `sub`). Argon2id: 64 MiB, 3 passes (accepted range: 32-256 MiB, 2-6 passes).
+  account id (the token's `sub`). Argon2id: 64 MiB, 3 passes (accepted range in v0.2.0: 32-128 MiB, 2-4 passes).
 - A stolen database alone does not allow offline guessing: the OPAQUE export key needs the server's OPAQUE secret.
   With the database and that secret an attacker still pays Argon2id per guess. A weak password stays weak.
 - The export key and the account id are kept in the crypto worker's memory for the session (`setSession` /
