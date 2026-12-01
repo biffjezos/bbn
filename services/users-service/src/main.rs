@@ -235,10 +235,6 @@ struct UpdateMeBody {
     age:                   Option<serde_json::Value>,
     sex:                   Option<String>,
     tier:                  Option<serde_json::Value>,
-    #[serde(rename = "publicKey")]
-    public_key:            Option<String>,
-    #[serde(rename = "encryptedPrivateKey")]
-    encrypted_private_key: Option<serde_json::Value>,
     /// Preferred interface language, e.g. "en", "de", "de-AT" (the server picks the closest available one).
     language:              Option<String>,
 }
@@ -313,13 +309,8 @@ async fn put_me(
         update.insert("language", lang);
     }
 
-    // Accept key update (profile update only — not tied to password change)
-    if let (Some(pk), Some(epk)) = (body.public_key, body.encrypted_private_key) {
-        if let Ok(epk_bson) = mongodb::bson::to_bson(&epk) {
-            update.insert("publicKey", pk);
-            update.insert("encryptedPrivateKey", epk_bson);
-        }
-    }
+    // Keys are NOT accepted here: the public key is fixed once set and only PUT /users/me/keys and the password
+    // change (both through `key_unchanged_filter`) may write it. Unknown fields in the body are ignored.
 
     if update.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nothing to update." }))).into_response();
@@ -1848,5 +1839,23 @@ mod key_lock_tests {
         assert_eq!(branches.len(), 3);
         let text = format!("{f:?}");
         assert!(text.contains("$exists") && text.contains("Null") && text.contains("PUB"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod key_write_sites {
+    // Guard: the only places that write `publicKey` are PUT /users/me/keys and the password change, and both go
+    // through key_unchanged_filter. A third writer (the profile update used to be one) would bypass the lock.
+    #[test]
+    fn public_key_has_two_guarded_writers() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let writes = prod.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .filter(|l| l.contains("insert(\"publicKey\"") || l.contains("\"$set\": { \"publicKey\""))
+            .count();
+        assert_eq!(writes, 2, "unexpected writer of publicKey");
+        let uses = prod.matches("key_unchanged_filter(").count();
+        assert!(uses >= 3, "both writers must use key_unchanged_filter (definition + 2 uses), found {uses}");
     }
 }
