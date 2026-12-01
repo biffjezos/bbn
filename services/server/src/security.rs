@@ -314,6 +314,49 @@ mod tests {
         assert!(problems.is_empty(), "the page would violate its own Content-Security-Policy:\n  {}", problems.join("\n  "));
     }
 
+    /// What the server image copies must be in the repository: an ignore rule (the old `ui/vendor/`
+    /// rule from the Jekyll days) once kept the self-hosted assets out of git, so everything worked
+    /// locally and the image build failed.
+    #[test]
+    fn everything_the_server_image_copies_is_tracked_not_ignored() {
+        let root = repo("../..");
+        let dockerfile = std::fs::read_to_string(repo("../Dockerfile.server")).unwrap();
+        let sources: Vec<String> = dockerfile
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("COPY "))
+            .filter(|l| !l.starts_with("--from"))
+            .filter_map(|l| l.split_whitespace().next())
+            .filter(|src| src.starts_with("ui/"))
+            .map(str::to_string)
+            .collect();
+        assert!(sources.len() >= 5, "found no `COPY ui/...` lines in Dockerfile.server: {sources:?}");
+        let gitignore = std::fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
+        for src in sources {
+            let path = root.join(&src);
+            assert!(path.exists(), "Dockerfile.server copies {src}, which does not exist in the repository");
+            // Authoritative answer from git where it is available...
+            let mut checked = false;
+            let files: Vec<PathBuf> = if path.is_dir() {
+                let mut v = Vec::new();
+                walk(&path, &["js", "css", "html", "json", "woff2", "woff", "png", "svg", "wasm", "txt", "md", "ico", "jpg", "webp", "map", "SHA256SUMS"], &mut v);
+                v.into_iter().take(3).collect()
+            } else { vec![path.clone()] };
+            for f in &files {
+                if let Ok(out) = std::process::Command::new("git").arg("-C").arg(&root).args(["check-ignore", "-q", "--no-index"]).arg(f).status() {
+                    checked = true;
+                    assert!(!out.success(), "{src}: {} is git-ignored, so it is not in the repository and the image build fails", f.display());
+                }
+            }
+            // ...and a plain look at .gitignore when git cannot be run.
+            if !checked {
+                for line in gitignore.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                    let rule = line.trim_start_matches('/').trim_end_matches('/');
+                    assert!(src.trim_end_matches('/') != rule && !src.starts_with(&format!("{rule}/")), "{src} is matched by the .gitignore rule '{line}'");
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_foreign_service_the_browser_calls_is_in_the_policy() {
         // geo.js lists the IP-geolocation services; each must be allowed by connect-src.

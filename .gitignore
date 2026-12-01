@@ -1,5 +1,5 @@
-# Ruby / Jekyll
-ui/vendor/
+# Ruby / Jekyll (leftovers). NOTE: ui/vendor/ holds the self-hosted Bootstrap, Leaflet and fonts and
+# MUST be committed (the server image copies it); a test fails if anything the image copies is ignored.
 ui/.jekyll-cache/
 ui/_site/
 public/
