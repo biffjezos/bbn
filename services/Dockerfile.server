@@ -37,6 +37,7 @@ COPY i18n /app/i18n
 COPY ui/assets    /app/static/assets
 COPY ui/scripts   /app/static/scripts
 COPY ui/styles    /app/static/styles
+COPY ui/vendor    /app/static/vendor
 COPY ui/service-worker.js /app/static/service-worker.js
 COPY ui/manifest.json     /app/static/manifest.json
 WORKDIR /app

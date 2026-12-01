@@ -142,6 +142,12 @@ export default defineRailway(() => {
     MAP_TILE_URL: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     MAP_TILE_MAX_ZOOM: "19",
     MAP_TILE_DARK_FILTER: "0", // "1" darkens light tiles to fit the dark UI
+    // Minimum length of a NEW password (8-128). Defined once here; registration and password change
+    // both follow it. The server refuses to start with a value outside the range.
+    PASSWORD_MIN_LENGTH: "8",
+    // Content-Security-Policy: "report" (log violations, block nothing) -> "enforce" once
+    // the server log shows no "[csp]" lines from the app's own pages. "off" disables it.
+    CSP_MODE: "report",
     // Credit line on the map (HTML allowed). Change it together with MAP_TILE_URL.
     MAP_TILE_ATTRIBUTION:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',

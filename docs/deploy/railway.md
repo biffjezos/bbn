@@ -75,7 +75,7 @@ All values below come from reading the code; secrets are the only blanks.
 | location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
 | messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
 | gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks | `RUST_LOG` |
-| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
+| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `CSP_MODE` (`off`/`report`/`enforce`, default `report`: Content-Security-Policy, see `services/server/src/security.rs`), `PASSWORD_MIN_LENGTH` (8–128, default 8: the one password rule for registration and password change), `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
 
 - `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
 - `ADMIN_BOOTSTRAP_USER_ID` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty

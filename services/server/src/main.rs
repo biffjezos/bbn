@@ -20,11 +20,16 @@
 //   MAP_TILE_ATTRIBUTION — attribution HTML shown on the map (default: OpenStreetMap)
 //   MAP_TILE_MAX_ZOOM    — max zoom of the tile provider (default 19)
 //   MAP_TILE_DARK_FILTER — "1" darkens the tiles with a CSS filter (default off)
+//   CSP_MODE             — "off" | "report" (default) | "enforce": Content-Security-Policy, see security.rs
+//   PASSWORD_MIN_LENGTH  — minimum length of a NEW password, 8–128 (default 8). The server never sees
+//                          passwords (OPAQUE), so it defines the rule here once and every page hands it
+//                          to the browser, which enforces it for registration and password change.
 // ============================================================
 
 mod guards;
 mod i18n;
 mod proxy;
+mod security;
 
 use std::{collections::HashMap, env, path::Path as FsPath, sync::Arc, time::Duration};
 
@@ -32,7 +37,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Json, Response},
-    routing::{any, get},
+    routing::{any, get, post},
     Router,
 };
 use guards::AuthContext;
@@ -85,6 +90,8 @@ pub struct AppState {
     pub asset_version: String,
     pub jwt_secret:    String,
     pub map: MapConfig,
+    /// The one password rule (see PASSWORD_MIN_LENGTH).
+    pub password_min_length: usize,
 }
 
 /// Map tile settings exposed to the browser via <meta> tags in base.html.
@@ -130,6 +137,7 @@ fn render(state: &AppState, headers: &HeaderMap, template: &str, mut ctx: Contex
     ctx.insert("lang",           &lang);
     ctx.insert("languages",      state.i18n.available());
     ctx.insert("asset_version",  &state.asset_version);
+    ctx.insert("password_min",   &state.password_min_length);
     ctx.insert("map_tile_url",   &state.map.tile_url);
     ctx.insert("map_tile_attr",  &state.map.attribution);
     ctx.insert("map_max_zoom",   &state.map.max_zoom);
@@ -297,6 +305,39 @@ async fn page_admin(
     }
 }
 
+// ── Password policy ───────────────────────────────────────────
+
+const PASSWORD_MIN_DEFAULT: usize = 8;
+const PASSWORD_MIN_FLOOR:   usize = 8;
+const PASSWORD_MIN_CEIL:    usize = 128;
+
+/// `PASSWORD_MIN_LENGTH`: unset = 8; anything that is not a number in 8..=128 stops the server at
+/// start, so the rule can never silently end up weaker than intended.
+fn parse_password_min_length(raw: Option<&str>) -> Result<usize, String> {
+    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else { return Ok(PASSWORD_MIN_DEFAULT) };
+    match raw.parse::<usize>() {
+        Ok(n) if (PASSWORD_MIN_FLOOR..=PASSWORD_MIN_CEIL).contains(&n) => Ok(n),
+        _ => Err(format!("PASSWORD_MIN_LENGTH must be a whole number from {PASSWORD_MIN_FLOOR} to {PASSWORD_MIN_CEIL}, got '{raw}'")),
+    }
+}
+
+#[cfg(test)]
+mod password_policy_tests {
+    use super::parse_password_min_length as parse;
+
+    #[test]
+    fn default_and_bounds() {
+        assert_eq!(parse(None), Ok(8));
+        assert_eq!(parse(Some("")), Ok(8));
+        assert_eq!(parse(Some(" 12 ")), Ok(12));
+        assert_eq!(parse(Some("8")), Ok(8));
+        assert_eq!(parse(Some("128")), Ok(128));
+        for bad in ["7", "0", "129", "-1", "abc", "8.5"] {
+            assert!(parse(Some(bad)).is_err(), "{bad} must be refused");
+        }
+    }
+}
+
 // ── Main ──────────────────────────────────────────────────────
 
 #[tokio::main]
@@ -314,6 +355,15 @@ async fn main() {
         .expect("PORT must be a number");
     let static_dir    = env::var("STATIC_DIR").unwrap_or_else(|_| "./static".into());
     let templates_dir = env::var("TEMPLATES_DIR").unwrap_or_else(|_| "./templates".into());
+    let csp_mode = security::CspMode::parse(env::var("CSP_MODE").ok().as_deref())
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    let map = MapConfig::from_env();
+    let security_cfg = security::SecurityConfig {
+        mode: csp_mode,
+        tile_origin: security::origin_of_tile_url(&map.tile_url),
+    };
+    let password_min_length = parse_password_min_length(env::var("PASSWORD_MIN_LENGTH").ok().as_deref())
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let asset_version = env::var("ASSET_VERSION")
         .or_else(|_| env::var("RAILWAY_GIT_COMMIT_SHA").map(|s| s[..s.len().min(7)].to_string()))
         .unwrap_or_else(|_| "dev".into());
@@ -341,7 +391,8 @@ async fn main() {
         i18n,
         asset_version,
         jwt_secret,
-        map: MapConfig::from_env(),
+        map,
+        password_min_length,
     });
 
     // ── Routes ───────────────────────────────────────────
@@ -369,6 +420,9 @@ async fn main() {
         .nest_service("/assets", ServeDir::new(format!("{static_dir}/assets")))
         .nest_service("/scripts", ServeDir::new(format!("{static_dir}/scripts")))
         .nest_service("/styles", ServeDir::new(format!("{static_dir}/styles")))
+        .nest_service("/vendor", ServeDir::new(format!("{static_dir}/vendor")))
+        // CSP violation reports (size-limited and rate-limited, logs directive + origin only)
+        .route("/csp-report", post(security::csp_report))
         // Root-level static files
         .route_service(
             "/service-worker.js",
@@ -378,7 +432,8 @@ async fn main() {
             "/manifest.json",
             ServeFile::new(format!("{static_dir}/manifest.json")),
         )
-        .with_state(state);
+        .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(security_cfg, security::headers));
 
     // ── Start ────────────────────────────────────────────
     tracing::info!("server listening on 0.0.0.0:{port}");
