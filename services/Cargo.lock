@@ -113,14 +113,10 @@ dependencies = [
  "bbn-auth",
  "common",
  "futures-util",
- "hex",
- "hmac",
  "mongodb",
- "opaque-ke",
  "rand 0.8.5",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -214,8 +210,10 @@ dependencies = [
  "hmac",
  "hmmly-auth-axum",
  "hmmly-auth-core",
+ "hmmly-auth-opaque",
  "jsonwebtoken",
  "mongodb",
+ "opaque-ke",
  "serde",
  "serde_json",
  "sha2",
@@ -1185,6 +1183,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hmmly-auth-opaque"
+version = "0.1.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?rev=ae685ff2cbebfd743ac5088c3e97b460fdbb9b38#ae685ff2cbebfd743ac5088c3e97b460fdbb9b38"
+dependencies = [
+ "base64",
+ "hex",
+ "hmac",
+ "hmmly-auth-core",
+ "opaque-ke",
+ "sha2",
+]
+
+[[package]]
 name = "http"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1316,7 +1327,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.3",
+ "socket2 0.5.10",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -3446,18 +3457,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "base64",
  "bbn-auth",
  "common",
  "futures-util",
- "hex",
- "hmac",
  "mongodb",
- "opaque-ke",
  "rand 0.8.5",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -3691,7 +3697,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

@@ -19,29 +19,18 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use hmac::{Hmac, Mac};
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
     App, Claims, Denied, Policy, ServiceKeys, TokenVersionStore, UserKeys, bearer,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use tokio::sync::Mutex;
 
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
-type HmacSha256 = Hmac<Sha256>;
-
-// ── Credential identifier ─────────────────────────────────────────────────────
-
-/// DB-level email hash: `hex(HMAC-SHA256(pepper, client_prehash))`. This value is the stored
-/// `emailHash` AND the OPAQUE credential identifier, so it must never change.
-pub fn email_db_hash(client_prehash: &str, pepper: &str) -> String {
-    let mut mac = HmacSha256::new_from_slice(pepper.as_bytes()).expect("HMAC accepts any key length");
-    mac.update(client_prehash.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
-}
+mod opaque;
+pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_b64};
 
 // ── Claims ────────────────────────────────────────────────────────────────────
 
@@ -106,8 +95,19 @@ pub struct MongoVersions {
 }
 
 /// A missing or negative stored version counts as 0 (as it always has).
-fn stored_version(raw: Option<i32>) -> u32 {
-    raw.unwrap_or(0).max(0) as u32
+fn stored_version(raw: Option<i64>) -> u32 {
+    u32::try_from(raw.unwrap_or(0).max(0)).unwrap_or(u32::MAX)
+}
+
+/// `tokenVersion` is written as an int32 but tolerate int64 (and whole doubles) as the old
+/// deserializer did.
+fn version_from(d: &mongodb::bson::Document) -> Option<i64> {
+    match d.get("tokenVersion") {
+        Some(mongodb::bson::Bson::Int32(v)) => Some(i64::from(*v)),
+        Some(mongodb::bson::Bson::Int64(v)) => Some(*v),
+        Some(mongodb::bson::Bson::Double(v)) if v.fract() == 0.0 => Some(*v as i64),
+        _ => None,
+    }
 }
 
 impl TokenVersionStore for MongoVersions {
@@ -121,7 +121,7 @@ impl TokenVersionStore for MongoVersions {
             .projection(doc! { "tokenVersion": 1 })
             .await
             .map_err(AuthError::internal)?;
-        Ok(found.map(|d| stored_version(d.get_i32("tokenVersion").ok())))
+        Ok(found.map(|d| stored_version(version_from(&d))))
     }
 }
 
@@ -256,7 +256,15 @@ pub fn decode_user_token(token: &str, jwt_secret: &str) -> Result<UserClaims, Au
 /// An authentication failure answered the way bbn's API has always answered it.
 pub struct ApiRejection(pub AuthError);
 
-fn message(e: &AuthError) -> &'static str {
+fn message(e: &AuthError) -> std::borrow::Cow<'static, str> {
+    use std::borrow::Cow::{Borrowed, Owned};
+    match e {
+        AuthError::Malformed(field) => Owned(format!("Malformed {field}.")),
+        other => Borrowed(static_message(other)),
+    }
+}
+
+fn static_message(e: &AuthError) -> &'static str {
     match e {
         AuthError::NoToken => "No token provided.",
         AuthError::TokenInvalid => "Token invalid or expired.",
@@ -283,7 +291,7 @@ impl IntoResponse for ApiRejection {
             eprintln!("[auth] internal error: {cause}");
         }
         let status = StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (status, Json(serde_json::json!({ "error": message(&self.0), "code": self.0.code() }))).into_response()
+        (status, Json(serde_json::json!({ "error": message(&self.0).as_ref(), "code": self.0.code() }))).into_response()
     }
 }
 
@@ -534,3 +542,5 @@ impl Default for ServiceTokenCache {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_opaque;

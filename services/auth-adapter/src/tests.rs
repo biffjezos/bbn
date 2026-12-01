@@ -282,13 +282,21 @@ async fn profile_from_token_never_fails() {
     assert_eq!((st, b.as_str()), (StatusCode::OK, "None|None|None"));
 }
 
-#[test]
-fn credential_identifier_is_stable() {
-    // Known-answer test: HMAC-SHA256 key "pepper", message "abc". If this changes every stored
-    // emailHash (and so every OPAQUE record) becomes unreachable.
-    assert_eq!(email_db_hash("abc", "pepper"), "95ac8d48c4886bae06029b433c46c419019bf03a65a842069d84b7755b1d08c4");
-    assert_eq!(email_db_hash("abc", "pepper").len(), 64);
-    assert_ne!(email_db_hash("abc", "pepper"), email_db_hash("abc", "other"));
+#[tokio::test]
+async fn credential_identifier_is_stable() {
+    // Known-answer test: HMAC-SHA256 key "pepper", message "abc", computed independently
+    // (python hmac). If this changes, every stored emailHash and so every OPAQUE record is lost.
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let setup = new_opaque_setup_b64();
+    let o = BbnOpaque::with_pepper(&setup, "pepper", client.database("unused")).unwrap();
+    assert_eq!(o.stored_identifier("abc").unwrap(), "95ac8d48c4886bae06029b433c46c419019bf03a65a842069d84b7755b1d08c4");
+    let other = BbnOpaque::with_pepper(&setup, "other", client.database("unused")).unwrap();
+    assert_ne!(o.stored_identifier("abc").unwrap(), other.stored_identifier("abc").unwrap());
+    // an empty pepper is refused
+    assert!(BbnOpaque::with_pepper(&setup, "", client.database("unused")).is_err());
+    // a service without a pepper cannot derive identifiers (it only handles existing accounts)
+    let no_pepper = BbnOpaque::for_existing_accounts(&setup, client.database("unused")).unwrap();
+    assert!(no_pepper.stored_identifier("abc").is_err());
 }
 
 #[test]
@@ -296,4 +304,10 @@ fn stored_token_version_defaults_like_before() {
     assert_eq!(stored_version(None), 0);
     assert_eq!(stored_version(Some(-4)), 0);
     assert_eq!(stored_version(Some(7)), 7);
+    assert_eq!(stored_version(Some(i64::MAX)), u32::MAX);
+    use mongodb::bson::doc;
+    assert_eq!(version_from(&doc! { "tokenVersion": 5_i32 }), Some(5));
+    assert_eq!(version_from(&doc! { "tokenVersion": 5_i64 }), Some(5));
+    assert_eq!(version_from(&doc! { "tokenVersion": 5.0_f64 }), Some(5));
+    assert_eq!(version_from(&doc! { "other": 1 }), None);
 }
