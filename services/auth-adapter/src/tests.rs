@@ -39,6 +39,15 @@ async fn app() -> Router {
         .route("/admin", get(|AdminUser(c): AdminUser| async move { c.sub }))
         .route("/service", get(|ServiceToken(c): ServiceToken| async move { c.sub }))
         .route(
+            "/only-location",
+            get(|svc: ServiceToken| async move {
+                match svc.require_caller(&["location"]) {
+                    Ok(()) => "ok".into_response(),
+                    Err(r) => r.into_response(),
+                }
+            }),
+        )
+        .route(
             "/gateway",
             get(|AuthedByGateway(i): AuthedByGateway| async move {
                 format!("{}|{}|{}|{}|{:?}|{}", i.sub, i.role, i.tier, i.radii.nearby_m, i.radii.message_m, i.has_feature("x"))
@@ -317,4 +326,19 @@ fn stored_token_version_defaults_like_before() {
     assert_eq!(version_from(&doc! { "tokenVersion": 5_i64 }), Some(5));
     assert_eq!(version_from(&doc! { "tokenVersion": 5.0_f64 }), Some(5));
     assert_eq!(version_from(&doc! { "other": 1 }), None);
+}
+
+#[tokio::test]
+async fn internal_endpoints_accept_only_the_named_service() {
+    let r = app().await;
+    // one cache per service, as in the real services (a cache keeps the first token it issued)
+    let location = ServiceTokenCache::new().get("location", SVC).await.unwrap();
+    let gateway = ServiceTokenCache::new().get("gateway", SVC).await.unwrap();
+    let (st, b) = call(&r, "/only-location", &[("x-service-token", location)]).await;
+    assert_eq!((st, b.as_str()), (StatusCode::OK, "ok"));
+    // a perfectly valid service token from another service (the gateway adds its own to every call it forwards)
+    let (st, b) = call(&r, "/only-location", &[("x-service-token", gateway)]).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{b}");
+    let (st, _) = call(&r, "/only-location", &[]).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
 }

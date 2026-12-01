@@ -468,10 +468,12 @@ struct PairStatusQuery {
 }
 
 async fn get_pair_status(
-    _svc: ServiceToken,
+    svc: ServiceToken,
     State(state): State<AppState>,
     Query(q): Query<PairStatusQuery>,
 ) -> impl IntoResponse {
+    // Only messages-service asks this; the gateway's token (added to every forwarded user request) is not enough.
+    if let Err(r) = svc.require_caller(&["messages"]) { return r.into_response(); }
     let (Some(sender), Some(recipient)) = (q.sender, q.recipient) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "sender and recipient query params required." }))).into_response();
     };
@@ -504,10 +506,13 @@ struct RangeSyncBody {
 }
 
 async fn post_range_sync(
-    _svc: ServiceToken,
+    svc: ServiceToken,
     State(state): State<AppState>,
     Json(body): Json<RangeSyncBody>,
 ) -> impl IntoResponse {
+    // Only location-service reports positions; the gateway's token (added to every forwarded user request) is not
+    // enough, otherwise a user could post any userId and coordinates here.
+    if let Err(r) = svc.require_caller(&["location"]) { return r.into_response(); }
     let (Some(user_id), Some(lat), Some(lon)) = (body.user_id, body.lat, body.lon) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "userId, lat, lon required." }))).into_response();
     };

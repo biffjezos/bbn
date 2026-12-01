@@ -1064,9 +1064,11 @@ async fn client_config(
 
 /// GET /internal/settings — returns all admin settings as flat JSON (service token auth).
 async fn internal_get_settings(
-    _svc: ServiceToken,
+    svc: ServiceToken,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
+    // Only the gateway reads these (it applies the rate limits); it must not hand them to a user's request.
+    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
     Json(load_all_settings_flat(&state.db).await).into_response()
 }
 

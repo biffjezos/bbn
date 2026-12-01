@@ -263,7 +263,8 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
         let Ok(m) = serde_json::from_str::<Value>(&raw) else { continue };
         match m["type"].as_str() {
             Some("view") => {
-                let new_uid = m["userId"].as_str().filter(|s| !s.is_empty()).map(String::from);
+                // Only a plain user id may be used in an internal URL (see segments.rs).
+                let new_uid = m["userId"].as_str().filter(|s| crate::segments::is_oid(s)).map(String::from);
                 *viewing.lock().unwrap() = new_uid.clone();
                 if let Some(ref uid) = new_uid {
                     let st3  = state.clone();
@@ -278,6 +279,10 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
             }
             Some("send") => {
                 if let (Some(to), Some(text)) = (m["toUserId"].as_str(), m["text"].as_str()) {
+                    if !crate::segments::is_oid(to) {
+                        tx.send(ws_text(json!({ "type": "send:error", "error": "Invalid recipient." }))).ok();
+                        continue;
+                    }
                     if !ws_check_send(&state.send_buckets, &user_id) {
                         tx.send(ws_text(json!({ "type": "send:error", "error": "Rate limit exceeded. Please wait a moment." }))).ok();
                         continue;
