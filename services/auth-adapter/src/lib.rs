@@ -21,7 +21,7 @@ use axum::{
 };
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Claims, Denied, Policy, ServiceKeys, TokenVersionStore, UserKeys,
+    App, Claims, Denied, Policy, ServiceKeys, TokenVersionStore, User, UserKeys, Verifier, Service,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
@@ -159,15 +159,22 @@ impl Policy<Bbn> for Admin {
 #[derive(Clone)]
 pub struct AuthContext {
     user_keys: Arc<UserKeys>,
+    /// Verify-only views: the extractors never see a key that can sign.
+    user_verifier: Arc<Verifier<User>>,
+    service_verifier: Arc<Verifier<Service>>,
     service_keys: Arc<ServiceKeys>,
     versions: Arc<MongoVersions>,
 }
 
 impl AuthContext {
     pub fn new(jwt_secret: &str, service_secret: &str, db: Database) -> Self {
+        let user_keys = UserKeys::hs256(jwt_secret.as_bytes());
+        let service_keys = ServiceKeys::hs256(service_secret.as_bytes());
         Self {
-            user_keys: Arc::new(UserKeys::hs256(jwt_secret.as_bytes())),
-            service_keys: Arc::new(ServiceKeys::hs256(service_secret.as_bytes())),
+            user_verifier: Arc::new(user_keys.verifier().clone()),
+            service_verifier: Arc::new(service_keys.verifier().clone()),
+            user_keys: Arc::new(user_keys),
+            service_keys: Arc::new(service_keys),
             versions: Arc::new(MongoVersions { db }),
         }
     }
@@ -194,14 +201,14 @@ impl AuthContext {
 
 const GUEST_TOKEN_TTL: Duration = Duration::from_secs(15 * 60);
 
-impl FromRef<AuthContext> for Arc<UserKeys> {
+impl FromRef<AuthContext> for Arc<Verifier<User>> {
     fn from_ref(c: &AuthContext) -> Self {
-        c.user_keys.clone()
+        c.user_verifier.clone()
     }
 }
-impl FromRef<AuthContext> for Arc<ServiceKeys> {
+impl FromRef<AuthContext> for Arc<Verifier<Service>> {
     fn from_ref(c: &AuthContext) -> Self {
-        c.service_keys.clone()
+        c.service_verifier.clone()
     }
 }
 impl FromRef<AuthContext> for Arc<MongoVersions> {
@@ -256,6 +263,10 @@ fn static_message(e: &AuthError) -> &'static str {
         AuthError::NoCredential => "Not found.",
         AuthError::LockedOut => "Too many attempts. Try again later.",
         AuthError::Internal(_) => "Internal error.",
+        AuthError::NoAssertion => "No identity assertion.",
+        AuthError::AssertionInvalid => "Identity assertion invalid or expired.",
+        // `Error` is non-exhaustive: anything new is reported as an internal error until mapped.
+        _ => "Internal error.",
     }
 }
 
