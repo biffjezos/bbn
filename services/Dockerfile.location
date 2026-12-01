@@ -2,8 +2,9 @@
 FROM rust:latest AS builder
 WORKDIR /build
 # Copy workspace files (build context is repo root)
-COPY services/Cargo.toml services/rust-toolchain.toml ./
+COPY services/Cargo.toml services/Cargo.lock services/rust-toolchain.toml ./
 COPY services/common ./common
+COPY services/auth-adapter ./auth-adapter
 # Stub workspace members not being built
 COPY services/blocks-service/Cargo.toml ./blocks-service/Cargo.toml
 RUN mkdir -p ./blocks-service/src && echo 'fn main(){}' > ./blocks-service/src/main.rs

@@ -1,9 +1,9 @@
-// ── OPAQUE authentication handlers ───────────────────────────────────────────
+// ── Authentication handlers ───────────────────────────────────────────────────
 //
-// Ported verbatim from auth-service. All OPAQUE logic lives here.
-// The JWT_SECRET / EMAIL_PEPPER env vars are the same as auth-service.
-
-use std::{collections::HashMap, time::{Duration, Instant}};
+// The OPAQUE protocol itself (messages, one-time login state, identifier derivation) is the
+// `hmmly-auth` library, reached only through `bbn_auth::BbnOpaque`. What stays here is bbn's:
+// input validation, the first-account registration gate, guest-to-account merge and the
+// account document. JWT_SECRET / EMAIL_PEPPER / OPAQUE_SERVER_SETUP are unchanged env vars.
 
 use axum::{
     extract::State,
@@ -13,44 +13,13 @@ use axum::{
     Router,
 };
 use base64::prelude::*;
-use common::auth::{issue_user_token, issue_guest_token, email_db_hash, ServiceToken, UserTokenParams};
+use bbn_auth::{ApiRejection, ServiceToken, UserTokenParams};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime};
-use opaque_ke::{
-    ciphersuite::CipherSuite,
-    CredentialFinalization, CredentialRequest, RegistrationRequest, RegistrationUpload,
-    ServerLogin, ServerLoginParameters, ServerRegistration, ServerSetup,
-};
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::Mutex;
 
 use crate::AppState;
-
-// ── Cipher suite ──────────────────────────────────────────────────────────────
-
-pub struct DefaultCs;
-
-impl CipherSuite for DefaultCs {
-    type OprfCs     = opaque_ke::Ristretto255;
-    type KeyExchange = opaque_ke::TripleDh<opaque_ke::Ristretto255, sha2::Sha512>;
-    type Ksf        = opaque_ke::argon2::Argon2<'static>;
-}
-
-// ── Login session state ───────────────────────────────────────────────────────
-
-pub struct LoginSession {
-    pub state:   opaque_ke::ServerLogin<DefaultCs>,
-    pub created: Instant,
-}
-
-pub const LOGIN_SESSION_TTL: Duration = Duration::from_secs(120);
-pub type LoginSessions = std::sync::Arc<Mutex<HashMap<String, LoginSession>>>;
-
-pub fn random_state_id() -> String {
-    let bytes: [u8; 16] = rand::thread_rng().r#gen();
-    hex::encode(bytes)
-}
 
 // ── Input validation ──────────────────────────────────────────────────────────
 
@@ -86,8 +55,6 @@ pub struct UserForLogin {
     pub account_type:  String,
     #[serde(rename = "tokenVersion")]
     pub token_version: Option<i32>,
-    #[serde(rename = "opaqueRecord")]
-    pub opaque_record: Binary,
 }
 
 const GUEST_TTL_MS: u64 = 15 * 60 * 1000;
@@ -122,7 +89,7 @@ async fn auth_guest(
         eprintln!("[authority/guest] session upsert: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
     }
-    match issue_guest_token(&guest_id, &state.jwt_secret) {
+    match state.auth.issue_guest_token(&guest_id) {
         Ok(token) => Json(json!({ "token": token, "expiresIn": GUEST_TTL_MS })).into_response(),
         Err(e)    => { eprintln!("[authority/guest] jwt sign: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
     }
@@ -146,20 +113,10 @@ async fn auth_register_start(
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
-    let req_bytes = match BASE64_STANDARD.decode(&body.registration_request) {
-        Ok(b)  => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid registrationRequest." }))).into_response(),
-    };
-    let reg_request = match RegistrationRequest::<DefaultCs>::deserialize(&req_bytes) {
-        Ok(r)  => r,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Malformed registrationRequest." }))).into_response(),
-    };
-    let db_key = email_db_hash(&body.email_hash, &state.email_pepper);
-    let result = match ServerRegistration::<DefaultCs>::start(&state.opaque_setup, reg_request, db_key.as_bytes()) {
-        Ok(r)  => r,
-        Err(e) => { eprintln!("[authority/register/start] opaque: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
-    };
-    Json(json!({ "registrationResponse": BASE64_STANDARD.encode(result.message.serialize()) })).into_response()
+    match state.opaque.register_start(&body.email_hash, &body.registration_request) {
+        Ok(response) => Json(json!({ "registrationResponse": response })).into_response(),
+        Err(e)       => ApiRejection(e).into_response(),
+    }
 }
 
 // ── Registration gate ─────────────────────────────────────────────────────────
@@ -242,17 +199,14 @@ async fn auth_register_finish(
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
-    let upload_bytes = match BASE64_STANDARD.decode(&body.registration_upload) {
-        Ok(b)  => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid registrationUpload." }))).into_response(),
+    let record_bytes = match state.opaque.register_finish(&body.registration_upload) {
+        Ok(r)  => r,
+        Err(e) => return ApiRejection(e).into_response(),
     };
-    let upload = match RegistrationUpload::<DefaultCs>::deserialize(&upload_bytes) {
-        Ok(u)  => u,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Malformed registrationUpload." }))).into_response(),
+    let db_email_hash = match state.opaque.stored_identifier(&body.email_hash) {
+        Ok(h)  => h,
+        Err(e) => return ApiRejection(e).into_response(),
     };
-    let password_file = ServerRegistration::<DefaultCs>::finish(upload);
-    let record_bytes  = password_file.serialize().to_vec();
-    let db_email_hash = email_db_hash(&body.email_hash, &state.email_pepper);
     let opaque_binary = Binary { subtype: BinarySubtype::Generic, bytes: record_bytes };
 
     let (Some(nickname_raw), Some(age_val), Some(sex)) = (body.nickname, body.age, body.sex) else {
@@ -319,11 +273,11 @@ async fn auth_register_finish(
         }
     }
 
-    let token = match issue_user_token(UserTokenParams {
+    let token = match state.auth.issue_user_token(UserTokenParams {
         sub: &inserted_id, nickname: &nickname, sex: &sex, age: Some(age),
         role: "user", tier: "regular", tv: 0, account_type: "user",
-        ttl_secs: Some(*state.user_jwt_ttl_secs.read().unwrap()),
-    }, &state.jwt_secret) {
+        ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
+    }) {
         Ok(t)  => t,
         Err(e) => { eprintln!("[authority/register/finish] jwt: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     };
@@ -348,29 +302,10 @@ async fn auth_login_start(
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
-    let req_bytes = match BASE64_STANDARD.decode(&body.credential_request) {
-        Ok(b)  => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid credentialRequest." }))).into_response(),
-    };
-    let cred_request = match CredentialRequest::<DefaultCs>::deserialize(&req_bytes) {
-        Ok(r)  => r,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Malformed credentialRequest." }))).into_response(),
-    };
-    let db_key   = email_db_hash(&body.email_hash, &state.email_pepper);
-    let user_opt = state.db.collection::<UserForLogin>("users").find_one(doc! { "emailHash": &db_key }).await.unwrap_or(None);
-    let password_file = user_opt.as_ref().and_then(|u| ServerRegistration::<DefaultCs>::deserialize(&u.opaque_record.bytes).ok());
-    let mut rng = rand::rngs::OsRng;
-    let result = match ServerLogin::<DefaultCs>::start(&mut rng, &state.opaque_setup, password_file, cred_request, db_key.as_bytes(), ServerLoginParameters::default()) {
-        Ok(r)  => r,
-        Err(e) => { eprintln!("[authority/login/start] opaque: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
-    };
-    let state_id = random_state_id();
-    {
-        let mut sessions = state.login_sessions.lock().await;
-        sessions.retain(|_, v| v.created.elapsed() < LOGIN_SESSION_TTL);
-        sessions.insert(state_id.clone(), LoginSession { state: result.state, created: Instant::now() });
+    match state.opaque.login_start(&body.email_hash, &body.credential_request).await {
+        Ok(c)  => Json(json!({ "credentialResponse": c.response, "stateToken": c.state_token })).into_response(),
+        Err(e) => ApiRejection(e).into_response(),
     }
-    Json(json!({ "credentialResponse": BASE64_STANDARD.encode(result.message.serialize()), "stateToken": state_id })).into_response()
 }
 
 // ── POST /auth/login/finish ───────────────────────────────────────────────────
@@ -395,27 +330,15 @@ async fn auth_login_finish(
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
-    let session = {
-        let mut sessions = state.login_sessions.lock().await;
-        sessions.retain(|_, v| v.created.elapsed() < LOGIN_SESSION_TTL);
-        match sessions.remove(&body.state_token) {
-            Some(s) => s,
-            None    => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Login session expired or not found." }))).into_response(),
-        }
+    // The library verifies the proof and returns the account that was bound at login/start.
+    let account = match state.opaque.login_finish(&body.state_token, &body.credential_finalization).await {
+        Ok(a)  => a,
+        Err(e) => return ApiRejection(e).into_response(),
     };
-    let fin_bytes = match BASE64_STANDARD.decode(&body.credential_finalization) {
-        Ok(b)  => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid credentialFinalization." }))).into_response(),
-    };
-    let finalization = match CredentialFinalization::<DefaultCs>::deserialize(&fin_bytes) {
-        Ok(f)  => f,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Malformed credentialFinalization." }))).into_response(),
-    };
-    if session.state.finish(finalization, ServerLoginParameters::default()).is_err() {
+    let Ok(account_oid) = mongodb::bson::oid::ObjectId::parse_str(&account) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Invalid credentials." }))).into_response();
-    }
-    let db_key = email_db_hash(&body.email_hash, &state.email_pepper);
-    let user = match state.db.collection::<UserForLogin>("users").find_one(doc! { "emailHash": &db_key }).await {
+    };
+    let user = match state.db.collection::<UserForLogin>("users").find_one(doc! { "_id": account_oid }).await {
         Ok(Some(u)) => u,
         Ok(None)    => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Invalid credentials." }))).into_response(),
         Err(e)      => { eprintln!("[authority/login/finish] db: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
@@ -435,12 +358,12 @@ async fn auth_login_finish(
         }
     }
 
-    let token = match issue_user_token(UserTokenParams {
+    let token = match state.auth.issue_user_token(UserTokenParams {
         sub: &user.id.to_hex(), nickname: &user.nickname,
         sex: user.sex.as_deref().unwrap_or(""), age: user.age.map(|a| a.max(0) as u32),
         role: &role, tier: &tier, tv, account_type: &user.account_type,
-        ttl_secs: Some(*state.user_jwt_ttl_secs.read().unwrap()),
-    }, &state.jwt_secret) {
+        ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
+    }) {
         Ok(t)  => t,
         Err(e) => { eprintln!("[authority/login/finish] jwt: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     };

@@ -34,17 +34,12 @@ use axum::{
     routing::get,
     Router,
 };
-use base64::prelude::*;
-use common::{
-    auth::{JwtSecret, ServiceSecret},
-    mongo::safe_object_id,
-};
+use bbn_auth::{AuthContext, BbnOpaque};
+use common::mongo::safe_object_id;
 use mongodb::{bson::doc, options::IndexOptions, Client, Database, IndexModel};
-use opaque_ke::ServerSetup;
 use serde_json::json;
 use tokio::sync::RwLock as TokioRwLock;
 
-use auth::{DefaultCs, LoginSessions};
 use tiers::{FeaturesCache, TiersCache};
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -70,9 +65,7 @@ impl Config {
         let opaque_setup_b64 = match env::var("OPAQUE_SERVER_SETUP") {
             Ok(v) => v,
             Err(_) => {
-                let mut rng = rand::rngs::OsRng;
-                let setup   = ServerSetup::<DefaultCs>::new(&mut rng);
-                let encoded = BASE64_STANDARD.encode(setup.serialize());
+                let encoded = bbn_auth::new_opaque_setup_b64();
                 eprintln!("[authority] FATAL: OPAQUE_SERVER_SETUP is not set.");
                 eprintln!("[authority] A new server setup has been generated.");
                 eprintln!("[authority] Set this env var in Railway and restart:");
@@ -98,22 +91,16 @@ impl Config {
 #[derive(Clone)]
 pub struct AppState {
     pub db:                Database,
-    pub jwt_secret:        String,
-    pub service_secret:    String,
-    pub email_pepper:      String,
-    pub opaque_setup:      Arc<ServerSetup<DefaultCs>>,
-    pub login_sessions:    LoginSessions,
+    pub auth:              AuthContext,
+    pub opaque:            Arc<BbnOpaque>,
     /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
     pub user_jwt_ttl_secs: Arc<RwLock<u64>>,
     pub tiers_cache:       Arc<TokioRwLock<Option<TiersCache>>>,
     pub features_cache:    Arc<TokioRwLock<Option<FeaturesCache>>>,
 }
 
-impl FromRef<AppState> for JwtSecret {
-    fn from_ref(s: &AppState) -> Self { JwtSecret(s.jwt_secret.clone()) }
-}
-impl FromRef<AppState> for ServiceSecret {
-    fn from_ref(s: &AppState) -> Self { ServiceSecret(s.service_secret.clone()) }
+impl FromRef<AppState> for AuthContext {
+    fn from_ref(s: &AppState) -> Self { s.auth.clone() }
 }
 impl FromRef<AppState> for Database {
     fn from_ref(s: &AppState) -> Self { s.db.clone() }
@@ -161,14 +148,12 @@ async fn main() {
 
     let cfg = Config::from_env().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1); });
 
-    let setup_bytes = BASE64_STANDARD.decode(&cfg.opaque_setup_b64)
-        .expect("OPAQUE_SERVER_SETUP: invalid base64");
-    let opaque_setup = ServerSetup::<DefaultCs>::deserialize(&setup_bytes)
-        .expect("OPAQUE_SERVER_SETUP: invalid setup data");
-
     let db = Client::with_uri_str(&cfg.mongo_uri).await
         .expect("Failed to connect to MongoDB")
         .database(&cfg.db_name);
+
+    let opaque = BbnOpaque::with_pepper(&cfg.opaque_setup_b64, &cfg.email_pepper, db.clone())
+        .unwrap_or_else(|e| { eprintln!("FATAL: OPAQUE_SERVER_SETUP / EMAIL_PEPPER rejected: {e}"); std::process::exit(1); });
     println!("[authority] DB connected.");
 
     // TTL index on login sessions
@@ -217,12 +202,9 @@ async fn main() {
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
 
     let state = AppState {
+        auth:              AuthContext::new(&cfg.jwt_secret, &cfg.service_secret, db.clone()),
         db,
-        jwt_secret:        cfg.jwt_secret,
-        service_secret:    cfg.service_secret,
-        email_pepper:      cfg.email_pepper,
-        opaque_setup:      Arc::new(opaque_setup),
-        login_sessions:    Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        opaque:            Arc::new(opaque),
         user_jwt_ttl_secs,
         tiers_cache:       Arc::new(TokioRwLock::new(None)),
         features_cache:    Arc::new(TokioRwLock::new(None)),

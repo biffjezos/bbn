@@ -1,5 +1,5 @@
 [workspace]
-members  = ["common", "authority-service", "location-service", "blocks-service", "favourites-service", "messages-service", "users-service", "gateway", "server"]
+members  = ["common", "auth-adapter", "authority-service", "location-service", "blocks-service", "favourites-service", "messages-service", "users-service", "gateway", "server"]
 resolver = "2"
 
 [workspace.dependencies]
@@ -20,7 +20,7 @@ tera               = "1"
 toml               = "0.8"
 tokio-tungstenite  = "0.26"
 url                = "2"
-opaque-ke          = { version = "4.1.0-pre.1", features = ["ristretto255", "argon2", "std"] }
+opaque-ke          = { version = "=4.1.0-pre.1", features = ["ristretto255", "argon2", "std"] }
 sha2               = "0.10"
 hmac               = "0.12"
 hex                = "0.4"

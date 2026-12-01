@@ -19,11 +19,10 @@ use axum::{
     routing::get,
     Router,
 };
+use bbn_auth::{AuthContext, RegisteredByGateway, ServiceToken, ServiceTokenCache};
 use common::{
-    auth::{JwtSecret, ServiceSecret, RegisteredByGateway, ServiceToken},
     geo::haversine_distance,
     mongo::safe_object_id,
-    service_token::ServiceTokenCache,
 };
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -116,7 +115,7 @@ impl Config {
 #[derive(Clone)]
 struct AppState {
     db:                Database,
-    jwt_secret:        String,
+    auth: AuthContext,
     service_secret:    String,
     loc_service_url:   Url,
     authority_service_url: Url,
@@ -129,11 +128,8 @@ struct AppState {
     user_buckets:      UserBuckets,
 }
 
-impl FromRef<AppState> for JwtSecret {
-    fn from_ref(state: &AppState) -> Self { JwtSecret(state.jwt_secret.clone()) }
-}
-impl FromRef<AppState> for ServiceSecret {
-    fn from_ref(state: &AppState) -> Self { ServiceSecret(state.service_secret.clone()) }
+impl FromRef<AppState> for AuthContext {
+    fn from_ref(state: &AppState) -> Self { state.auth.clone() }
 }
 impl FromRef<AppState> for Database {
     fn from_ref(state: &AppState) -> Self { state.db.clone() }
@@ -690,8 +686,8 @@ async fn main() {
     let user_buckets     = Arc::new(Mutex::new(HashMap::new()));
 
     let state = AppState {
+        auth: AuthContext::new(&cfg.jwt_secret, &cfg.service_secret, db.clone()),
         db,
-        jwt_secret:        cfg.jwt_secret,
         service_secret:    cfg.service_secret,
         loc_service_url:   cfg.loc_service_url,
         authority_service_url: cfg.authority_service_url,
