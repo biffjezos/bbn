@@ -116,3 +116,25 @@
 - Code: `ui/scripts/lib/key-pins.js`, hooks in `messages.js` (`getPublicKey`, `decryptFrom`, send, thread header menu + modal `partials/modal-key.html`), users-service `key_unchanged_filter` (409 KEY_LOCKED on put_keys and password finish), 14 new i18n keys x 5 languages (de/th/vi/yue by the agent, need native review), SW cache `app-v8`. Also fixed `getMyId()` (JWT payload is base64url).
 - Tests (scratchpad): `worker_b1.js` (15), `pins_test.js` (25), `pins_wiring_test.js` (6); cargo: server (29), users-service key_lock/wrapped_key.
 - Not verified live: thread UI (shield menu, modal, blocked banner), 409 behaviour on the real DB. Check on dev with Biff + TestWalker.
+
+## Security audit of bbn (2026-12-01, read-only pass, NOT exhaustive) and open hmmly-keys jobs
+**Findings (none fixed yet except the key lock, PR #129):**
+1. HIGH, probe-confirmed mechanics: gateway path parameters (`/api/users/{userId}/profile`, `/api/favourites/{uid}`, `/api/favourites/is-mutual/{uid}`, `/api/messages/{id}`, tiers, admin names) are decoded by axum and interpolated into internal URLs unvalidated. `..%2F` and `%3F` reach any path on the SAME internal service with the gateway's X-Service-Token. Reachable by a registered user: `POST /favourites/internal/range-sync` (arbitrary userId, lat, lon: forges the "withinRange" flag that gates messaging, and acts as a location oracle for mutual favourites), `GET /favourites/pair-status?sender&recipient` (relationship + proximity of any pair), `GET /internal/settings` (all admin settings). Not exploited live. Fix: validate every path segment in the gateway (24-hex ObjectId for ids, `[a-z0-9_-]{1,64}` for names; 400 otherwise), test with traversal inputs; internal endpoints should also check WHO calls (per-service token identity, planned kid = service name).
+2. MEDIUM: internal endpoints are protected only by one shared service-token concept, no per-endpoint caller identity (see 1).
+3. LOW: `bbn_tok` cookie is set by JS (not HttpOnly) and the token is also in sessionStorage; CSP enforce is the mitigation.
+4. LOW: containers run as root (no `USER` in any `services/Dockerfile.*`), builder image `rust:latest` is unpinned.
+5. LOW/INFO: nickname length is counted in bytes, no character restrictions (control chars, RTL override, zero-width) and no visible uniqueness rule: impersonation by look-alike names (not verified).
+6. INFO: `SELF_PROMOTION_GUARD` is off by default; an admin can demote themselves or the last admin (registration gate then closes until the bootstrap variable is used).
+7. INFO: user search returns up to 50 nicknames per query, so registered users can enumerate accounts; registration reveals existing emails ("Email already in use"); geo.js sends visitor IPs to 3 third-party services; exact coordinates of nearby users are shared.
+Checked and fine: tier cannot be set via `PUT /users/me`; messages validate ids, length and the E2EE envelope; location validates lat/lon; admin routes check the role from the verified token; search escapes the regex; ws origin check exists; CSP enforce.
+Not checked: dependency audit (cargo audit), location-service nearby/privacy rules in depth, venue ownership checks, delete-account cleanup, CORS settings, rate-limit values, logging of personal data, CodeQL alerts, Railway networking (is the internal network reachable from outside?).
+
+**Open hmmly-keys jobs (not worked on yet):**
+- Independent HUMAN cryptographer review (owner's gate; the code is AI-reviewed only; UI/docs say so). Production reliance on hw1/hk1 stays gated on it.
+- Argon2id timing on real ~2022 mid-range phones and iOS Safari (target <= 3 s login+unlock, cap 5 s; if too slow the library lowers t before m; ceiling 128 MiB/t<=4 is provisional).
+- Safari-without-SharedWorker reload needs a new sign-in (owner: wait for complaints).
+- Sigstore attestation of hmmly-keys v0.2.0 not cryptographically verified by me or the lib agent: owner can run `gh attestation verify` locally.
+- hw1 and hk1 formats are provisional and may change (minor version, changelog); pin tags only.
+- Optional v2 of the library: user-held recovery slot (not wanted for the foreseeable future).
+- `OPAQUE_SERVER_SETUP` is part of every wrap key; the owner waived backups (losing it means re-registering).
+- bbn side: live tests still missing for password change (atomic re-wrap), the 409 key lock, the thread UI (Security key panel, blocked banner), `KEY_FINGERPRINT=off`; native review of the de/th/vi/yue texts; user-facing privacy text about key protection; messages carry no signatures and no forward secrecy (static ECDH).
