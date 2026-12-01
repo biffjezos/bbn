@@ -98,7 +98,7 @@ All values below come from reading the code; secrets are the only blanks.
 - **IaC beta**: the `railway` SDK's IaC API is marked beta; the file was evaluated locally but has not yet been
   planned against a real project. Read `railway config plan` carefully before applying.
 - `LOCATION_STORE=memory` loses live locations on restart; `db` persists them.
-- Gateway rate-limit buckets are in-process: run a single gateway replica (AUDIT PERF-4.1).
+- Gateway rate-limit buckets are in-process: run a single gateway replica.
 - Older READMEs mention `ALLOWED_ORIGINS`, `AUTH_SERVICE_URL`, `TIERS_SERVICE_*`: stale, unused.
 
 ## Changing the map provider

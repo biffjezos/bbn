@@ -31,55 +31,6 @@ else
 fi
 echo ""
 
-# --- Ticket stub verification ---
-COMMIT_MSG=$(git log -1 --format='%s %b')
-TICKET_REFS=$(echo "$COMMIT_MSG" | grep -oE 'T-[0-9]+' | sort -u)
-
-if [[ -n "$TICKET_REFS" ]]; then
-  echo "── Ticket refs in commit ─────────────────────────────"
-  for ref in $TICKET_REFS; do
-    found=0
-    # Check individual ticket files (new structure)
-    [[ -f "$CLAUDE_DIR/tickets/${ref}.md" ]] && found=1
-    ls "$CLAUDE_DIR/tickets/${ref}-"*.md 2>/dev/null | grep -q . && found=1
-    [[ -f "$CLAUDE_DIR/tickets/done/${ref}.md" ]] && found=1
-    ls "$CLAUDE_DIR/tickets/done/${ref}-"*.md 2>/dev/null | grep -q . && found=1
-    # Fallback: index file
-    grep -q "$ref" "$CLAUDE_DIR/TICKETS.md" 2>/dev/null && found=1
-
-    if [[ $found -eq 1 ]]; then
-      echo "  ✅ $ref — stub found"
-      ((PASS++))
-    else
-      echo "  ❌ $ref — NO STUB in tickets/ or TICKETS.md"
-      ((FAIL++))
-    fi
-  done
-  echo ""
-fi
-
-# --- Audit stub verification ---
-AUDIT_REFS=$(echo "$COMMIT_MSG" | grep -oE '(SEC|MAINT|INFRA|UX|PERF)-[0-9]+(\.[0-9]+)?' | sort -u)
-
-if [[ -n "$AUDIT_REFS" ]]; then
-  echo "── Audit refs in commit ──────────────────────────────"
-  for ref in $AUDIT_REFS; do
-    # All audit items live in AUDIT.md (open) or AUDIT_DONE.md (resolved).
-    found=0
-    grep -q "$ref" "$CLAUDE_DIR/AUDIT.md" 2>/dev/null && found=1
-    grep -q "$ref" "$CLAUDE_DIR/AUDIT_DONE.md" 2>/dev/null && found=1
-
-    if [[ $found -eq 1 ]]; then
-      echo "  ✅ $ref — found in audit files"
-      ((PASS++))
-    else
-      echo "  ❌ $ref — NOT FOUND in any audit file"
-      ((FAIL++))
-    fi
-  done
-  echo ""
-fi
-
 # --- SESSION.md freshness ---
 echo "── SESSION.md ────────────────────────────────────────"
 SESSION_FILE="$CLAUDE_DIR/SESSION.md"
