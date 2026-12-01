@@ -19,11 +19,29 @@ the server only as one opaque string (`hw1:` blob, built by `hmmly-keys`, vendor
   is stored in the SAME request as the new OPAQUE record (`/users/me/password/finish`), so both change or neither.
 - Passwords are normalized to NFC once (`ui/scripts/lib/password-normalize.js`) before OPAQUE and the wrap. Accounts
   from before that also accept the raw form (tried second).
-- Old PBKDF2 blobs (JSON) still open with the password alone. When a session exists they are wrapped as `hw1:`,
-  opened again and compared, then stored (unlock step); otherwise nothing changes.
+- There is no legacy path: the old PBKDF2 blobs and non-NFC passwords were removed together with the old accounts
+  (owner deleted the users before the first deploy of this scheme).
 - No recovery key and no server escrow: a reset password means the old messages cannot be read again.
 - `OPAQUE_SERVER_SETUP` is part of every wrap key. Losing or regenerating it makes all `hw1:` blobs unreadable. The
   owner accepted this (accounts are short-lived; no backups wanted).
 
 Rebuild check: `scripts/build-keys-wasm.sh --verify` (client from tag `v0.2.0`); `scripts/build-auth-wasm.sh --verify`.
-Not done yet: key fingerprints and key-change warnings (`hmmly-keys` part B2, API `observe_key`, ...).
+
+
+## Contacts' keys: pinning, hard block, optional fingerprint
+A contact's key never changes in bbn (the private key is wrapped on the server and opened on every device, a
+password change only re-wraps it, there is no recovery, a deleted account that registers again is a NEW account id).
+So the same account id with a different key means a swap by the server, the database or someone with a stolen token.
+
+- `ui/scripts/lib/key-pins.js` pins every contact's key on this device (hmmly-keys `observe_key`, pin = hash in
+  localStorage per viewer and contact). `messages.js` `getPublicKey()` is the one choke point for encrypting and
+  decrypting, so the check cannot be skipped. A changed, malformed (not 65 bytes with `0x04`) or unreadable pin
+  blocks sending AND reading for that contact. There is no "accept" action (`accept_key_change` is not used).
+- The users service refuses to change an account's public key once it is set (`KEY_LOCKED`, 409), also in the
+  password-change request. First set and re-sending the same key (with a new wrapped private key) are allowed.
+- Clearing the browser's data resets all pins to "first seen"; the UI text says so, and says the code was reviewed
+  only by AI agents.
+- Optional fingerprint (safety number: 32 digits, both users see the same): thread menu "Security key" opens a panel
+  with the digits and "We compared the numbers" (marks the pin verified, so a later change is reported as a change
+  of a verified contact). It covers a swap before the first contact, which pinning cannot. Switch: server env
+  `KEY_FINGERPRINT=on|off` (default on, any other value stops the server). Pinning and the block ignore the switch.

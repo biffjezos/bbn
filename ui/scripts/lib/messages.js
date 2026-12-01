@@ -8,6 +8,7 @@ import { t } from './i18n.js';
 import { apiErrorMessage } from './api-errors.js';
 import { requireUnlocked } from './lock.js';
 import { promptBlock } from './blocks.js';
+import { checkContactKey, contactFingerprint, markVerified, isVerified, fingerprintEnabled, KeyBlockedError } from './key-pins.js';
 
 const _pubKeyCache = {};
 const _CACHE_TTL_MS = 5 * 60 * 1000;
@@ -54,7 +55,8 @@ export function sexEmoji(sex) {
 
 export function getMyId() {
   try {
-    return JSON.parse(atob(window.Auth.getToken().split('.')[1])).sub;
+    // JWT payloads are base64url; atob() only reads the standard alphabet.
+    return JSON.parse(atob(window.Auth.getToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub || null;
   } catch {
     return null;
   }
@@ -69,9 +71,14 @@ export function loadingHtml(text = t('messages.loading.status')) {
 }
 
 // ── Crypto ───────────────────────────────────────────────
+// Every key that is used to encrypt or decrypt passes through here, so the pin check cannot be skipped. A key
+// that was swapped (or is malformed) is refused for the whole cache period; there is no way around it.
 export async function getPublicKey(userId) {
   const hit = _pubKeyCache[userId];
-  if (hit && hit.exp > Date.now()) return hit.value;
+  if (hit && hit.exp > Date.now()) {
+    if (hit.blocked) throw hit.blocked;
+    return hit.value;
+  }
 
   const profile = await Api.getProfile(userId);
 
@@ -80,6 +87,17 @@ export async function getPublicKey(userId) {
   }
 
   if (!profile.publicKey) throw new Error('Missing public key');
+
+  const myId = getMyId();
+  if (!myId) throw new Error('Not signed in'); // a pin is bound to the viewer: never pin without one
+  try {
+    await checkContactKey(myId, userId, profile.publicKey);
+  } catch (err) {
+    if (err instanceof KeyBlockedError) {
+      _pubKeyCache[userId] = { blocked: err, exp: Date.now() + _CACHE_TTL_MS };
+    }
+    throw err;
+  }
 
   _pubKeyCache[userId] = {
     value: profile.publicKey,
@@ -98,7 +116,8 @@ export async function decryptFrom(payload, senderId, recipientId) {
   try {
     const key = await getPublicKey(otherId);
     return await window.BBNCrypto.decryptMessage(payload.cipher, key);
-  } catch {
+  } catch (err) {
+    if (err?.code === 'KEY_BLOCKED') return t('messages.key_blocked.text');
     return t('messages.decryption_failed.text');
   }
 }
@@ -363,8 +382,8 @@ export function setupThreadUI() {
     try {
       const enc = await window.BBNCrypto.encryptMessage(text, await getPublicKey(uid));
       payload = JSON.stringify({ cipher: enc });
-    } catch {
-      showSendError(t('thread.encrypt_failed.error'));
+    } catch (err) {
+      showSendError(err?.code === 'KEY_BLOCKED' ? t('thread.key_blocked.error') : t('thread.encrypt_failed.error'));
       return;
     }
 
@@ -398,6 +417,65 @@ async function setupThreadHeader() {
   if (uid) {
     const profile = await getProfileSafe(uid);
     if (profile?.nickname && nameEl) nameEl.textContent = profile.nickname;
+    setupKeySecurity(uid);
+  }
+}
+
+// ── Contact key: block and optional fingerprint ──────────
+// A changed key blocks the thread for good (key-pins.js says why). The fingerprint panel is optional and can be
+// switched off by the server (KEY_FINGERPRINT); the block cannot.
+async function setupKeySecurity(uid) {
+  const notice = document.getElementById('keyBlockedNotice');
+  const input = document.getElementById('msgInput');
+  const sendBtn = document.getElementById('sendBtn');
+  const keyBtn = document.getElementById('threadKeyBtn');
+  const modalEl = document.getElementById('keyModal');
+  let blocked = null;
+  try { await getPublicKey(uid); }
+  catch (err) { if (err?.code === 'KEY_BLOCKED') blocked = err; else return; }
+
+  if (blocked) {
+    if (notice) {
+      notice.textContent = t(blocked.reason === 'invalid' ? 'thread.key_invalid.error' : 'thread.key_blocked.error');
+      notice.classList.remove('d-none');
+    }
+    if (input) input.disabled = true;
+    if (sendBtn) sendBtn.disabled = true;
+  }
+  if (!keyBtn || !modalEl || !fingerprintEnabled()) return;
+  keyBtn.classList.remove('d-none');
+  keyBtn.addEventListener('click', () => openKeyModal(uid, modalEl, blocked));
+}
+
+async function openKeyModal(uid, modalEl, blocked) {
+  const digitsEl = document.getElementById('keyDigits');
+  const statusEl = document.getElementById('keyStatus');
+  const verifyBtn = document.getElementById('keyVerifyBtn');
+  const errEl = document.getElementById('keyError');
+  const myId = getMyId();
+  errEl.classList.add('d-none');
+  verifyBtn.classList.add('d-none');
+  digitsEl.textContent = '—';
+  statusEl.textContent = '';
+  if (window.bootstrap) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  if (blocked) { statusEl.textContent = t('thread.key_modal.blocked.text'); return; }
+  try {
+    const theirKey = await getPublicKey(uid);
+    const mine = (await Api.getMyKeys()).publicKey;
+    digitsEl.textContent = await contactFingerprint(myId, mine, uid, theirKey);
+    const refresh = () => {
+      const v = isVerified(myId, uid);
+      statusEl.textContent = t(v ? 'thread.key_modal.verified.status' : 'thread.key_modal.unverified.status');
+      verifyBtn.classList.toggle('d-none', v);
+    };
+    refresh();
+    verifyBtn.onclick = async () => {
+      try { await markVerified(myId, uid, theirKey); refresh(); }
+      catch { errEl.textContent = t('thread.key_modal.error'); errEl.classList.remove('d-none'); }
+    };
+  } catch {
+    errEl.textContent = t('thread.key_modal.error');
+    errEl.classList.remove('d-none');
   }
 }
 
