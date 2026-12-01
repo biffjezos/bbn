@@ -917,6 +917,7 @@ async fn seed_default_settings(db: &Database) {
         ("http_body_limit_bytes",      65536,    "requests",    "HTTP body limit (bytes)",          "Maximum allowed request body size at the gateway. Requires restart.", true),
         ("lock_inactivity_secs",       900,      "security",    "Auto-lock: inactivity (s)",        "Seconds without any activity before the encryption key is locked and the unlock dialog appears. Default: 900 (15 min). Allowed: 10-86400.", false),
         ("lock_hidden_secs",           300,      "security",    "Auto-lock: tab hidden (s)",        "Seconds after the tab or app is hidden (tab switch, screen off) before the encryption key is locked. Default: 300 (5 min). Allowed: 10-86400.", false),
+        ("ip_location_fallback",       1,        "security",    "IP-based location fallback",       "1 = when the browser cannot give a position (no permission or no location service), the visitor's approximate position is looked up from their IP address with a third-party service (ipwho.org, iplocate.io or api.ipapi.is, one at a time, in random order). 0 = no third-party service is ever called: such users send no position and are not shown on the map. Default: 1 (on).", false),
         ("meet_max_targets",           5,        "meeting",     "Max tracked people per user",      "Upper limit of favourites a user can track at once with the compass (distance pill on the map). It is only a maximum: users track nobody until they choose to, and one person is enough to use the tracker. Default: 5. Allowed: 1-50.", false),
     ];
 
@@ -1008,6 +1009,9 @@ async fn admin_put_setting(
     if body.value < 0 {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "value must be non-negative." }))).into_response();
     }
+    if key == "ip_location_fallback" && !matches!(body.value, 0 | 1) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "ip_location_fallback must be 0 (off) or 1 (on)." }))).into_response();
+    }
     if key == "meet_max_targets" && !(MEET_MAX_MIN..=MEET_MAX_MAX).contains(&body.value) {
         return (StatusCode::BAD_REQUEST, Json(json!({
             "error": format!("Max tracked people must be between {MEET_MAX_MIN} and {MEET_MAX_MAX}."),
@@ -1053,7 +1057,9 @@ async fn client_config(
     let inactivity = read_setting(&state.db, "lock_inactivity_secs", 900).await.clamp(LOCK_SECS_MIN, LOCK_SECS_MAX);
     let hidden     = read_setting(&state.db, "lock_hidden_secs", 300).await.clamp(LOCK_SECS_MIN, LOCK_SECS_MAX);
     let meet_max   = read_setting(&state.db, "meet_max_targets", 5).await.clamp(MEET_MAX_MIN, MEET_MAX_MAX);
-    Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden, "meetMaxTargets": meet_max })).into_response()
+    // Anything but an explicit 0 means on (the default), so a missing or odd value never switches it off by accident.
+    let ip_fallback = read_setting(&state.db, "ip_location_fallback", 1).await != 0;
+    Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden, "meetMaxTargets": meet_max, "ipLocationFallback": ip_fallback })).into_response()
 }
 
 /// GET /internal/settings — returns all admin settings as flat JSON (service token auth).

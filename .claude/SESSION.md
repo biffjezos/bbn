@@ -138,3 +138,6 @@ Not checked: dependency audit (cargo audit), location-service nearby/privacy rul
 - Optional v2 of the library: user-held recovery slot (not wanted for the foreseeable future).
 - `OPAQUE_SERVER_SETUP` is part of every wrap key; the owner waived backups (losing it means re-registering).
 - bbn side: live tests still missing for password change (atomic re-wrap), the 409 key lock, the thread UI (Security key panel, blocked banner), `KEY_FINGERPRINT=off`; native review of the de/th/vi/yue texts; user-facing privacy text about key protection; messages carry no signatures and no forward secrecy (static ECDH).
+
+## IP location fallback is an admin setting (2026-12-01)
+- `ip_location_fallback` (0/1, default 1 = on, section "security" in the admin settings, validated 0/1 in `admin_put_setting`) comes to the browser as `ipLocationFallback` in `/api/config/client`. `geo.js` calls the three IP lookup services (ipwho.org, iplocate.io, api.ipapi.is) only when the browser has no position AND the setting is on; if it is off, missing or cannot be read, no third-party service is called and no position is sent ("location unavailable"). Test (scratchpad `geo_fallback_test.js`, 5 cases) passes. The CSP still allows the three domains (it is a fixed header).
