@@ -132,8 +132,9 @@ export default defineRailway(() => {
     // many places from the right (services/gateway/src/proxy.rs). A wrong value lets clients dodge the limits or
     // puts everyone in one bucket.
     TRUSTED_PROXY_HOPS: "1",
-    // TEMPORARY: logs only the NUMBER of X-Forwarded-For entries, to check the value above. Remove afterwards.
-    LOG_XFF_SHAPE: "1",
+    // TEMPORARY: "1" logs the NUMBER of X-Forwarded-For entries, "2" also a salted 4-hex fingerprint per entry
+    // (no addresses), to check the value above against the real proxy chain. Remove afterwards.
+    LOG_XFF_SHAPE: "2",
     RUST_LOG: "info",
   });
 

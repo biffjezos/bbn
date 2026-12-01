@@ -67,23 +67,37 @@ pub fn client_ip(headers: &HeaderMap, hops: usize) -> IpAddr {
 
 /// `LOG_XFF_SHAPE=1`: log how many `X-Forwarded-For` entries arrive (a number only, never an address), at most
 /// 20 lines per minute. Used once to check `TRUSTED_PROXY_HOPS` against the real proxy chain; leave it off otherwise.
-static LOG_SHAPE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static LOG_SHAPE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+static SHAPE_SALT: std::sync::OnceLock<std::collections::hash_map::RandomState> = std::sync::OnceLock::new();
 static SHAPE_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SHAPE_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-pub fn set_log_shape(on: bool) {
-    let _ = LOG_SHAPE.set(on);
+/// 0 = off, 1 = entry counts, 2 = counts plus a 4-hex fingerprint per entry (see below).
+pub fn set_log_shape(mode: u8) {
+    let _ = LOG_SHAPE.set(mode);
 }
 
 fn log_shape(headers: &HeaderMap) {
     use std::sync::atomic::Ordering::Relaxed;
-    if !LOG_SHAPE.get().copied().unwrap_or(false) { return; }
+    let mode = LOG_SHAPE.get().copied().unwrap_or(0);
+    if mode == 0 { return; }
     let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
     if SHAPE_WINDOW.swap(minute, Relaxed) != minute { SHAPE_COUNT.store(0, Relaxed); }
     if SHAPE_COUNT.fetch_add(1, Relaxed) >= 20 { return; }
     let entries = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).count();
     let lines = headers.get_all("x-forwarded-for").iter().count();
-    eprintln!("[gateway] xff shape: {entries} entries in {lines} header line(s), cf-connecting-ip {}, x-real-ip {}",
+    // Mode 2: a 4-hex fingerprint of every entry, made with a random key that exists only in this process
+    // (std's RandomState) and is never logged. It cannot be reversed to an address and changes at every start;
+    // it only shows WHICH entries are equal across requests (e.g. "entry 2 is the same for every client").
+    let fingerprints = if mode >= 2 {
+        use std::hash::BuildHasher;
+        let state = SHAPE_SALT.get_or_init(std::collections::hash_map::RandomState::new);
+        let fp: Vec<String> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(',')).map(|e| format!("{:04x}", state.hash_one(e.trim()) & 0xffff)).collect();
+        let real = headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| format!("{:04x}", state.hash_one(v.trim()) & 0xffff));
+        format!(", fp [{}], x-real-ip fp {}", fp.join(" "), real.unwrap_or_else(|| "-".into()))
+    } else { String::new() };
+    eprintln!("[gateway] xff shape: {entries} entries in {lines} header line(s), cf-connecting-ip {}, x-real-ip {}{fingerprints}",
         if headers.contains_key("cf-connecting-ip") { "present" } else { "absent" },
         if headers.contains_key("x-real-ip") { "present" } else { "absent" });
 }
