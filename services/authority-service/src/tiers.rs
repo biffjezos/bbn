@@ -15,7 +15,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use common::auth::{AdminUser, JwtSecret, ServiceSecret, ServiceToken};
+use bbn_auth::{AdminUser, ServiceToken};
 use futures_util::TryStreamExt;
 use mongodb::{bson::{doc, DateTime}, Database};
 use serde::{Deserialize, Serialize};

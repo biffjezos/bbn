@@ -35,10 +35,8 @@ use axum::{
     Router,
 };
 use base64::prelude::*;
-use common::{
-    auth::{JwtSecret, ServiceSecret},
-    mongo::safe_object_id,
-};
+use bbn_auth::AuthContext;
+use common::mongo::safe_object_id;
 use mongodb::{bson::doc, options::IndexOptions, Client, Database, IndexModel};
 use opaque_ke::ServerSetup;
 use serde_json::json;
@@ -98,8 +96,7 @@ impl Config {
 #[derive(Clone)]
 pub struct AppState {
     pub db:                Database,
-    pub jwt_secret:        String,
-    pub service_secret:    String,
+    pub auth:              AuthContext,
     pub email_pepper:      String,
     pub opaque_setup:      Arc<ServerSetup<DefaultCs>>,
     pub login_sessions:    LoginSessions,
@@ -109,11 +106,8 @@ pub struct AppState {
     pub features_cache:    Arc<TokioRwLock<Option<FeaturesCache>>>,
 }
 
-impl FromRef<AppState> for JwtSecret {
-    fn from_ref(s: &AppState) -> Self { JwtSecret(s.jwt_secret.clone()) }
-}
-impl FromRef<AppState> for ServiceSecret {
-    fn from_ref(s: &AppState) -> Self { ServiceSecret(s.service_secret.clone()) }
+impl FromRef<AppState> for AuthContext {
+    fn from_ref(s: &AppState) -> Self { s.auth.clone() }
 }
 impl FromRef<AppState> for Database {
     fn from_ref(s: &AppState) -> Self { s.db.clone() }
@@ -217,9 +211,8 @@ async fn main() {
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
 
     let state = AppState {
+        auth:              AuthContext::new(&cfg.jwt_secret, &cfg.service_secret, db.clone()),
         db,
-        jwt_secret:        cfg.jwt_secret,
-        service_secret:    cfg.service_secret,
         email_pepper:      cfg.email_pepper,
         opaque_setup:      Arc::new(opaque_setup),
         login_sessions:    Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),

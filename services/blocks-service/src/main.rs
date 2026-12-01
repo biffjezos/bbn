@@ -14,8 +14,8 @@ use axum::{
     routing::{delete, get, post},
     Router,
 };
+use bbn_auth::{AuthContext, RegisteredByGateway, ServiceToken};
 use common::{
-    auth::{JwtSecret, ServiceSecret, RegisteredByGateway, ServiceToken},
     mongo::safe_object_id,
 };
 use futures_util::TryStreamExt;
@@ -63,16 +63,12 @@ impl Config {
 
 #[derive(Clone)]
 struct AppState {
-    db:             Database,
-    jwt_secret:     String,
-    service_secret: String,
+    db:   Database,
+    auth: AuthContext,
 }
 
-impl FromRef<AppState> for JwtSecret {
-    fn from_ref(state: &AppState) -> Self { JwtSecret(state.jwt_secret.clone()) }
-}
-impl FromRef<AppState> for ServiceSecret {
-    fn from_ref(state: &AppState) -> Self { ServiceSecret(state.service_secret.clone()) }
+impl FromRef<AppState> for AuthContext {
+    fn from_ref(state: &AppState) -> Self { state.auth.clone() }
 }
 impl FromRef<AppState> for Database {
     fn from_ref(state: &AppState) -> Self { state.db.clone() }
@@ -283,7 +279,10 @@ async fn main() {
         }
     }
 
-    let state = AppState { db, jwt_secret: cfg.jwt_secret, service_secret: cfg.service_secret };
+    let state = AppState {
+        auth: AuthContext::new(&cfg.jwt_secret, &cfg.service_secret, db.clone()),
+        db,
+    };
 
     let app = Router::new()
         .route("/health",           get(health))

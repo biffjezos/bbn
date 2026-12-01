@@ -4,13 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-axum         = { workspace = true }
-jsonwebtoken = { workspace = true }
 mongodb      = { workspace = true }
 serde        = { workspace = true }
 serde_json   = { workspace = true }
 tokio        = { workspace = true }
 anyhow       = { workspace = true }
-sha2         = { workspace = true }
-hmac         = { workspace = true }
-hex          = { workspace = true }

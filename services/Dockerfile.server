@@ -1,8 +1,9 @@
 # ── Build stage ───────────────────────────────────────────────
 FROM rust:latest AS builder
 WORKDIR /build
-COPY services/Cargo.toml services/rust-toolchain.toml ./
+COPY services/Cargo.toml services/Cargo.lock services/rust-toolchain.toml ./
 COPY services/common ./common
+COPY services/auth-adapter ./auth-adapter
 # Stub workspace members not being built
 COPY services/authority-service/Cargo.toml ./authority-service/Cargo.toml
 RUN mkdir -p ./authority-service/src && echo 'fn main(){}' > ./authority-service/src/main.rs

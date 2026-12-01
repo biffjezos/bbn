@@ -17,8 +17,8 @@ use axum::{
     Router,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use bbn_auth::{AuthContext, AuthToken, RequireRegistered, ServiceToken, UserTokenParams};
 use common::{
-    auth::{issue_user_token, AuthToken, JwtSecret, ServiceSecret, RequireRegistered, ServiceToken, UserTokenParams},
     mongo::safe_object_id,
 };
 use futures_util::TryStreamExt;
@@ -84,8 +84,7 @@ impl Config {
 #[derive(Clone)]
 struct AppState {
     db:                 Database,
-    jwt_secret:         String,
-    service_secret:     String,
+    auth: AuthContext,
     opaque_setup:       Arc<ServerSetup<DefaultCs>>,
     /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
     user_jwt_ttl_secs:  Arc<RwLock<u64>>,
@@ -93,11 +92,8 @@ struct AppState {
     pw_change:          Arc<Mutex<PwChangeState>>,
 }
 
-impl FromRef<AppState> for JwtSecret {
-    fn from_ref(state: &AppState) -> Self { JwtSecret(state.jwt_secret.clone()) }
-}
-impl FromRef<AppState> for ServiceSecret {
-    fn from_ref(state: &AppState) -> Self { ServiceSecret(state.service_secret.clone()) }
+impl FromRef<AppState> for AuthContext {
+    fn from_ref(state: &AppState) -> Self { state.auth.clone() }
 }
 impl FromRef<AppState> for Database {
     fn from_ref(state: &AppState) -> Self { state.db.clone() }
@@ -203,8 +199,8 @@ fn regex_escape(s: &str) -> String {
     }).collect()
 }
 
-fn make_token(user: &UserForToken, secret: &str, ttl_secs: u64) -> Result<String, String> {
-    issue_user_token(
+fn make_token(user: &UserForToken, auth: &AuthContext, ttl_secs: u64) -> Result<String, String> {
+    auth.issue_user_token(
         UserTokenParams {
             sub:          &user.id.to_hex(),
             nickname:     user.nickname.as_deref().unwrap_or(""),
@@ -214,9 +210,8 @@ fn make_token(user: &UserForToken, secret: &str, ttl_secs: u64) -> Result<String
             tier:         user.tier.as_deref().unwrap_or("regular"),
             tv:           user.token_version.unwrap_or(0).max(0) as u32,
             account_type: &user.account_type,
-            ttl_secs:     Some(ttl_secs),
+            ttl_secs,
         },
-        secret,
     )
     .map_err(|e| e.to_string())
 }
@@ -1289,7 +1284,7 @@ async fn admin_patch_user(
     // When admin patches their own account issue a fresh JWT so their session isn't immediately invalidated.
     if claims.sub == id {
         let ttl = *state.user_jwt_ttl_secs.read().unwrap();
-        if let Ok(token) = make_token(&result, &state.jwt_secret, ttl) {
+        if let Ok(token) = make_token(&result, &state.auth, ttl) {
             return Json(json!({ "ok": true, "tokenVersion": tv, "token": token })).into_response();
         }
     }
@@ -1825,7 +1820,7 @@ async fn users_me_password_finish(
     };
 
     let ttl = *state.user_jwt_ttl_secs.read().unwrap();
-    match make_token(&updated, &state.jwt_secret, ttl) {
+    match make_token(&updated, &state.auth, ttl) {
         Ok(token) => Json(json!({ "ok": true, "token": token })).into_response(),
         Err(e)    => { eprintln!("[users/me/password/finish] token: {e}"); pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.") }
     }
@@ -1864,9 +1859,8 @@ async fn main() {
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
 
     let state = AppState {
+        auth: AuthContext::new(&cfg.jwt_secret, &cfg.service_secret, db.clone()),
         db,
-        jwt_secret:         cfg.jwt_secret,
-        service_secret:     cfg.service_secret,
         opaque_setup,
         user_jwt_ttl_secs,
         pw_change:          Arc::new(Mutex::new(PwChangeState::default())),

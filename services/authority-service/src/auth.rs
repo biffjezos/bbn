@@ -13,7 +13,7 @@ use axum::{
     Router,
 };
 use base64::prelude::*;
-use common::auth::{issue_user_token, issue_guest_token, email_db_hash, ServiceToken, UserTokenParams};
+use bbn_auth::{email_db_hash, ServiceToken, UserTokenParams};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime};
 use opaque_ke::{
     ciphersuite::CipherSuite,
@@ -122,7 +122,7 @@ async fn auth_guest(
         eprintln!("[authority/guest] session upsert: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
     }
-    match issue_guest_token(&guest_id, &state.jwt_secret) {
+    match state.auth.issue_guest_token(&guest_id) {
         Ok(token) => Json(json!({ "token": token, "expiresIn": GUEST_TTL_MS })).into_response(),
         Err(e)    => { eprintln!("[authority/guest] jwt sign: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
     }
@@ -319,11 +319,11 @@ async fn auth_register_finish(
         }
     }
 
-    let token = match issue_user_token(UserTokenParams {
+    let token = match state.auth.issue_user_token(UserTokenParams {
         sub: &inserted_id, nickname: &nickname, sex: &sex, age: Some(age),
         role: "user", tier: "regular", tv: 0, account_type: "user",
-        ttl_secs: Some(*state.user_jwt_ttl_secs.read().unwrap()),
-    }, &state.jwt_secret) {
+        ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
+    }) {
         Ok(t)  => t,
         Err(e) => { eprintln!("[authority/register/finish] jwt: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     };
@@ -435,12 +435,12 @@ async fn auth_login_finish(
         }
     }
 
-    let token = match issue_user_token(UserTokenParams {
+    let token = match state.auth.issue_user_token(UserTokenParams {
         sub: &user.id.to_hex(), nickname: &user.nickname,
         sex: user.sex.as_deref().unwrap_or(""), age: user.age.map(|a| a.max(0) as u32),
         role: &role, tier: &tier, tv, account_type: &user.account_type,
-        ttl_secs: Some(*state.user_jwt_ttl_secs.read().unwrap()),
-    }, &state.jwt_secret) {
+        ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
+    }) {
         Ok(t)  => t,
         Err(e) => { eprintln!("[authority/login/finish] jwt: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     };

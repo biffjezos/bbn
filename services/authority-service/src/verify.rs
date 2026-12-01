@@ -19,7 +19,8 @@ use axum::{
     routing::post,
     Router,
 };
-use common::{auth::{decode_user_token, ServiceToken}, mongo::safe_object_id};
+use bbn_auth::ServiceToken;
+use common::mongo::safe_object_id;
 use mongodb::bson::doc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -58,7 +59,7 @@ pub async fn authority_verify(
     Json(body): Json<VerifyBody>,
 ) -> impl IntoResponse {
     // ── 1. Decode JWT ─────────────────────────────────────────────────────────
-    let claims = match decode_user_token(&body.token, &state.jwt_secret) {
+    let claims = match state.auth.decode_user_token(&body.token) {
         Ok(c)  => c,
         Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token invalid or expired.", "code": "TOKEN_INVALID" }))).into_response(),
     };

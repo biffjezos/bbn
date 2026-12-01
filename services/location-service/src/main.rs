@@ -23,10 +23,9 @@ use axum::{
     routing::{delete, get, post, put},
     Router,
 };
+use bbn_auth::{AuthContext, AuthedByGateway, ProfileFromToken, ServiceToken, ServiceTokenCache};
 use common::{
-    auth::{AuthedByGateway, JwtSecret, ProfileFromToken, ServiceSecret, ServiceToken},
     models::BlockDoc,
-    service_token::ServiceTokenCache,
 };
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -169,7 +168,7 @@ struct AppState {
     db:                  Database,
     store:               Arc<Store>,
     nearby_limit:        usize,
-    jwt_secret:          String,
+    auth: AuthContext,
     service_secret:      String,
     fav_service_url:     String,
     authority_service_url:   String,
@@ -181,11 +180,8 @@ struct AppState {
     admin_config:        LocationAdminConfig,
 }
 
-impl FromRef<AppState> for JwtSecret {
-    fn from_ref(state: &AppState) -> Self { JwtSecret(state.jwt_secret.clone()) }
-}
-impl FromRef<AppState> for ServiceSecret {
-    fn from_ref(state: &AppState) -> Self { ServiceSecret(state.service_secret.clone()) }
+impl FromRef<AppState> for AuthContext {
+    fn from_ref(state: &AppState) -> Self { state.auth.clone() }
 }
 impl FromRef<AppState> for Database {
     fn from_ref(state: &AppState) -> Self { state.db.clone() }
@@ -748,10 +744,10 @@ async fn main() {
     };
 
     let state = AppState {
+        auth: AuthContext::new(&cfg.jwt_secret, &cfg.service_secret, db.clone()),
         db,
         store,
         nearby_limit:        cfg.nearby_limit,
-        jwt_secret:          cfg.jwt_secret,
         service_secret:      cfg.service_secret,
         fav_service_url:     cfg.fav_service_url,
         authority_service_url:   cfg.authority_service_url,

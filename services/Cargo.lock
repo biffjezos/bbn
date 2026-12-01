@@ -110,6 +110,7 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64",
+ "bbn-auth",
  "common",
  "futures-util",
  "hex",
@@ -205,6 +206,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bbn-auth"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hex",
+ "hmac",
+ "hmmly-auth-axum",
+ "hmmly-auth-core",
+ "jsonwebtoken",
+ "mongodb",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -245,6 +264,7 @@ name = "blocks-service"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bbn-auth",
  "common",
  "futures-util",
  "mongodb",
@@ -364,14 +384,9 @@ name = "common"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "axum",
- "hex",
- "hmac",
- "jsonwebtoken",
  "mongodb",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
 ]
 
@@ -788,6 +803,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "bbn-auth",
  "common",
  "futures-util",
  "mongodb",
@@ -929,6 +945,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "bbn-auth",
  "common",
  "futures-util",
  "reqwest",
@@ -1145,6 +1162,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest",
+]
+
+[[package]]
+name = "hmmly-auth-axum"
+version = "0.1.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?rev=ae685ff2cbebfd743ac5088c3e97b460fdbb9b38#ae685ff2cbebfd743ac5088c3e97b460fdbb9b38"
+dependencies = [
+ "axum",
+ "hmmly-auth-core",
+ "serde",
+]
+
+[[package]]
+name = "hmmly-auth-core"
+version = "0.1.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?rev=ae685ff2cbebfd743ac5088c3e97b460fdbb9b38#ae685ff2cbebfd743ac5088c3e97b460fdbb9b38"
+dependencies = [
+ "jsonwebtoken",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1562,6 +1599,7 @@ name = "location-service"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bbn-auth",
  "common",
  "futures-util",
  "mongodb",
@@ -1673,6 +1711,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "bbn-auth",
  "common",
  "futures-util",
  "mongodb",
@@ -3408,6 +3447,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "bbn-auth",
  "common",
  "futures-util",
  "hex",

@@ -32,7 +32,7 @@ use axum::{
     routing::{delete, get, patch, post, put},
     Router,
 };
-use common::service_token::ServiceTokenCache;
+use bbn_auth::ServiceTokenCache;
 use rate::{live_lim, HealthCache, LiveLimiter, SendBuckets};
 use reqwest::Url;
 use serde_json::json;
