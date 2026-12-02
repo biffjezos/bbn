@@ -2,10 +2,12 @@
 
 **Updated:** 2026-12-02 · **Branch:** `claude/vigilant-bardeen-bqaly9` · `dev` has everything up to PR #129. **PR #130 (hardening steps 1-8) is OPEN, waiting for the owner to merge**; the owner deploys (Railway builds `dev` automatically). https://boom.up.railway.app
 
+**Owner (2026-12-02): "I'll merge after steps 9-10 are committed, pushed and PR has been created."** So steps 9 AND 10 are to be done now, one commit each (step 10 in sub-steps, commit per sub-step), pushed to this branch; they join the already open PR #130, whose description I update at the end (add steps 9-10, the cookie-session behaviour changes, the test plan). Step 10 has open design points (CSRF approach, WebSocket auth rewrite, `/api/session`): settle them with the owner at the start of step 10. Context was ~815k of 1M tokens when this was written: the owner is asked to `/compact` first; after the compaction read the doc, `git status`, `git log -5`, then start step 9.
+
 ## Next work (read `docs/hardening-next-steps.md` FIRST: status table, rollout plan, full briefs for steps 9 and 10)
 1. After PR #130 is merged AND deployed: Railway rollout of steps 2, 3, 4 (new key variables), gradual, ONE step at a time with the owner's OK, `railway.ts` kept in step. Order and commands: that doc section 2 and `docs/deploy/railway.md`.
 2. Step 9: `Retry-After` on the gateway's 429 answers (brief and file list in the doc, section 3). Owner said: do it after step 8, no objection yet to start.
-3. Step 10: cookie-only session with an HttpOnly cookie (doc section 4): large redesign, **postponed, do not start without the owner's go**.
+3. Step 10: cookie-only session with an HttpOnly cookie (doc section 4): large redesign; owner's go given 2026-12-02 (see above), after step 9.
 4. Audit leftovers (code issues only): `cargo audit`, location-service privacy rules, venue ownership checks, account-delete cleanup, CORS settings, rate-limit values, PII in logs, CodeQL alerts (`.claude/codeql-alerts.md` is from 2026-11-25). Whether services are unreachable from outside Railway is unverified.
 5. Before public testers: privacy policy, Impressum, terms, 18+ notice, abuse/reporting. Reddit promotion is postponed. Auth library: `hmmly-auth` two-key support for seamless service-key rotation was NOT requested (a rotation causes a short 401 window).
 

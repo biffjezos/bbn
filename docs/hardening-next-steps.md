@@ -18,7 +18,7 @@ Review status wording stays everywhere: the crypto code was reviewed by AI agent
 | 7 | No inline styles (`style-src 'self'`, `ui/styles/utilities.css`) | code in PR #130 |
 | 8 | `SELF_PROMOTION_GUARD` on by default, strict parsing, last admin cannot delete the account | code in PR #130 |
 | 9 | `Retry-After` on the gateway's 429 answers | **open, section 3** |
-| 10 | Cookie-only session (token only in an HttpOnly cookie) | **open, postponed redesign, section 4** |
+| 10 | Cookie-only session (token only in an HttpOnly cookie) | **open, go given 2026-12-02, section 4** |
 
 ## 2. Railway rollout of steps 2-4 (after PR #130 is merged AND deployed; owner said: rollout when steps 1-8 are done)
 
@@ -52,7 +52,7 @@ Plan (one commit):
 4. Tests: HTTP-level test that a limited response carries a numeric `Retry-After >= 1`; unit tests above; a Playwright test (`scripts/browser-tests/`) that stubs a 429 with `Retry-After: 3` for the guest call and checks the retry waits about 3 s (and 2 s default without the header).
 Pitfalls: refused requests must stay uncounted (library behaviour, do not change); keep the fail-closed rule; do not add `style=` attributes (guard test) and use `d-none`/`classList` for show/hide; JS-built HTML needs defined `u-*` classes.
 
-## 4. Step 10: cookie-only session (large redesign, owner postponed; do NOT start without the owner's go)
+## 4. Step 10: cookie-only session (large redesign; owner gave the go on 2026-12-02 by planning to merge after steps 9-10; settle the open design points with the owner first)
 
 Why: making `bbn_tok` HttpOnly alone gains nothing, because the same token sits in `sessionStorage` and in JavaScript. Real protection against a script injected into the page needs the token to exist only in an HttpOnly cookie. The CSP (enforced, no inline script/style) is the current mitigation.
 
