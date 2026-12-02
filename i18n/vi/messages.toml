@@ -433,7 +433,6 @@ admin.load_managers_failed.option         = "Không tải được danh sách qu
 admin.tier_empty.error                    = "Hạng không được để trống."
 admin.user_not_found.error                = "Không tìm thấy người dùng."
 admin.no_changes.status                   = "Không có thay đổi."
-admin.saved_session_refreshed.status      = "Đã lưu. Phiên đã được làm mới."
 admin.saved_token_invalidated.status      = "Đã lưu. Token của người dùng đã bị vô hiệu hóa — họ sẽ phải đăng nhập lại ở yêu cầu tiếp theo."
 admin.signout_user.button           = "Đăng xuất người dùng"
 admin.signout_user.confirm          = "Đăng xuất người dùng này trên mọi thiết bị?"

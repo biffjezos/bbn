@@ -433,7 +433,6 @@ admin.load_managers_failed.option         = "โหลดรายชื่อ�
 admin.tier_empty.error                    = "ระดับต้องไม่ว่าง"
 admin.user_not_found.error                = "ไม่พบผู้ใช้"
 admin.no_changes.status                   = "ไม่มีการเปลี่ยนแปลง"
-admin.saved_session_refreshed.status      = "บันทึกแล้ว รีเฟรชเซสชันแล้ว"
 admin.saved_token_invalidated.status      = "บันทึกแล้ว โทเคนของผู้ใช้ถูกยกเลิก — เขาจะต้องเข้าสู่ระบบใหม่ในคำขอครั้งถัดไป"
 admin.signout_user.button           = "ให้ผู้ใช้ออกจากระบบ"
 admin.signout_user.confirm          = "ให้ผู้ใช้นี้ออกจากระบบในทุกอุปกรณ์ไหม?"

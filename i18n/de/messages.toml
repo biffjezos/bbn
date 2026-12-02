@@ -433,7 +433,6 @@ admin.load_managers_failed.option         = "Manager konnten nicht geladen werde
 admin.tier_empty.error                    = "Die Stufe darf nicht leer sein."
 admin.user_not_found.error                = "Nutzer nicht gefunden."
 admin.no_changes.status                   = "Keine Änderungen."
-admin.saved_session_refreshed.status      = "Gespeichert. Sitzung aktualisiert."
 admin.saved_token_invalidated.status      = "Gespeichert. Token des Nutzers ungültig gemacht — die Person meldet sich bei der nächsten Anfrage neu an."
 admin.signout_user.button           = "Nutzer abmelden"
 admin.signout_user.confirm          = "Diesen Nutzer auf allen Geräten abmelden?"
