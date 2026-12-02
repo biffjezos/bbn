@@ -573,7 +573,7 @@ password.not_accepted.error = "This password is not accepted. Please choose a di
 # ── identity verification (live human check before registration) ──
 verify.title.heading           = "Verify identity"
 verify.close.aria              = "Close"
-verify.privacy.text            = "We use your camera only to check that a live person is present. The footage is processed in memory by the verification service and discarded immediately. Nothing is stored and no one can view it. The camera is only accessed after you click Start."
+verify.privacy.text            = "We use your camera only to check that a live person is present. The footage is sent encrypted to our verification service, checked in memory and discarded immediately. The service has to see the footage to check it; it never stores it. At the end one headshot is taken: it is stored encrypted with a key only you can use, so nobody else, including us, can open it, and it is deleted when you delete your account. The encryption has been reviewed by AI agents only, not by a human cryptographer. The camera is only accessed after you click Start."
 verify.pose.heading            = "Your pose"
 verify.start.button            = "Start"
 verify.close.button            = "Close"

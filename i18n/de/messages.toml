@@ -573,7 +573,7 @@ password.not_accepted.error = "Dieses Passwort wird nicht akzeptiert. Bitte wäh
 # ── identity verification (live human check before registration) ──
 verify.title.heading           = "Identität prüfen"
 verify.close.aria              = "Schließen"
-verify.privacy.text            = "Wir nutzen deine Kamera nur, um zu prüfen, dass eine echte Person anwesend ist. Die Aufnahme wird vom Prüfdienst im Arbeitsspeicher verarbeitet und sofort verworfen. Nichts wird gespeichert und niemand kann sie sehen. Auf die Kamera wird erst zugegriffen, nachdem du auf Start klickst."
+verify.privacy.text            = "Wir nutzen Ihre Kamera nur, um zu prüfen, dass eine lebende Person anwesend ist. Die Aufnahmen werden verschlüsselt an unseren Prüfdienst gesendet, im Arbeitsspeicher geprüft und sofort verworfen. Der Dienst muss die Aufnahmen sehen, um sie zu prüfen; er speichert sie nie. Am Ende wird ein Porträtfoto aufgenommen: Es wird mit einem Schlüssel verschlüsselt gespeichert, den nur Sie nutzen können, sodass niemand sonst, auch wir nicht, es öffnen kann; es wird gelöscht, wenn Sie Ihr Konto löschen. Die Verschlüsselung wurde nur von KI-Agenten geprüft, nicht von einem menschlichen Kryptografen. Auf die Kamera wird erst zugegriffen, nachdem Sie auf Start geklickt haben."
 verify.pose.heading            = "Deine Pose"
 verify.start.button            = "Start"
 verify.close.button            = "Schließen"

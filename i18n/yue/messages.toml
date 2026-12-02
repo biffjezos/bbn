@@ -574,7 +574,7 @@ password.not_accepted.error = "呢個密碼唔接受，請揀另一個。"
 # ── identity verification (live human check before registration) ──
 verify.title.heading           = "驗證身份"
 verify.close.aria              = "關閉"
-verify.privacy.text            = "我哋只會用你嘅相機嚟確認有真人喺度。驗證服務會喺記憶體入面處理影像，然後即刻丟棄。冇任何嘢會被儲存，亦冇人睇得到。㩒咗「開始」之後先會使用相機。"
+verify.privacy.text            = "我哋淨係用你部相機嚟確認有真人喺度。影像會加密後傳送到我哋嘅驗證服務，喺記憶體入面檢查，之後即刻丟棄。服務要睇到影像先可以檢查，但絕對唔會儲存。最後會影一張相：相會用只有你先用得到嘅密鑰加密儲存，所以其他人（包括我哋）都開唔到，而且你刪除帳戶時會一齊刪除。加密只係由 AI 代理審查過，冇經過人類密碼學專家審查。你㩒咗開始之後，先會用相機。"
 verify.pose.heading            = "你嘅姿勢"
 verify.start.button            = "開始"
 verify.close.button            = "關閉"

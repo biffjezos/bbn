@@ -573,7 +573,7 @@ password.not_accepted.error = "Mật khẩu này không được chấp nhận. 
 # ── identity verification (live human check before registration) ──
 verify.title.heading           = "Xác minh danh tính"
 verify.close.aria              = "Đóng"
-verify.privacy.text            = "Chúng tôi chỉ dùng camera của bạn để kiểm tra có người thật đang hiện diện. Dịch vụ xác minh xử lý hình ảnh trong bộ nhớ và xóa ngay lập tức. Không có gì được lưu và không ai có thể xem. Camera chỉ được truy cập sau khi bạn nhấn Bắt đầu."
+verify.privacy.text            = "Chúng tôi chỉ dùng camera để kiểm tra có người thật đang hiện diện. Hình ảnh được gửi mã hóa đến dịch vụ xác minh của chúng tôi, được kiểm tra trong bộ nhớ và bị loại bỏ ngay. Dịch vụ phải xem hình ảnh để kiểm tra nhưng không bao giờ lưu trữ. Cuối cùng một ảnh chân dung được chụp: ảnh được lưu mã hóa bằng khóa chỉ bạn dùng được, nên không ai khác, kể cả chúng tôi, có thể mở được, và sẽ bị xóa khi bạn xóa tài khoản. Việc mã hóa chỉ được các tác nhân AI xem xét, không phải chuyên gia mật mã là con người. Camera chỉ được truy cập sau khi bạn nhấn Bắt đầu."
 verify.pose.heading            = "Tư thế của bạn"
 verify.start.button            = "Bắt đầu"
 verify.close.button            = "Đóng"
