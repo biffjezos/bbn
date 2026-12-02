@@ -1,0 +1,39 @@
+<!-- ============================================================
+     MODAL — Verify identity (live human check)
+     Opened from the registration form; closing it returns there.
+     ============================================================ -->
+<div class="modal fade" id="verifyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered u-mw-440px">
+    <div class="modal-content">
+
+      <div class="modal-header border-0 pb-0">
+        <h5 class="modal-title">{{ t(key="verify.title.heading") }}</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="{{ t(key='verify.close.aria') }}"></button>
+      </div>
+
+      <div class="modal-body pt-2">
+        <div class="alert alert-secondary small mb-3" role="note">
+          {{ t(key="verify.privacy.text") }}
+        </div>
+
+        <h6 class="mb-2">{{ t(key="verify.pose.heading") }}</h6>
+        <p class="fs-5 mb-3" id="verifyPoseText"></p>
+
+        <div id="verifyStatus" class="text-muted-bb small mb-3" role="status"></div>
+
+        <div id="verifySuccess" class="alert alert-success d-none mb-3" role="alert">
+          <div class="mb-2">{{ t(key="verify.success.status") }}</div>
+          <button type="button" class="btn btn-success btn-sm" data-bs-dismiss="modal">{{ t(key="verify.close.button") }}</button>
+        </div>
+
+        <div class="d-flex gap-2" id="verifyActions">
+          <button type="button" class="btn btn-bbn-primary flex-grow-1" id="verifyStartBtn" disabled>
+            {{ t(key="verify.start.button") }}
+          </button>
+          <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">{{ t(key="verify.close.button") }}</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
