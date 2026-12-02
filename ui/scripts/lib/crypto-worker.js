@@ -116,12 +116,19 @@ function wipeSealKeys() {
 }
 
 // Derive the sealing key pair from the account key's PKCS#8 (only available while the key is created or unwrapped).
+// The headshot is an OPTIONAL feature: if the derivation fails for any reason the account still unlocks and messages
+// still work, there is simply no sealing key (sealing then refuses). It must never be able to block an unlock.
 function deriveSealKeys(pkcs8) {
   wipeSealKeys();
-  const d = derive_sealing_keypair(pkcs8, new TextEncoder().encode(HEADSHOT_LABEL));
-  _sealPrivate = new Uint8Array(d.privateKey);
-  _sealPublic  = new Uint8Array(d.publicKey);
-  try { wipe(d.privateKey); } catch { /* the copy that came out of wasm; best effort */ }
+  try {
+    const d = derive_sealing_keypair(pkcs8, new TextEncoder().encode(HEADSHOT_LABEL));
+    _sealPrivate = new Uint8Array(d.privateKey);
+    _sealPublic  = new Uint8Array(d.publicKey);
+    try { wipe(d.privateKey); } catch { /* the copy that came out of wasm; best effort */ }
+  } catch {
+    wipeSealKeys();
+    console.warn('[Crypto] headshot key not derived');   // no error object: it could carry key material
+  }
 }
 
 // The headshot is bound to the account: a sealed headshot of one account does not open for another.
