@@ -97,6 +97,11 @@ pub async fn admin_signout_user(State(s): State<AppState>, headers: HeaderMap, O
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
     admin_guard_then(&s, &headers, |id| proxy(&s, Method::POST, format!("{}/admin/users/{}/signout", s.user_url, uid), auth_hdr(&headers), Some(Bytes::from_static(b"{}")), Some(id))).await
 }
+/// `GET /api/auth/status`: public, the state of the app (open, closed, setup, lockdown) for the page.
+pub async fn auth_status(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
+    proxy(&s, Method::GET, format!("{}/auth/status", s.authority_url), String::new(), None, None).await
+}
 /// `GET /api/auth/session`: the verified (signature, expiry, token version, revocation) non-secret claims of the
 /// bearer token. The public server uses it for `/api/session`.
 pub async fn auth_session(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {

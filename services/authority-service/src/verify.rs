@@ -63,6 +63,18 @@ pub async fn authority_verify(
         Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token invalid or expired.", "code": "TOKEN_INVALID" }))).into_response(),
     };
 
+    // ── 1a. is the app open for this token? (gate.rs) and was the token issued before the sessions were voided ───
+    let view = match state.gate.view(&state.db).await {
+        Ok(v) => v,
+        Err(e) => { eprintln!("[authority/verify] gate: {e}"); return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" }))).into_response(); }
+    };
+    if !view.mode.allows_token_of(&claims.role) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The app is closed.", "code": "APP_CLOSED" }))).into_response();
+    }
+    if i64::try_from(claims.iat).unwrap_or(i64::MAX) < view.not_before {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response();
+    }
+
     // ── 1b. revoked (logged-out) token ────────────────────────────────────────
     match state.auth.check_not_revoked(&claims).await {
         Ok(()) => {}

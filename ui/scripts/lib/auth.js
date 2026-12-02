@@ -167,7 +167,8 @@ export const Auth = (() => {
                 }
                 console.warn('[Auth] Guest token failed', err);
                 if (err.status === 429) Auth.onRateLimited?.(err.retryAfter);
-                Auth.onGuestExpired?.();
+                // A closed app is announced by the closed notice, not by the "guest session ended" screen.
+                if (err.data?.code !== 'APP_CLOSED') Auth.onGuestExpired?.();
             }
         },
 

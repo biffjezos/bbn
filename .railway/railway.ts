@@ -78,8 +78,8 @@ export default defineRailway(() => {
     USER_TOKEN_SIGNING_KEY,
     EMAIL_PEPPER,
     OPAQUE_SERVER_SETUP,
-    // optional, no default: ObjectId of a user to promote to admin on startup.
-    // Add `ADMIN_BOOTSTRAP_USER_ID: "<id>"` here (then remove it again).
+    // optional, no default: ADMIN_SETUP_CODE (>= 16 characters) for the first admin (see docs/deploy/railway.md, "First
+    // admin"). It is a secret: set it with `railway variable set --stdin`, never write it here, and remove it again.
   });
 
   const users = svc("users", {

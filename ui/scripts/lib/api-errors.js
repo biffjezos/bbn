@@ -13,6 +13,9 @@ import { t } from './i18n.js';
 
 const BY_CODE = {
   REGISTRATION_CLOSED:      () => t('errors.registration_closed.error'),
+  APP_CLOSED:               () => t('errors.app_closed.error'),
+  SETUP_CODE_INVALID:       () => t('errors.setup_code_invalid.error'),
+  SETUP_LOCKED:             () => t('errors.setup_locked.error'),
   INVALID_CURRENT_PASSWORD: () => t('auth.current_password_wrong.error'),
   TOKEN_REVOKED:            () => t('errors.session_expired.error'),
   TOKEN_INVALID:            () => t('errors.session_expired.error'),
