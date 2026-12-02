@@ -173,7 +173,7 @@ fn self_change_forbidden(guard: bool, actor: &str, target: &str) -> bool {
 /// The last admin cannot delete their own account: without any admin, registration stays closed (the first-admin
 /// gate) and nobody could manage tiers, roles or settings. Another admin has to exist first.
 fn may_delete_account(role: &str, admin_count: u64) -> bool {
-    role != "admin" || admin_count > 1
+    !bbn_auth::roles::is_admin(role) || admin_count > 1
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
@@ -361,8 +361,8 @@ async fn delete_me(
     };
     let id = &claims.sub;
 
-    if claims.role == "admin" {
-        let admins = match state.db.collection::<Document>("users").count_documents(doc! { "role": "admin" }).await {
+    if bbn_auth::roles::is_admin(&claims.role) {
+        let admins = match state.db.collection::<Document>("users").count_documents(doc! { "role": bbn_auth::roles::ADMIN }).await {
             Ok(n)  => n,
             Err(e) => { eprintln!("[users/me DELETE] admin count: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
         };
@@ -372,7 +372,7 @@ async fn delete_me(
     }
 
     // If this is a venue manager, cascade-delete all linked venues first.
-    if claims.role == "venue_manager" {
+    if bbn_auth::roles::is_venue_manager(&claims.role) {
         #[derive(Deserialize)]
         struct VenueIdDoc { #[serde(rename = "_id")] id: mongodb::bson::oid::ObjectId }
         let venue_ids: Vec<String> = match state.db
@@ -530,7 +530,8 @@ async fn get_profile(
     };
 
     // Block check — registered viewers only (guests cannot block or be blocked)
-    if matches!(claims.role.as_str(), "user" | "venue_manager" | "api-user") {
+    // registered viewers except admins (as before: an admin sees profiles regardless of blocks)
+    if bbn_auth::roles::is_registered(&claims.role) && !bbn_auth::roles::is_admin(&claims.role) {
         let viewer_id = &claims.sub;
         let target_id = &user_id;
         let block = match state.db.collection::<Document>("blocks")
@@ -771,7 +772,7 @@ async fn admin_get_users(
     State(state): State<AppState>,
     Query(q): Query<AdminSearchQuery>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
@@ -849,7 +850,7 @@ async fn admin_get_users(
             "age":          u.age,
             "sex":          u.sex.as_deref(),
             "tier":         u.tier.as_deref().unwrap_or("regular"),
-            "role":         u.role.as_deref().unwrap_or("user"),
+            "role":         u.role.as_deref().unwrap_or(bbn_auth::roles::USER),
             "tokenVersion": u.token_version.unwrap_or(0),
             "accountType":  u.account_type,
             "managerId":    u.manager_id.as_deref(),
@@ -868,7 +869,7 @@ async fn admin_get_config(
     AuthToken(claims): AuthToken,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
     Json(json!({ "selfPromotionGuard": state.self_promotion_guard })).into_response()
@@ -978,7 +979,7 @@ async fn admin_get_settings(
     AuthToken(claims): AuthToken,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
     let cursor = state.db.collection::<AdminSettingDoc>("meta_settings")
@@ -1006,7 +1007,7 @@ async fn admin_put_setting(
     Path(key): Path<String>,
     Json(body): Json<SettingValueBody>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
     if body.value < 0 {
@@ -1083,7 +1084,7 @@ async fn admin_patch_tier(
     Path(id): Path<String>,
     Json(body): Json<TierBody>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
@@ -1141,7 +1142,7 @@ async fn admin_patch_role(
     Path(id): Path<String>,
     Json(body): Json<RoleBody>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
@@ -1155,7 +1156,7 @@ async fn admin_patch_role(
     };
 
     let role = match body.role.as_deref() {
-        Some("user") | Some("admin") | Some("venue_manager") | Some("api-user") => body.role.unwrap(),
+        Some(r) if bbn_auth::roles::is_assignable(r) => body.role.unwrap(),
         _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
     };
 
@@ -1202,7 +1203,7 @@ async fn signout_all_me(_svc: ServiceToken, RequireRegistered(claims): RequireRe
 }
 
 async fn admin_signout_user(_svc: ServiceToken, AuthToken(claims): AuthToken, State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
     let Some(oid) = safe_object_id(&id) else {
@@ -1228,7 +1229,7 @@ async fn admin_patch_user(
     Path(id): Path<String>,
     Json(body): Json<AdminPatchBody>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
     if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
@@ -1249,7 +1250,7 @@ async fn admin_patch_user(
     }
     if let Some(ref role) = body.role {
         match role.as_str() {
-            "user" | "admin" | "venue_manager" | "api-user" => { set_doc.insert("role", role.as_str()); }
+            r if bbn_auth::roles::is_assignable(r) => { set_doc.insert("role", role.as_str()); }
             _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
         }
     }
@@ -1308,7 +1309,7 @@ async fn admin_patch_venue_manager(
     Path(venue_id): Path<String>,
     Json(body): Json<ReassignManagerBody>,
 ) -> impl IntoResponse {
-    if claims.role != "admin" {
+    if !bbn_auth::roles::is_admin(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
@@ -1337,7 +1338,7 @@ async fn admin_patch_venue_manager(
         Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "New manager account not found." }))).into_response(),
         Err(e)      => { eprintln!("[admin/venues PATCH manager] manager lookup: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     };
-    if manager_doc.role.as_deref() != Some("venue_manager") {
+    if !manager_doc.role.as_deref().is_some_and(bbn_auth::roles::is_venue_manager) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Target account does not have the venue_manager role." }))).into_response();
     }
 
@@ -1411,7 +1412,7 @@ async fn get_manager_venues(
     RequireRegistered(claims): RequireRegistered,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if claims.role != "venue_manager" {
+    if !bbn_auth::roles::is_venue_manager(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Venue manager role required." }))).into_response();
     }
 
@@ -1448,7 +1449,7 @@ async fn post_manager_venues(
     State(state): State<AppState>,
     Json(body): Json<VenueCreateBody>,
 ) -> impl IntoResponse {
-    if claims.role != "venue_manager" {
+    if !bbn_auth::roles::is_venue_manager(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Venue manager role required." }))).into_response();
     }
 
@@ -1511,7 +1512,7 @@ async fn put_manager_venue(
     Path(venue_id): Path<String>,
     Json(body): Json<VenueUpdateBody>,
 ) -> impl IntoResponse {
-    if claims.role != "venue_manager" {
+    if !bbn_auth::roles::is_venue_manager(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Venue manager role required." }))).into_response();
     }
 
@@ -1561,7 +1562,7 @@ async fn delete_manager_venue(
     State(state): State<AppState>,
     Path(venue_id): Path<String>,
 ) -> impl IntoResponse {
-    if claims.role != "venue_manager" {
+    if !bbn_auth::roles::is_venue_manager(&claims.role) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Venue manager role required." }))).into_response();
     }
 

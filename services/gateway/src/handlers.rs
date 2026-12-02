@@ -284,7 +284,7 @@ where
     Fut: std::future::Future<Output = axum::response::Response>,
 {
     let id = match authority_guard(s, headers, None).await { Ok(id) => id, Err(e) => return e };
-    if let Some(e) = role_guard(&id, "admin") { return e; }
+    if let Some(e) = role_guard(&id, bbn_auth::roles::ADMIN) { return e; }
     f(id).await
 }
 
@@ -366,7 +366,7 @@ where
     Fut: std::future::Future<Output = axum::response::Response>,
 {
     let id = match authority_guard(s, headers, None).await { Ok(id) => id, Err(e) => return e };
-    if let Some(e) = role_guard(&id, "venue_manager") { return e; }
+    if let Some(e) = role_guard(&id, bbn_auth::roles::VENUE_MANAGER) { return e; }
     f(id).await
 }
 

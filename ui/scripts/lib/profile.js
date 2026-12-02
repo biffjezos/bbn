@@ -204,7 +204,7 @@ async function renderMyProfile() {
     }
   });
 
-  if (getJwtRole() === 'venue_manager') {
+  if (Auth.isVenueManager()) {
     renderManagerVenueSection(wrap);
   }
 

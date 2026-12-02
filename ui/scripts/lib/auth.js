@@ -69,7 +69,7 @@ export const Auth = (() => {
     async function loadClaims() {
         try {
             const s = await Api.session();
-            _claims = s?.authenticated ? { userId: s.userId, role: s.role, tier: s.tier || 'guest', accountType: s.accountType } : null;
+            _claims = s?.authenticated ? { userId: s.userId, role: s.role, tier: s.tier || 'guest', accountType: s.accountType, registered: !!s.registered, admin: !!s.admin, venueManager: !!s.venueManager } : null;
         } catch { _claims = null; }
         // The tracked people ("compass") belong to the account: tell the map and favourites which account is active.
         window.dispatchEvent(new CustomEvent('bbn:meet-changed'));
@@ -118,7 +118,7 @@ export const Auth = (() => {
         async init() {
             sessionStorage.removeItem(LEGACY_TOKEN_KEY);
             const claims = await loadClaims();
-            if (claims && ['user', 'admin', 'venue_manager', 'api-user'].includes(claims.role)) {
+            if (claims?.registered) {
                 _nickname = sessionStorage.getItem(STORAGE_NICK_KEY);
                 _sex = sessionStorage.getItem(STORAGE_SEX_KEY);
                 _isUser = true;
@@ -261,6 +261,9 @@ export const Auth = (() => {
 
         getTier: () => _claims?.tier || 'guest',
         getRole: () => _claims?.role ?? null,
+        // What the role means comes from the server (/api/session): the page does not list role names.
+        isAdmin: () => !!_claims?.admin,
+        isVenueManager: () => !!_claims?.venueManager,
         getMyId: () => _claims?.userId ?? null,
         getAccountType: () => _claims?.accountType ?? null,
         // A session exists (guest or registered); the token itself is not available to scripts.

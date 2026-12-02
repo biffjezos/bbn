@@ -381,7 +381,7 @@ async fn put_location(
     }
 
     let user_id  = &identity.sub;
-    let is_user  = matches!(identity.role.as_str(), "user" | "admin" | "api-user");
+    let is_user  = bbn_auth::roles::is_individual(&identity.role);
     let accuracy = if body.accuracy.as_deref() == Some("ip") { "ip" } else { "gps" };
 
     // Display profile: read from the account (tokens carry no personal data). Guests have none.
@@ -451,7 +451,7 @@ async fn get_nearby(
     // Block list (registered users only).
     let mut exclude_ids: HashSet<String> = HashSet::new();
     exclude_ids.insert(identity.sub.clone()); // never show yourself
-    if matches!(identity.role.as_str(), "user" | "admin" | "api-user") {
+    if bbn_auth::roles::is_individual(&identity.role) {
         let blocked = get_blocked_ids(&state.db, &state.block_cache, &identity.sub).await;
         exclude_ids.extend(blocked);
     }
@@ -516,7 +516,7 @@ async fn get_nearby(
         }))
         .collect();
 
-    let blocked_for_venues = if matches!(identity.role.as_str(), "user" | "admin" | "api-user") {
+    let blocked_for_venues = if bbn_auth::roles::is_individual(&identity.role) {
         get_blocked_ids(&state.db, &state.block_cache, &identity.sub).await
     } else {
         HashSet::new()
@@ -549,7 +549,7 @@ async fn get_nearby(
 /// Fetch the caller's favourite user IDs from favourites-service.
 /// Returns an empty set on any error (graceful degradation).
 async fn fetch_favourite_ids(state: &AppState, sub: &str, role: &str) -> HashSet<String> {
-    if !matches!(role, "user" | "admin" | "api-user") {
+    if !bbn_auth::roles::is_individual(role) {
         return HashSet::new();
     }
     let svc_token = match state.svc_token_cache.get("location").await {

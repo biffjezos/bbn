@@ -93,10 +93,7 @@ pub fn check_auth(headers: &HeaderMap, decoder: &TokenDecoder) -> AuthContext {
 pub fn require_user(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthContext, Response> {
     let ctx = check_auth(headers, decoder);
     if ctx.is_logged_in
-        && matches!(
-            ctx.role.as_deref(),
-            Some("user") | Some("admin") | Some("venue_manager") | Some("api-user")
-        )
+        && ctx.role.as_deref().is_some_and(bbn_auth::roles::is_registered)
     {
         Ok(ctx)
     } else {
@@ -108,7 +105,7 @@ pub fn require_user(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthC
 /// Returns `Err(302 → /)` otherwise.
 pub fn require_admin(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthContext, Response> {
     let ctx = check_auth(headers, decoder);
-    if ctx.is_logged_in && ctx.role.as_deref() == Some("admin") {
+    if ctx.is_logged_in && ctx.role.as_deref().is_some_and(bbn_auth::roles::is_admin) {
         Ok(ctx)
     } else {
         Err(Redirect::to("/").into_response())
