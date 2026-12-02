@@ -16,6 +16,7 @@ mod guards;
 mod handlers;
 mod proxy;
 mod rate;
+mod segments;
 mod ws;
 
 use std::{

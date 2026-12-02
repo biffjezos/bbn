@@ -54,10 +54,11 @@ pub struct Radii {
 }
 
 pub async fn authority_verify(
-    _: ServiceToken,
+    svc: ServiceToken,
     State(state): State<AppState>,
     Json(body): Json<VerifyBody>,
 ) -> impl IntoResponse {
+    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
     // ── 1. Decode JWT ─────────────────────────────────────────────────────────
     let claims = match state.auth.decode_user_token(&body.token) {
         Ok(c)  => c,

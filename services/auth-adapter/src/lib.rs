@@ -372,6 +372,20 @@ where
 /// A valid `X-Service-Token` (service-to-service calls).
 pub struct ServiceToken(pub ServiceClaims);
 
+impl ServiceToken {
+    /// Internal endpoints name the services that may call them (the token's `sub` is the issuing service:
+    /// "gateway", "location", "messages", "favourites"). A valid token from any other service is refused, so the
+    /// gateway cannot be made to call an endpoint that is meant for another service, the way an admin route
+    /// refuses a caller whose verified role is not admin.
+    pub fn require_caller(&self, allowed: &[&str]) -> Result<(), ApiRejection> {
+        if allowed.iter().any(|a| *a == self.0.sub) {
+            Ok(())
+        } else {
+            Err(ApiRejection(AuthError::Denied("CALLER_NOT_ALLOWED")))
+        }
+    }
+}
+
 impl<S> FromRequestParts<S> for ServiceToken
 where
     AuthContext: FromRef<S>,

@@ -14,7 +14,7 @@
 # Same inputs give byte-identical files, whatever directory or machine builds them.
 #
 # Bump HMMLY_KEYS_REF together with ui/scripts/keys-client/VERSION and the integration code (it is the only
-# consumer):   HMMLY_KEYS_REF=v0.2.1 scripts/build-keys-wasm.sh
+# consumer):   HMMLY_KEYS_REF=v0.3.1 scripts/build-keys-wasm.sh
 #
 # Needs: git, rustup (the library pins its compiler in rust-toolchain.toml and installs it), curl, openssl,
 # and wasm-bindgen-cli at EXACTLY the version in the library's Cargo.lock (`cargo install wasm-bindgen-cli
@@ -22,7 +22,7 @@
 # ============================================================
 set -euo pipefail
 
-HMMLY_KEYS_REF="${HMMLY_KEYS_REF:-v0.2.0}"
+HMMLY_KEYS_REF="${HMMLY_KEYS_REF:-v0.3.0}"
 REPO="https://github.com/biffjezos/hmmly-keys"
 
 # binaryen release the library pins (scripts/toolchain.env). The SHA-256 was computed from the downloaded

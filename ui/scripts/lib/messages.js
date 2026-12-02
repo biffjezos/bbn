@@ -115,7 +115,7 @@ export async function decryptFrom(payload, senderId, recipientId) {
 
   try {
     const key = await getPublicKey(otherId);
-    return await window.BBNCrypto.decryptMessage(payload.cipher, key);
+    return await window.BBNCrypto.decryptMessage(payload.cipher, key, senderId, recipientId);
   } catch (err) {
     if (err?.code === 'KEY_BLOCKED') return t('messages.key_blocked.text');
     return t('messages.decryption_failed.text');
@@ -380,7 +380,7 @@ export function setupThreadUI() {
     }
     let payload;
     try {
-      const enc = await window.BBNCrypto.encryptMessage(text, await getPublicKey(uid));
+      const enc = await window.BBNCrypto.encryptMessage(text, await getPublicKey(uid), getMyId(), uid);
       payload = JSON.stringify({ cipher: enc });
     } catch (err) {
       showSendError(err?.code === 'KEY_BLOCKED' ? t('thread.key_blocked.error') : t('thread.encrypt_failed.error'));

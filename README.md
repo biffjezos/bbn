@@ -2,58 +2,51 @@
 
 Privacy-by-design location-based instant messaging.
 
+> **Review status of the security code.** The authentication library [`hmmly-auth`](https://github.com/biffjezos/hmmly-auth), the key library [`hmmly-keys`](https://github.com/biffjezos/hmmly-keys) and their use in this repository were designed, written and reviewed by AI agents only, with independent re-implementations of the test vectors. There has been **no independent human cryptographic review.** Do not rely on this app for anything where that matters.
+
 ---
 
 ## Features
 
-- **End-to-end encrypted messaging** — messages are encrypted client-side (ECDH P-256 + AES-GCM) before reaching the server. The server stores ciphertext only and cannot read any message content.
-- **Zero-knowledge key storage** — the user's ECDH private key is encrypted with a key derived from their password (PBKDF2, 200 000 iterations, SHA-256) before being stored on the server. The server holds the encrypted blob; decryption requires the user's password and never happens server-side.
-- **Hashed passwords** — bcrypt with per-user salt. Plain passwords are never stored or logged.
-- **Session lock** — the private key lives only in browser memory. It is wiped after 3 minutes of inactivity or 30 seconds of the tab being hidden. Re-entering the password re-derives the key without a full re-login.
-- **Short-lived data** — messages auto-delete after 4 hours; location data expires after 10 minutes of inactivity. Expiry is enforced in application queries as a primary safety net; MongoDB TTL indexes (created by each service at startup) provide background cleanup at the database level.
-- **Guest sessions** — any visitor gets an anonymous 15-minute JWT (UUID-identified, no account required) that allows seeing the map and nearby users.
-- **Registered sessions** — 7-day JWT. Email and password required. Unlocks messaging, favourites, and blocking.
-- **Tier-based access control** — `guest`, `regular`, `premium`, `developer`. Tiers define nearby and messaging radii. Tier definitions are stored in the database and manageable through the admin UI without redeployment.
-- **Block and report** — any user can block any other user with a mandatory reason (`spam`, `harassment`, `inappropriate_content`, `fake_profile`, `other`). Blocked users are filtered from nearby results, cannot send messages, and cannot view the blocker's profile.
-- **Favourites with range sync** — one-directional. The service tracks whether a favourited user is within messaging range and stores a `withinRange` flag on the favourite document; this flag is checked before messages can be sent. *(Planned: in-range notification when a favourite enters range — not yet implemented.)*
-- **In-app notifications** — new-favourite events delivered via a `notifications` collection polled by the frontend every 2 minutes.
-- **Admin UI** — user search, tier and role changes, tier CRUD. Accessible to `admin`-role accounts only.
-- **Admin bootstrap** — first admin account is promoted via a one-time `ADMIN_BOOTSTRAP_USER_ID` environment variable set at boot. Subsequent promotions go through the admin UI. Raw database edits to role or tier fields have no effect without a `tokenVersion` bump.
-- **Separate inter-service secret** — user JWTs and inter-service tokens are signed with independent secrets (`JWT_SECRET` and `SERVICE_SECRET`). A compromised user secret cannot be used to forge service requests.
-- **IP geolocation fallback** — if the browser denies location access, the frontend tries a shuffled list of free IP geolocation services and shows an "approximate location" indicator on the map pin.
+- **End-to-end encrypted messaging** — messages are encrypted in the browser (ECDH P-256 shared key + AES-GCM) before they reach the server. The server stores ciphertext only and cannot read message content. Each message is bound to its sender and recipient ids, so the server cannot relabel or reflect it. Messages carry no signatures and there is no forward secrecy (see the threat model in [`docs/key-protection.md`](docs/key-protection.md)).
+- **Passwords the server never sees** — registration, login and password change use the OPAQUE protocol (`hmmly-auth`): only protocol messages cross the network, never the password or a hash of it. A new password must meet `PASSWORD_MIN_LENGTH` (8–128, default 8), enforced in the browser and again by the library.
+- **Private key stored wrapped** — the user's ECDH private key is stored on the server only as one opaque `hw1:` blob (`hmmly-keys`): Argon2id of the password combined with the OPAQUE export key, AES-256-GCM, bound to the account id. A stolen database alone does not allow offline guessing. There is no recovery: a forgotten password means the old messages cannot be read again. Details: [`docs/key-protection.md`](docs/key-protection.md).
+- **Contacts' keys are pinned** — each contact's public key is remembered on the device. If the key of a contact ever changes, sending to and reading from that contact is blocked (a key never changes legitimately in this app; the server also refuses to change an account's public key once set). An optional safety number (fingerprint) lets two people compare their keys over another channel; the server setting `KEY_FINGERPRINT=on|off` (default on) controls that panel.
+- **Session lock** — the private key lives only in browser memory (in a worker). It is wiped after a period of inactivity or when the tab stays hidden; both timeouts are admin settings (defaults 15 min and 5 min). Entering the password again unlocks it.
+- **Short-lived data** — messages auto-delete after 4 hours (admin setting); location data expires after 10 minutes of inactivity (`LOCATION_TTL_SECS`). Expiry is enforced in application queries; MongoDB TTL indexes provide background cleanup.
+- **Guest sessions** — any visitor gets an anonymous 15-minute token (no account) that allows seeing the map and nearby users.
+- **Registered sessions** — email and password required (the email is stored only as a hash). Unlocks messaging, favourites and blocking. The token lifetime is an admin setting (default 24 h).
+- **Tier-based access control** — `guest`, `regular`, `premium`, `developer`. Tiers define nearby and messaging radii and are managed in the admin UI without redeployment.
+- **Block and report** — any user can block another with a mandatory reason. Blocked users are filtered from nearby results, cannot send messages and cannot view the blocker's profile.
+- **Favourites** — one-directional links. Messaging needs a mutual favourite pair who are within messaging range; the favourites service keeps a `withinRange` flag that the messages service checks before delivery.
+- **In-app notifications** — a notification when someone adds you as a favourite, polled by the browser every 2 minutes.
+- **Admin UI** — user search, tier and role changes, tier and feature CRUD, runtime settings (rate limits, lock timeouts, message lifetime, and more). Accessible to `admin` accounts only.
+- **Admin bootstrap and registration gate** — while no admin exists, only one account can register. That account is promoted with the one-time `ADMIN_BOOTSTRAP_USER_ID` environment variable; afterwards registration is open and further promotions go through the admin UI.
+- **IP geolocation fallback (admin setting, default on)** — if the browser gives no position, a third-party IP lookup (`ipwho.org`, `iplocate.io` or `api.ipapi.is`, one at a time in random order) can supply an approximate position. With the setting off, no third-party service is called and such users send no position.
+- **Five languages** — English, German, Thai, Vietnamese and Cantonese. The translations are TOML files in [`i18n/`](i18n/README.md); the German, Thai, Vietnamese and Cantonese texts need native-speaker review.
+- **Installable web app** — service worker with an offline shell; no third-party scripts or fonts (Bootstrap, icons and Leaflet are vendored in `ui/vendor`).
 
 ---
 
 ## Security & Encryption
 
-### Passwords
+### Passwords (OPAQUE)
 
-Stored as bcrypt hashes. Salt is generated per-user. The plain password is used only to verify at login time and is never persisted or forwarded.
+`hmmly-auth` implements OPAQUE (Ristretto255, 3DH, Argon2 key stretching). The browser runs the client side as WASM (`ui/scripts/opaque-client/`), the services run the server side. The server stores an OPAQUE record, not a password hash, and an attacker who steals it cannot test passwords offline without the server's secret (`OPAQUE_SERVER_SETUP`). Passwords are normalized to Unicode NFC once before they are used.
 
-### Crypto Keys
+### Message keys
 
-On registration the client generates an ECDH P-256 keypair. The public key is stored in plain on the server (needed by anyone who wants to send a message). The private key is encrypted before it leaves the browser:
+On registration the browser generates an ECDH P-256 key pair. The public key is stored in plain (senders need it). The private key is wrapped as described under Features and never leaves the browser unwrapped. The OPAQUE export key and the account id are kept in the crypto worker's memory for the session only. A password change re-wraps the key in the browser for the new password and stores it in the same request as the new OPAQUE record, so either both change or neither.
 
-1. A 256-bit AES-GCM key is derived from the user's password using PBKDF2 (SHA-256, 200 000 iterations, random 16-byte salt).
-2. The private key is encrypted with that AES key. Only the ciphertext, IV, and salt are sent to the server.
-3. To unlock E2EE after a page load or session lock, the user re-enters their password. The browser re-runs PBKDF2, decrypts the blob, and loads the key into memory. Nothing happens server-side.
+Both parties derive the same AES-GCM key from their own private key and the other's public key, so one stored ciphertext is readable by both. The server stores the envelope `{ cipher }` as a JSON string and checks only its shape.
 
-When a user changes their password, the frontend re-encrypts the private key blob under the new derived key before saving — existing messages remain readable.
+### Tokens and services
 
-### Messages
-
-Every message is encrypted on the client using the ECDH-derived shared secret before being sent. The sender derives the shared AES-GCM key from their private key and the recipient's public key; the recipient derives the same key from their private key and the sender's public key — a symmetric property of Diffie-Hellman. Both parties can therefore decrypt the same single ciphertext independently without a second copy being stored.
-
-The server receives and stores the ciphertext envelope `{ cipher, recipientId }` as a JSON string. It cannot reconstruct the shared secret because it never holds any private key. Messages are deleted automatically by MongoDB TTL index 4 hours after they are sent.
-
-### Authentication
-
-Two token types, signed separately:
-
-- **User/guest tokens** — HS256 JWTs signed with `JWT_SECRET`. Carry `sub`, `role`, `tier`, `tv` (tokenVersion). User tokens expire after 7 days; guest tokens after 15 minutes.
-- **Inter-service tokens** — short-lived HS256 JWTs signed with `SERVICE_SECRET`. Injected by the gateway on every proxied request via `X-Service-Token`. Each downstream service validates this header and rejects requests without it, so services are unreachable without going through the gateway.
-
-`tokenVersion` is a counter stored on the user document and baked into the JWT at issue time. On each login, registration, or admin role/tier change, `tokenVersion` is bumped. Services that handle registered users verify the `tv` claim against the database, which immediately invalidates all previously issued tokens for that user without a deny-list.
+- **User and guest tokens** — signed JWTs carrying `sub`, `role`, `tier`, `tv` (token version) and `account_type`. They are HS256-signed with `JWT_SECRET` today. Ed25519 signing is built in and stays off until the `USER_TOKEN_*` variables are set (see [`docs/deploy/railway.md`](docs/deploy/railway.md)).
+- **Token version** — `tv` is a counter on the user document, bumped on password change and on role or tier changes, which invalidates every older token of that user without a deny list.
+- **Service tokens** — short-lived HS256 tokens signed with `SERVICE_SECRET`, carrying the name of the issuing service. The gateway adds one to every call it forwards. Internal endpoints name the services that may call them (for example only `location` may post range syncs), and only `server` has a public address; the other services sit on Railway's private network.
+- **Gateway** — verifies the user token with the authority service, injects the verified identity as headers, validates every path parameter (24-hex ids and plain names only, so nothing can be redirected to another internal path), and rate-limits per client IP (`TRUSTED_PROXY_HOPS` says how many proxy entries to trust).
+- **Browser hardening** — Content-Security-Policy in enforce mode, security headers, no inline scripts or handlers, vendored assets. Violations are reported to `/csp-report` (directive and origin only).
 
 ---
 
@@ -61,61 +54,48 @@ Two token types, signed separately:
 
 ### Frontend
 
-- GitHub Pages (static hosting, auto-deployed from `dev` and `claude/**` branches)
-- Jekyll SSG with Thymeleaf-style templating
-- Bootstrap + custom CSS
-- Web Crypto API for all client-side cryptography
-- SharedWorker for private key isolation across tabs
+Vanilla JavaScript (ES modules), HTML and CSS served by the `server` service; no build step and no framework. Pages are rendered with Tera templates (`services/server/templates`) in the visitor's language. Web Crypto does the message encryption inside a module SharedWorker (a plain worker where shared workers do not exist). Two WASM clients from the libraries are committed in `ui/scripts/opaque-client/` and `ui/scripts/keys-client/`, built reproducibly from pinned release tags (`scripts/build-auth-wasm.sh` and `scripts/build-keys-wasm.sh`, each with `--verify`).
 
 ### Backend
 
-All services are written in Rust (Axum 0.8, Tokio, MongoDB driver 3). They are deployed as individual Railway services built from a shared Cargo workspace at `services/`.
+Rust (Axum 0.8, Tokio, MongoDB driver 3), a Cargo workspace in `services/`. Each service is a separate Railway service built from `services/Dockerfile.<name>`.
 
-#### gateway
+| Service | Role |
+|---|---|
+| `server` | The only public service. Renders pages, serves assets and translations, sets the security headers, proxies `/api/*` and `/ws/*` to the gateway. |
+| `gateway` | Entry point for API and WebSocket traffic: identity check, path validation, rate limits, routing to the services below. |
+| `authority-service` | Guest and user token issuing, OPAQUE register and login, token verification for the gateway, tier and feature definitions (with an admin CRUD), registration gate and admin bootstrap. |
+| `users-service` | Profiles, key storage (the public key is fixed once set), password change (new OPAQUE record and re-wrapped key in one update), account deletion, preferences, venue management, admin user management and runtime settings. |
+| `location-service` | Stores and expires positions, serves nearby queries filtered by tier radius and block list, tells the favourites service about position changes. |
+| `messages-service` | Stores and returns message ciphertext, enforces the lifetime, mutual-favourite and range rules and the block list. |
+| `favourites-service` | Favourite links, the `withinRange` flag, notifications. |
+| `blocks-service` | Block and unblock with a reason; the block list is read by the other services. |
 
-Entry point for all client traffic. Routes HTTP requests to downstream services, injects `X-Service-Token` on every proxied request, enforces per-IP rate limits (login, register, guest, general API), handles WebSocket connections for live location and messaging.
-
-#### auth-service
-
-Issues guest, user, and admin JWTs. Validates credentials via bcrypt. Handles admin bootstrap on first boot. All endpoints require a valid `X-Service-Token` from the gateway.
-
-#### users-service
-
-Profile CRUD, crypto key storage and retrieval, password changes (including re-keying the encrypted private key blob), account deletion, admin user management (tier and role changes with `tokenVersion` bump).
-
-#### location-service
-
-Stores and expires location documents, serves nearby-user queries filtered by tier radius and block list, exposes an internal per-user location endpoint used by messages-service and favourites-service.
-
-#### messages-service
-
-Stores and retrieves E2EE message ciphertext, enforces TTL (4 hours), validates sender/recipient are mutually within range (tier-dependent), checks the block list before delivery.
-
-#### favourites-service
-
-Manages one-directional favourite links, syncs range state (writes `withinRange` flag and fires a notification when a favourite comes into messaging range), delivers in-app notifications.
-
-#### blocks-service
-
-Block and unblock with mandatory reason enum. Blocked-user status is checked in location-service, messages-service, and users-service by reading the `blocks` collection directly.
-
-#### tiers-service
-
-DB-stored tier definitions with admin CRUD. Serves tier info and radius lookups to other services. In-memory cache (5-minute TTL) with static fallback if the collection is empty.
+Shared code: `services/common` and `services/auth-adapter` (`bbn-auth`, the only crate that depends on `hmmly-auth`; it keeps the extractors and error bodies the services use).
 
 ### Persistence
 
-MongoDB. Collections: `users`, `locations`, `messages`, `favourites`, `blocks`, `notifications`, `tiers`, `sessions`.
+MongoDB. Collections include `users`, `locations`, `messages`, `favourites`, `blocks`, `notifications`, `meta_settings`, plus the tier and feature collections.
+
+---
+
+## Deployment and configuration
+
+The whole Railway project (MongoDB and all services, variables included) is defined in [`.railway/railway.ts`](.railway/railway.ts) and described in [`docs/deploy/railway.md`](docs/deploy/railway.md), which also lists every environment variable. The `dev` branch deploys automatically; pull requests target `dev`. Checks run in `.github/workflows/checks.yml`.
+
+Variables worth knowing: `CSP_MODE` (`off`/`report`/`enforce`), `PASSWORD_MIN_LENGTH`, `KEY_FINGERPRINT`, `TRUSTED_PROXY_HOPS`, `ADMIN_BOOTSTRAP_USER_ID`, and the secrets `JWT_SECRET`, `SERVICE_SECRET`, `OPAQUE_SERVER_SETUP`, `EMAIL_PEPPER`. Keep an offline copy of `OPAQUE_SERVER_SETUP` if you care about existing accounts: it is part of every wrapped key, and losing it makes them unreadable.
+
+More documentation: [`docs/guide`](docs/guide/README.md) (user guide and technical reference), [`docs/key-protection.md`](docs/key-protection.md), [`i18n/README.md`](i18n/README.md).
 
 ---
 
 ## Live Demo
 
-The `dev` branch and all `claude/**` branches auto-deploy to [https://biffjezos.github.io/bbn](https://biffjezos.github.io/bbn). The backend services may not be running at the time of your visit — Railway hosting costs money.
+The app runs at [https://boom.up.railway.app](https://boom.up.railway.app). The services may not be running at the time of your visit — Railway hosting costs money.
 
 ## Donate
 
-Donate at [https://biffjezos.github.io/bbn/donate/](https://biffjezos.github.io/bbn/donate/) via Apple Pay, credit/debit card, or Revolut. Add a note if you want to be listed as a donor.
+Donate at [https://boom.up.railway.app/donate/](https://boom.up.railway.app/donate/) via Apple Pay, credit/debit card, or Revolut. Add a note if you want to be listed as a donor.
 
 ### Current monthly expenditure: **25,75€**
 

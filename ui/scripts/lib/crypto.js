@@ -123,12 +123,13 @@ const BBNCrypto = {
     return r.publicKeyB64;
   },
 
-  async encryptMessage(plaintext, theirPublicKeyB64) {
-    return send('encryptMessage', { plaintext, theirPublicKeyB64 });
+  // fromId / toId: the ids of the sender and the recipient (authenticated together with the message).
+  async encryptMessage(plaintext, theirPublicKeyB64, fromId, toId) {
+    return send('encryptMessage', { plaintext, theirPublicKeyB64, fromId, toId });
   },
 
-  async decryptMessage(payload, theirPublicKeyB64) {
-    const r = await send('decryptMessage', { payload, theirPublicKeyB64 });
+  async decryptMessage(payload, theirPublicKeyB64, fromId, toId) {
+    const r = await send('decryptMessage', { payload, theirPublicKeyB64, fromId, toId });
     return r.plaintext;
   }
 

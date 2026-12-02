@@ -113,7 +113,22 @@ function onPosition(pos, accurate) {
   }
 }
 
+// The admin setting `ip_location_fallback` (default on) decides whether the visitor's IP may be sent to a
+// third-party lookup service at all. When it is off, or cannot be read, no such service is called.
+async function ipFallbackAllowed() {
+  try {
+    const res = await fetch('/api/config/client', { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return false;
+    return (await res.json()).ipLocationFallback === true;
+  } catch { return false; }
+}
+
 async function tryIpFallback() {
+  if (!(await ipFallbackAllowed())) {
+    console.warn('[Geo] No browser location and the IP fallback is off: no position is sent.');
+    setStatus(t('map.unavailable.status'), 'off');
+    return;
+  }
   setStatus(t('map.locating.status'), 'locating');
   const services = [
     { url: 'https://ipwho.org/', lat: 'latitude', lon: 'longitude' },

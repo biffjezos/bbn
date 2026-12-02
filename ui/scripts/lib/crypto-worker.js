@@ -49,6 +49,27 @@ function exportKeyFromB64(b64) {
   return k;
 }
 
+// ── Message binding (additional data of the AES-GCM message encryption) ─────
+const MSG_VERSION = 1;
+const MSG_LABEL   = 'bbn-msg/v1';
+
+function lp(bytes) {
+  const out = new Uint8Array(4 + bytes.length);
+  new DataView(out.buffer).setUint32(0, bytes.length);
+  out.set(bytes, 4);
+  return out;
+}
+
+// lp(label) || lp(sender id) || lp(recipient id); both ids must be non-empty strings.
+function messageAad(fromId, toId) {
+  if (typeof fromId !== 'string' || typeof toId !== 'string' || !fromId || !toId) throw new Error('Missing message ids.');
+  const parts = [lp(enc.encode(MSG_LABEL)), lp(enc.encode(fromId)), lp(enc.encode(toId))];
+  const aad = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { aad.set(p, o); o += p.length; }
+  return aad;
+}
+
 function wipe(bytes) { try { bytes.fill(0); } catch { /* best effort */ } }
 
 // hmmly-keys throws plain strings (stable codes); WebCrypto throws Error objects.
@@ -184,21 +205,27 @@ const CMD = {
     return { publicKeyB64: await exportPublicKey(_publicKey) };
   },
 
-  async encryptMessage({ plaintext, theirPublicKeyB64 }) {
+  // Messages are bound to who sends them to whom: sender id, recipient id and a format label are authenticated
+  // as additional data, so the server cannot relabel a message (for example reflect your own message back to you
+  // as if the contact had sent it). `v: 1` is required on decryption, so stripping it is no way to a weaker format.
+  async encryptMessage({ plaintext, theirPublicKeyB64, fromId, toId }) {
     if (!_privateKey) throw new Error('No private key loaded.');
+    const aad       = messageAad(fromId, toId);
     const sharedKey = await deriveSharedKey(theirPublicKeyB64);
     const iv        = crypto.getRandomValues(new Uint8Array(12));
     const encrypted = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv }, sharedKey, enc.encode(plaintext)
+      { name: 'AES-GCM', iv, additionalData: aad }, sharedKey, enc.encode(plaintext)
     );
-    return { ivB64: buf2b64(iv.buffer), cipherB64: buf2b64(encrypted) };
+    return { v: MSG_VERSION, ivB64: buf2b64(iv.buffer), cipherB64: buf2b64(encrypted) };
   },
 
-  async decryptMessage({ payload, theirPublicKeyB64 }) {
+  async decryptMessage({ payload, theirPublicKeyB64, fromId, toId }) {
     if (!_privateKey) throw new Error('No private key loaded.');
+    if (!payload || payload.v !== MSG_VERSION) throw new Error('Unsupported message format.');
+    const aad       = messageAad(fromId, toId);
     const sharedKey = await deriveSharedKey(theirPublicKeyB64);
     const decrypted = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: new Uint8Array(b642buf(payload.ivB64)) },
+      { name: 'AES-GCM', iv: new Uint8Array(b642buf(payload.ivB64)), additionalData: aad },
       sharedKey,
       b642buf(payload.cipherB64)
     );
