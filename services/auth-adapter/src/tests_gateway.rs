@@ -162,6 +162,19 @@ async fn an_assertion_needs_a_service_token() {
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 }
 
+/// Only the gateway may bring an assertion: another trusted service holding a valid assertion is refused.
+#[tokio::test]
+async fn an_assertion_is_only_accepted_from_the_gateway() {
+    let keys = Keys::new();
+    let users = service(&keys, Role::USERS).await;
+    let token = gateway(&keys).issue(&identity("65f0000000000000000000a1", "user"), "users").unwrap();
+    let from = |name: &str| [("x-service-token", keys.service_token(name)), ("x-hmmly-assertion", token.clone())];
+    assert_eq!(call(&users, "/who", &from("gateway")).await.0, StatusCode::OK);
+    for other in ["location", "messages", "favourites"] {
+        assert_eq!(call(&users, "/who", &from(other)).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+}
+
 /// The plain `X-Auth-*` headers are gone for good: even with a valid service token they name nobody.
 #[tokio::test]
 async fn plain_headers_identify_nobody() {

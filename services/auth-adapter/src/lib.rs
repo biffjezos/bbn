@@ -270,6 +270,22 @@ impl AuthContext {
         })
     }
 
+    /// The stored token version of an account (`None` = no such account): the one implementation every check uses.
+    pub async fn stored_token_version(&self, account: &str) -> Result<Option<u32>, AuthError> {
+        self.versions.token_version(account).await
+    }
+
+    /// Is a registered account's token still current: its account exists and its version equals the stored one?
+    pub async fn check_token_version(&self, claims: &UserClaims) -> Result<(), AuthError> {
+        if !is_registered_role(&claims.role) {
+            return Ok(());
+        }
+        match self.stored_token_version(&claims.sub).await? {
+            Some(stored) if stored == claims.tv.unwrap_or(0) => Ok(()),
+            _ => Err(AuthError::TokenRevoked),
+        }
+    }
+
     /// The deny list of revoked tokens (the authority creates its index and writes to it).
     pub fn revocations(&self) -> &Revocations {
         &self.revocations
@@ -606,7 +622,10 @@ where
         let ctx = AuthContext::from_ref(state);
         if let Some(token) = header(parts, ASSERTION_HEADER).map(String::from) {
             // Only a bbn service may bring one; the assertion itself proves the gateway vouched for the user.
-            let ServiceAuth(_) = ServiceAuth::from_request_parts(parts, &ctx).await?;
+            let ServiceAuth(caller) = ServiceAuth::from_request_parts(parts, &ctx).await?;
+            if caller.sub != "gateway" {
+                return Err(ApiRejection(AuthError::Denied("CALLER_NOT_ALLOWED")));
+            }
             let claims = ctx.assertion_verifier.verify_assertion::<AssertionExt>(&token).map_err(ApiRejection)?;
             return Ok(Self(GatewayIdentity {
                 tv: claims.tv.unwrap_or(0),
@@ -653,8 +672,8 @@ where
 
 // ── Cached service-to-service token ───────────────────────────────────────────
 
-/// Thread-safe cache of service-to-service tokens, one per service name. Reuses a token until 5 seconds before
-/// expiry. Tokens are signed with this service's own Ed25519 key (`SERVICE_TOKEN_SIGNING_KEY`, key id = service name).
+/// Thread-safe cache of service-to-service tokens. `get(name)` must be called with THIS service's own name (the
+/// token's `sub` has to equal the key id). Reuses a token until 5 seconds before expiry. Tokens are signed with this service's own Ed25519 key (`SERVICE_TOKEN_SIGNING_KEY`, key id = service name).
 pub struct ServiceTokenCache {
     inner: Mutex<std::collections::HashMap<String, (String, u64)>>, // name -> (token, expiry_unix_secs)
     signing_key: Vec<u8>,

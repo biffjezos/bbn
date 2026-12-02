@@ -20,8 +20,6 @@ use axum::{
     Router,
 };
 use bbn_auth::ServiceToken;
-use common::mongo::safe_object_id;
-use mongodb::bson::doc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -72,24 +70,11 @@ pub async fn authority_verify(
         Err(e) => { eprintln!("[authority/verify] revocation check: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     }
 
-    // ── 2. tokenVersion check for registered users ───────────────────────────
-    if matches!(claims.role.as_str(), "user" | "admin" | "venue_manager") {
-        let Some(oid) = safe_object_id(&claims.sub) else {
-            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response();
-        };
-        let user = state.db
-            .collection::<mongodb::bson::Document>("users")
-            .find_one(doc! { "_id": oid })
-            .projection(doc! { "tokenVersion": 1 })
-            .await;
-        let db_tv = match user {
-            Ok(Some(u)) => u.get_i32("tokenVersion").unwrap_or(0) as u32,
-            Ok(None)    => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
-            Err(e)      => { eprintln!("[authority/verify] db: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
-        };
-        if db_tv != claims.tv.unwrap_or(0) {
-            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response();
-        }
+    // ── 2. tokenVersion check for registered users (the one shared implementation) ────────────────────
+    match state.auth.check_token_version(&claims).await {
+        Ok(()) => {}
+        Err(bbn_auth::AuthError::TokenRevoked) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
+        Err(e) => { eprintln!("[authority/verify] db: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     }
 
     let tier = claims.tier.as_deref().unwrap_or("guest").to_string();

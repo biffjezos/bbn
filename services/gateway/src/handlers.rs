@@ -97,6 +97,15 @@ pub async fn admin_signout_user(State(s): State<AppState>, headers: HeaderMap, O
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
     admin_guard_then(&s, &headers, |id| proxy(&s, Method::POST, format!("{}/admin/users/{}/signout", s.user_url, uid), auth_hdr(&headers), Some(Bytes::from_static(b"{}")), Some(id))).await
 }
+/// `GET /api/auth/session`: the verified (signature, expiry, token version, revocation) non-secret claims of the
+/// bearer token. The public server uses it for `/api/session`.
+pub async fn auth_session(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
+    match authority_guard(&s, &headers, None).await {
+        Ok(id) => Json(json!({ "sub": id.sub, "role": id.role, "tier": id.tier, "accountType": id.account_type })).into_response(),
+        Err(r) => r,
+    }
+}
 pub async fn auth_register_start(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_register, real_ip(&headers)).await { return rate_limited(wait); }
     proxy(&s, Method::POST, format!("{}/auth/register/start", s.authority_url), auth_hdr(&headers), Some(body), None).await

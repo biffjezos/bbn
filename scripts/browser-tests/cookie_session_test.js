@@ -15,10 +15,12 @@ function jwt(claims) {
   return `${h}.${p}.${crypto.sign(null, Buffer.from(`${h}.${p}`), KP.privateKey).toString('base64url')}`;
 }
 const seen = []; // what the gateway received
+let revoked = false; // the stub authority says 'token revoked' while true
 const gw = http.createServer((q, r) => {
   let body = ''; q.on('data', d => body += d); q.on('end', () => {
     seen.push({ url: q.url, method: q.method, authorization: q.headers.authorization || null, cookie: q.headers.cookie || null });
     const send = (o, s = 200) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
+    if (q.url === '/api/auth/session') return revoked ? send({ error: 'Token revoked.', code: 'TOKEN_REVOKED' }, 401) : send({ sub: 'x' });
     if (q.url === '/api/auth/guest') return send({ token: jwt({ sub: 'guest-1', role: 'guest', tier: 'guest', account_type: 'guest' }), expiresIn: 900000 });
     if (q.url === '/api/auth/login/finish') return send({ token: jwt({ sub: '65f000000000000000000001', role: 'admin', tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm', tier: 'regular', role: 'admin', accountType: 'user' });
     send({ ok: true });
@@ -72,6 +74,13 @@ const gw = http.createServer((q, r) => {
       rq.on('upgrade', () => res(101)); rq.on('error', () => res(-1)); rq.end();
     });
     check('WebSocket handshake from a foreign Origin is refused (403)', wsStatus === 403, String(wsStatus));
+    // a token the authority has revoked (sign-out everywhere, logout elsewhere) reads as signed out and loses its cookie
+    await p.evaluate(() => fetch('/api/auth/login/finish', { method: 'POST', headers: { 'X-Requested-With': 'bbn' }, body: '{}' }));
+    revoked = true;
+    const rv = await p.evaluate(() => fetch('/api/session').then(r => r.json()));
+    revoked = false;
+    check('a revoked token reads as not authenticated and its cookie is removed', rv.authenticated === false && !(await ctx.cookies()).find(c => c.name === 'bbn_tok'), JSON.stringify(rv));
+    await p.evaluate(() => fetch('/api/auth/login/finish', { method: 'POST', headers: { 'X-Requested-With': 'bbn' }, body: '{}' }));
     // Auth.logout: cookie cleared by the server, then a fresh guest session
     await p.evaluate(async () => { await window.Auth.logout(); });
     const g = await p.evaluate(() => fetch('/api/session').then(r => r.json()));

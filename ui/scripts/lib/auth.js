@@ -3,7 +3,7 @@
 // ============================================================
 
 import { Api } from './api.js';
-import { adoptSavedLanguage, currentLanguageForAccount } from './i18n.js';
+import { adoptSavedLanguage, currentLanguageForAccount, t } from './i18n.js';
 import { validateNewPassword } from './password-policy.js';
 
 const LEGACY_TOKEN_KEY  = 'bbn_token'; // the token used to live here; it now exists only in an HttpOnly cookie
@@ -53,6 +53,17 @@ export const Auth = (() => {
     let _sex = null;
     let _isUser = false;
     let _countdownInterval = null;
+
+    // The account id that binds the wrapped key and the messages is pinned ONCE per sign-in: the id the answer of the
+    // login/register gave must equal the id of the session cookie, or nothing is wrapped or unlocked.
+    async function loadClaimsFor(userId) {
+        const claims = await loadClaims();
+        if (!userId || typeof userId !== 'string' || !claims || claims.userId !== userId) {
+            _claims = null;
+            throw new Error(t('app.login_failed.error'));
+        }
+        return claims;
+    }
 
     async function loadClaims() {
         try {
@@ -161,8 +172,8 @@ export const Auth = (() => {
         async login({ email, password }) {
             const { exportKey, ...data } = await Api.login({ email, password, guestId: _guestId });
             // The export key goes to the crypto worker (the key unwrap needs it) and nowhere else.
+            await loadClaimsFor(data.userId);
             await handOverSession(exportKey, data.userId);
-            await loadClaims();
             _nickname = data.nickname;
             _sex = data.sex;
             _isUser = true;
@@ -185,6 +196,7 @@ export const Auth = (() => {
             const { exportKey, ...data } = await Api.register({ ...fields, guestId: _guestId });
             // The account id is only known now; the key pair is wrapped with this registration's export key.
             let publicKeyB64 = null, encBlob = null;
+            await loadClaimsFor(data.userId);
             if (window.BBNCrypto && await handOverSession(exportKey, data.userId)) {
                 try {
                     ({ publicKeyB64, encBlob } = await window.BBNCrypto.setup(fields.password));
@@ -192,7 +204,6 @@ export const Auth = (() => {
                     console.warn('[Auth] Crypto setup failed:', e.message);
                 }
             }
-            await loadClaims();
             _nickname = data.nickname;
             _sex = data.sex;
             _isUser = true;

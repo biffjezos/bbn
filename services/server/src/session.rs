@@ -105,25 +105,41 @@ fn no_store(mut r: Response) -> Response {
     r
 }
 
-/// `GET /api/session`: the non-secret claims of the cookie's token, for the page. A cookie that no longer
-/// verifies (expired, wrong key) is removed.
+/// `GET /api/session`: the non-secret claims of the cookie's token, for the page. The token is checked here (signature,
+/// expiry) and then by the authority through the gateway (account version, revocation): a token that was signed
+/// out, revoked or whose account is gone reads as "not authenticated" and its cookie is removed. If the gateway cannot
+/// answer, the locally checked claims are returned (they only steer the UI: every data call is verified again).
 pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    match extract_cookie(&headers, COOKIE_NAME) {
-        None => no_store(Json(json!({ "authenticated": false })).into_response()),
-        Some(token) => match state.decoder.decode(&token) {
-            Ok(c) => no_store(
-                Json(json!({
-                    "authenticated": true,
-                    "userId": c.sub,
-                    "role": c.role,
-                    "tier": c.tier,
-                    "accountType": c.account_type,
-                }))
-                .into_response(),
-            ),
-            Err(_) => with_cookie(no_store(Json(json!({ "authenticated": false })).into_response()), &clear_cookie_value()),
-        },
+    let unauthenticated = |clear: bool| {
+        let r = no_store(Json(json!({ "authenticated": false })).into_response());
+        if clear { with_cookie(r, &clear_cookie_value()) } else { r }
+    };
+    let Some(token) = extract_cookie(&headers, COOKIE_NAME) else { return unauthenticated(false) };
+    let Ok(c) = state.decoder.decode(&token) else { return unauthenticated(true) };
+
+    let verified = state
+        .http_client
+        .get(format!("{}/api/auth/session", state.gateway_url))
+        .bearer_auth(&token)
+        .timeout(std::time::Duration::from_secs(3))
+        .send()
+        .await;
+    match verified {
+        Ok(r) if r.status() == StatusCode::UNAUTHORIZED => return unauthenticated(true),
+        Ok(r) if r.status().is_success() => {}
+        Ok(r) => tracing::warn!("session: the gateway could not verify the token ({})", r.status()),
+        Err(e) => tracing::warn!("session: the gateway could not verify the token ({e})"),
     }
+    no_store(
+        Json(json!({
+            "authenticated": true,
+            "userId": c.sub,
+            "role": c.role,
+            "tier": c.tier,
+            "accountType": c.account_type,
+        }))
+        .into_response(),
+    )
 }
 
 /// `POST /api/auth/logout`: the token is revoked at the authority (through the gateway) and the cookie removed.

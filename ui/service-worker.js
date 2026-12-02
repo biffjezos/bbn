@@ -3,7 +3,7 @@
 // Full cache + fetch handling with offline fallbacks
 // ============================================================
 
-const CACHE_NAME = 'app-v12';
+const CACHE_NAME = 'app-v13';
 const ASSETS = [
     '/',
     '/donate/',
