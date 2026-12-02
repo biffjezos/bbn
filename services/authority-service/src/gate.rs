@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn login_and_tokens_by_state_and_role() {
-        for role in ["user", "venue_manager", "guest"] {
+        for role in ["user", "venue_manager", "api-user", "guest"] {
             assert!(Mode::Open.allows_login_of(role) && Mode::Open.allows_token_of(role), "{role}");
             for m in [Mode::Closed, Mode::SetupOpen, Mode::Lockdown] {
                 assert!(!m.allows_login_of(role) && !m.allows_token_of(role), "{m:?} {role}");

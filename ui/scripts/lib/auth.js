@@ -118,7 +118,7 @@ export const Auth = (() => {
         async init() {
             sessionStorage.removeItem(LEGACY_TOKEN_KEY);
             const claims = await loadClaims();
-            if (claims && ['user', 'admin', 'venue_manager'].includes(claims.role)) {
+            if (claims && ['user', 'admin', 'venue_manager', 'api-user'].includes(claims.role)) {
                 _nickname = sessionStorage.getItem(STORAGE_NICK_KEY);
                 _sex = sessionStorage.getItem(STORAGE_SEX_KEY);
                 _isUser = true;

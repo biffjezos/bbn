@@ -55,7 +55,7 @@ pub async fn proxy_api(
         if bearer {
             let token = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|a| a.strip_prefix("Bearer ")).map(str::trim);
             match token.and_then(|t| state.decoder.decode(t).ok()) {
-                Some(c) if session::bearer_allowed(c.tier.as_deref()) => {}
+                Some(c) if session::bearer_allowed(&c.role) => {}
                 _ => return session::api_access_required(),
             }
         } else if !session::from_website(&headers) {

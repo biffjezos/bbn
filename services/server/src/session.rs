@@ -73,13 +73,14 @@ pub fn origin_matches_host(headers: &HeaderMap) -> bool {
     }
 }
 
-/// The one tier whose bearer tokens may be used from scripts (a regular account plus script access).
-pub const API_TIER: &str = "api-user";
+/// The role whose bearer tokens may be used from scripts. It is a role, not a tier: the account's tier (guest,
+/// regular, premium, unrestricted) stays whatever the admin set.
+pub const API_ROLE: &str = "api-user";
 
 /// May a request that carries its token as an `Authorization` header (the way a script does) go on? Only for the
-/// api-user tier; the website itself never sends that header, it uses the HttpOnly cookie.
-pub fn bearer_allowed(tier: Option<&str>) -> bool {
-    tier == Some(API_TIER)
+/// api-user role; the website itself never sends that header, it uses the HttpOnly cookie.
+pub fn bearer_allowed(role: &str) -> bool {
+    role == API_ROLE
 }
 
 /// Does the request look like it comes from this website's own pages? Browsers set these headers themselves and a
@@ -131,7 +132,7 @@ pub fn strip_token(body: &[u8], state: &AppState) -> Option<(String, Vec<u8>)> {
     }
     // An api-user is a script account and asks for its token: it stays in the answer (besides the cookie). The
     // website's accounts get theirs only as the HttpOnly cookie.
-    if !claims.as_ref().is_ok_and(|c| bearer_allowed(c.tier.as_deref())) {
+    if !claims.as_ref().is_ok_and(|c| bearer_allowed(&c.role)) {
         obj.remove("token");
     }
     Some((token, serde_json::to_vec(&v).ok()?))
@@ -301,9 +302,9 @@ mod tests {
 
     #[test]
     fn a_bearer_token_is_for_api_users_only() {
-        assert!(bearer_allowed(Some("api-user")));
-        for t in [None, Some("regular"), Some("premium"), Some("unrestricted"), Some("guest"), Some("API-USER"), Some("")] {
-            assert!(!bearer_allowed(t), "{t:?}");
+        assert!(bearer_allowed("api-user"));
+        for r in ["user", "admin", "venue_manager", "guest", "API-USER", "api_user", ""] {
+            assert!(!bearer_allowed(r), "{r:?}");
         }
     }
 }

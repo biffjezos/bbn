@@ -82,7 +82,6 @@ pub fn tier_rank(tier: &str) -> u32 {
     match tier {
         "guest"        => 0,
         "regular"      => 1,
-        "api-user"     => 1, // regular level; the tier only adds script access
         "premium"      => 2,
         "unrestricted" => 3,
         _              => 0,
@@ -90,7 +89,7 @@ pub fn tier_rank(tier: &str) -> u32 {
 }
 
 pub fn is_known_tier(tier: &str) -> bool {
-    matches!(tier, "guest" | "regular" | "api-user" | "premium" | "unrestricted")
+    matches!(tier, "guest" | "regular" | "premium" | "unrestricted")
 }
 
 pub fn can(tier: &str, feature: &str, features: &HashMap<String, FeatureDoc>) -> bool {
@@ -124,7 +123,6 @@ pub fn static_tiers() -> HashMap<String, Tier> {
     HashMap::from([
         ("guest".into(),        Tier { name: "guest".into(),        label: "Guest".into(),        cls: "secondary".into(), rank: 0, nearby_radius_m: 500,       message_radius_m: None }),
         ("regular".into(),      Tier { name: "regular".into(),      label: "Regular".into(),      cls: "primary".into(),   rank: 1, nearby_radius_m: 1_000,     message_radius_m: Some(1_000) }),
-        ("api-user".into(),     Tier { name: "api-user".into(),     label: "API user".into(),     cls: "info".into(),      rank: 1, nearby_radius_m: 1_000,     message_radius_m: Some(1_000) }),
         ("premium".into(),      Tier { name: "premium".into(),      label: "Premium".into(),      cls: "warning".into(),   rank: 2, nearby_radius_m: 23_000,    message_radius_m: Some(23_000) }),
         ("unrestricted".into(), Tier { name: "unrestricted".into(), label: "Unrestricted".into(), cls: "warning".into(),   rank: 3, nearby_radius_m: 9_700_000, message_radius_m: Some(9_700_000) }),
     ])
@@ -530,7 +528,6 @@ pub async fn seed_tiers(db: &Database) {
     let seeds: &[(&str, &str, &str, i32, i32, Option<i32>)] = &[
         ("guest",        "Guest",        "secondary", 0, 500,       None),
         ("regular",      "Regular",      "primary",   1, 1_000,     Some(100)),
-        ("api-user",     "API user",     "info",      1, 1_000,     Some(100)),
         ("premium",      "Premium",      "warning",   2, 23_000,    Some(23_000)),
         ("unrestricted", "Unrestricted", "warning",   3, 9_700_000, Some(9_700_000)),
     ];

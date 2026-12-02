@@ -95,7 +95,7 @@ pub fn require_user(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthC
     if ctx.is_logged_in
         && matches!(
             ctx.role.as_deref(),
-            Some("user") | Some("admin") | Some("venue_manager")
+            Some("user") | Some("admin") | Some("venue_manager") | Some("api-user")
         )
     {
         Ok(ctx)
