@@ -34,7 +34,20 @@ function roleBadgesHtml(roles) {
 function sexClass(sex) { return sex === 'f' ? 'female' : sex === 'm' ? 'male' : 'unknown'; }
 function sexEmoji(sex)  { return sex === 'f' ? '👌' : sex === 'm' ? '👆' : '👊'; }
 function sexLabel(sex)  { return sex === 'f' ? t('profile.sex_female.label') : sex === 'm' ? t('profile.sex_male.label') : '—'; }
-function loadingHtml(text = t('profile.loading.text')) { return `<div class="bbn-loading"><p>${escHtml(text)}</p></div>`; }
+// Bootstrap only: a centred column with the Bootstrap spinner (its colour is the app's pink, see .spinner-border).
+function loadingHtml(text = t('profile.loading.text')) {
+  return `<div class="d-flex flex-column align-items-center justify-content-center gap-3 py-5 text-center" role="status">
+    <div class="spinner-border" aria-hidden="true"></div>
+    <p class="mb-0 small text-uppercase text-muted-bb">${escHtml(text)}</p></div>`;
+}
+
+// The own-profile form sits in a half-width column on wide screens. While loading, the column spans the full width
+// (Bootstrap grid classes) so the spinner is centred on the page, then the column goes back to half width.
+function setWideColumn(wrap, wide) {
+  const col = wrap.parentElement;
+  col?.classList.toggle('col-lg-12', wide);
+  col?.classList.toggle('col-lg-6', !wide);
+}
 
 // ── My Profile ────────────────────────────────────────────
 
@@ -70,9 +83,10 @@ async function renderMyProfile() {
     return;
   }
 
+  setWideColumn(wrap, true);
   wrap.innerHTML = loadingHtml(t('profile.loading_profile.text'));
 
-  const tier = getJwtField('tier') || 'regular';
+  const tier = Auth.getTier() === 'guest' ? 'regular' : Auth.getTier();
   let tierInfo = null;
   try { tierInfo = await Api.getTierInfo(tier); } catch { /* use fallback */ }
   const tierLabel = tierInfo?.label || tier.charAt(0).toUpperCase() + tier.slice(1);
@@ -126,6 +140,7 @@ async function renderMyProfile() {
         </div>
       </div>`;
 
+  setWideColumn(wrap, false);
   wrap.innerHTML = `
     <div class="bbn-profile-form">
       <div id="profileAlert" class="d-none mb-4"></div>
@@ -447,7 +462,7 @@ async function renderPublicProfile() {
   page.innerHTML = loadingHtml(t('profile.loading_profile.text'));
 
   const viewerIsReg  = Auth.isRegistered();
-  const isOwnProfile = viewerIsReg && userId === getJwtField('sub');
+  const isOwnProfile = viewerIsReg && userId === Auth.getMyId();
 
   try {
     const profile     = await Api.getProfile(userId);

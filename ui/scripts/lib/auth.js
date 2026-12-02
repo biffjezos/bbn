@@ -70,6 +70,8 @@ export const Auth = (() => {
             const s = await Api.session();
             _claims = s?.authenticated ? { userId: s.userId, role: s.role, tier: s.tier || 'guest', accountType: s.accountType } : null;
         } catch { _claims = null; }
+        // The tracked people ("compass") belong to the account: tell the map and favourites which account is active.
+        window.dispatchEvent(new CustomEvent('bbn:meet-changed'));
         return _claims;
     }
 
@@ -234,12 +236,14 @@ export const Auth = (() => {
             clearUserStorage();
             _claims = _nickname = _sex = null;
             _isUser = false;
+            window.dispatchEvent(new CustomEvent('bbn:meet-changed'));
             try { await Api.logout(); } catch { /* the cookie ends with the browser session anyway */ }
             await Auth.initGuest();
         },
 
         async deleteAccount() {
             await Api.deleteMe();
+            try { if (_claims?.userId) localStorage.removeItem('bbn_meet:' + _claims.userId); } catch { /* storage unavailable */ } // the account's tracked people (see meet.js)
             Auth.onLogout?.();
             window.BBNCrypto?.endSession();
             window.BBNCrypto?.lock();
