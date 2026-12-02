@@ -55,6 +55,8 @@ impl Role {
     pub const LOCATION: Self = Self::backend("location", true);
     pub const MESSAGES: Self = Self::backend("messages", true);
     pub const FAVOURITES: Self = Self::backend("favourites", true);
+    /// The live human check: only receives (gateway token + assertion), calls nobody, keeps nothing on disk.
+    pub const VERIFICATION: Self = Self::backend("verification", false);
     /// The gateway signs service tokens and assertions and only verifies user tokens (cookie token, WebSocket).
     pub const GATEWAY: Self = Self {
         audience: "gateway", issues_user_tokens: false, signs_service_tokens: true, signs_assertions: true,

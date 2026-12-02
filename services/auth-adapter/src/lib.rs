@@ -29,6 +29,7 @@ use tokio::sync::Mutex;
 
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
+mod callee;
 mod config;
 pub mod roles;
 mod limiter;
@@ -525,6 +526,19 @@ pub struct GatewayIdentity {
 }
 
 impl GatewayIdentity {
+    /// The identity a verified assertion names (one place, so the two extractors cannot drift apart).
+    pub(crate) fn from_claims(claims: Assertion<AssertionExt>) -> Self {
+        Self {
+            tv: claims.tv.unwrap_or(0),
+            sub: claims.sub,
+            role: claims.role,
+            account_type: claims.ext.account_type,
+            tier: claims.ext.tier,
+            features: claims.ext.features,
+            radii: claims.ext.radii,
+        }
+    }
+
     pub fn is_guest(&self) -> bool {
         roles::is_guest(&self.role)
     }
@@ -548,6 +562,7 @@ pub mod audience {
     pub const MESSAGES: &str = "messages";
     pub const FAVOURITES: &str = "favourites";
     pub const BLOCKS: &str = "blocks";
+    pub const VERIFICATION: &str = "verification";
 }
 
 const ASSERTION_HEADER: &str = "x-hmmly-assertion";
@@ -626,15 +641,7 @@ where
                 return Err(ApiRejection(AuthError::Denied("CALLER_NOT_ALLOWED")));
             }
             let claims = ctx.assertion_verifier.verify_assertion::<AssertionExt>(&token).map_err(ApiRejection)?;
-            return Ok(Self(GatewayIdentity {
-                tv: claims.tv.unwrap_or(0),
-                sub: claims.sub,
-                role: claims.role,
-                account_type: claims.ext.account_type,
-                tier: claims.ext.tier,
-                features: claims.ext.features,
-                radii: claims.ext.radii,
-            }));
+            return Ok(Self(GatewayIdentity::from_claims(claims)));
         }
         // Fallback: gateway did not inject an identity — verify the token and the token version.
         let AuthToken(claims) = AuthToken::from_request_parts(parts, state).await?;
@@ -712,8 +719,12 @@ impl ServiceTokenCache {
 }
 
 
+pub use callee::{CalleeContext, FromGateway};
+
 #[cfg(test)]
 mod tests_support;
+#[cfg(test)]
+mod tests_callee;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
