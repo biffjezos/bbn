@@ -314,6 +314,41 @@ mod tests {
         assert!(problems.is_empty(), "the page would violate its own Content-Security-Policy:\n  {}", problems.join("\n  "));
     }
 
+    /// Every service image builds with the compiler pinned in `rust-toolchain.toml` (an exact version, tag and
+    /// digest, never `latest` or a moving `stable`) and runs as an unprivileged user, not as root.
+    #[test]
+    fn service_images_are_pinned_and_do_not_run_as_root() {
+        let toolchain = std::fs::read_to_string(repo("../rust-toolchain.toml")).unwrap();
+        let version = toolchain
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("channel"))
+            .and_then(|l| l.split('"').nth(1))
+            .expect("channel in rust-toolchain.toml")
+            .to_string();
+        assert!(version.split('.').count() == 3 && version.split('.').all(|p| p.parse::<u32>().is_ok()),
+            "rust-toolchain.toml must name an exact version, got {version:?}");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(repo("..")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if !name.starts_with("Dockerfile.") { continue; }
+            seen += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            let from: Vec<&str> = text.lines().filter(|l| l.starts_with("FROM ")).collect();
+            assert!(from.len() == 2, "{name}: expected a builder and a runtime stage, found {from:?}");
+            assert!(from[0].contains(&format!("FROM rust:{version}-bookworm@sha256:")),
+                "{name}: the builder must be rust:{version}-bookworm pinned by digest, got {:?}", from[0]);
+            assert!(!text.contains("rust:latest") && !text.contains(":latest"), "{name} uses a moving tag");
+            let user = text.lines().rev().find_map(|l| l.strip_prefix("USER "));
+            let user = user.unwrap_or_else(|| panic!("{name}: no USER line, the container would run as root"));
+            assert!(user.trim() != "root" && user.trim() != "0" && !user.trim().starts_with("0:"),
+                "{name}: runs as {user}");
+            let user_line = text.find("\nUSER ").unwrap();
+            assert!(text.find("\nCMD").unwrap() > user_line, "{name}: USER must come before CMD");
+        }
+        assert!(seen >= 8, "found only {seen} Dockerfiles: this check would pass without checking anything");
+    }
+
     /// What the server image copies must be in the repository: an ignore rule (the old `ui/vendor/`
     /// rule from the Jekyll days) once kept the self-hosted assets out of git, so everything worked
     /// locally and the image build failed.
