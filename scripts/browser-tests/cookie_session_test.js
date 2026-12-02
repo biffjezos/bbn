@@ -85,6 +85,22 @@ const gw = http.createServer((q, r) => {
     await p.evaluate(async () => { await window.Auth.logout(); });
     const g = await p.evaluate(() => fetch('/api/session').then(r => r.json()));
     check('Auth.logout ends in a guest session', g.authenticated && g.role === 'guest', JSON.stringify(g));
+    // the API is closed: only /api/health is open; scripts need an api-user bearer token; everything else must come from the site
+    const raw = (p_, headers = {}, method = 'GET') => fetch(base + p_, { method, headers: { 'content-type': 'application/json', ...headers } });
+    const same = { 'Sec-Fetch-Site': 'same-origin' };
+    check('/api/health is open to everybody', (await raw('/api/health')).status === 200);
+    const noEvidence = await raw('/api/config/client');
+    check('a script without browser headers is refused (WEBSITE_ONLY)', noEvidence.status === 403 && (await noEvidence.json()).code === 'WEBSITE_ONLY');
+    check('the website\'s own request (same-origin) passes', (await raw('/api/config/client', same)).status === 200);
+    check('a cross-site request is refused', (await raw('/api/config/client', { 'Sec-Fetch-Site': 'cross-site' })).status === 403);
+    const ordinary = jwt({ sub: '65f000000000000000000001', role: 'user', tier: 'regular', account_type: 'user' });
+    const apiUser = jwt({ sub: '65f000000000000000000002', role: 'user', tier: 'api-user', account_type: 'user' });
+    const asBearer = t => raw('/api/users/me', { Authorization: `Bearer ${t}` });
+    const r1 = await asBearer(ordinary);
+    check('a bearer token of an ordinary account is refused (API_ACCESS_REQUIRED)', r1.status === 403 && (await r1.json()).code === 'API_ACCESS_REQUIRED');
+    check('a garbage bearer token is refused', (await asBearer('garbage')).status === 403);
+    check('an api-user bearer token passes without browser headers', (await asBearer(apiUser)).status === 200);
+    check('an api-user may also call a closed entry point with its token', (await raw('/api/config/client', { Authorization: `Bearer ${apiUser}` })).status === 200);
     // logout clears the cookie
     const out = await p.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'bbn' } }).then(r => r.status));
     const after = (await ctx.cookies()).find(c => c.name === 'bbn_tok');

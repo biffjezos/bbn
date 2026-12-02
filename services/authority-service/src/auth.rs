@@ -42,7 +42,8 @@ pub fn is_valid_email_hash(h: &str) -> bool {
 
 // ── Valid tiers / roles ───────────────────────────────────────────────────────
 
-const VALID_USER_TIERS: &[&str] = &["regular", "premium", "unrestricted"];
+/// "api-user" = a regular account that may also use the API from scripts with a bearer token (see server/src/session.rs).
+const VALID_USER_TIERS: &[&str] = &["regular", "premium", "unrestricted", "api-user"];
 const VALID_USER_ROLES: &[&str] = &["user", "admin", "venue_manager"];
 
 fn sanitize_tier(tier: Option<&str>) -> &str {
