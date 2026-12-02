@@ -67,6 +67,8 @@ struct AppState {
     db:                 Database,
     auth: AuthContext,
     opaque:             Arc<BbnOpaque>,
+    /// SELF_PROMOTION_GUARD (default on): an admin cannot change their own tier or role.
+    self_promotion_guard: bool,
 }
 
 impl FromRef<AppState> for AuthContext {
@@ -153,6 +155,29 @@ fn regex_escape(s: &str) -> String {
         }
         _ => vec![c],
     }).collect()
+}
+
+/// `SELF_PROMOTION_GUARD`: on by default (unset, empty, `on` or `1`), off only with `off` or `0`. Anything else stops the
+/// service at start: a typo (`true`, `yes`) used to read as "off" without a word, and the value was re-read from the
+/// environment on every request.
+fn parse_self_promotion_guard(raw: Option<&str>) -> Result<bool, String> {
+    match raw.map(|r| r.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("on") | Some("1") => Ok(true),
+        Some("off") | Some("0") => Ok(false),
+        Some(other) => Err(format!("SELF_PROMOTION_GUARD must be on, off, 1 or 0, got '{other}'")),
+    }
+}
+
+/// With the guard on, an admin may not change their own tier or role (no self-promotion, and no self-demotion that
+/// could leave the app without an admin).
+fn self_change_forbidden(guard: bool, actor: &str, target: &str) -> bool {
+    guard && actor == target
+}
+
+/// The last admin cannot delete their own account: without any admin, registration stays closed (the first-admin
+/// gate) and nobody could manage tiers, roles or settings. Another admin has to exist first.
+fn may_delete_account(role: &str, admin_count: u64) -> bool {
+    role != "admin" || admin_count > 1
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
@@ -339,6 +364,16 @@ async fn delete_me(
         None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
     };
     let id = &claims.sub;
+
+    if claims.role == "admin" {
+        let admins = match state.db.collection::<Document>("users").count_documents(doc! { "role": "admin" }).await {
+            Ok(n)  => n,
+            Err(e) => { eprintln!("[users/me DELETE] admin count: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        };
+        if !may_delete_account(&claims.role, admins) {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "The last admin cannot delete the account: make another account admin first.", "code": "LAST_ADMIN" }))).into_response();
+        }
+    }
 
     // If this is a venue manager, cascade-delete all linked venues first.
     if claims.role == "venue_manager" {
@@ -835,12 +870,12 @@ async fn admin_get_users(
 async fn admin_get_config(
     _svc: ServiceToken,
     AuthToken(claims): AuthToken,
+    State(state): State<AppState>,
 ) -> impl IntoResponse {
     if claims.role != "admin" {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
-    let guard_active = env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1");
-    Json(json!({ "selfPromotionGuard": guard_active })).into_response()
+    Json(json!({ "selfPromotionGuard": state.self_promotion_guard })).into_response()
 }
 
 // ── Admin settings (admin_settings collection) ────────────────────────────────
@@ -1056,7 +1091,7 @@ async fn admin_patch_tier(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
-    if env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1") && claims.sub == id {
+    if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own tier.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
     }
 
@@ -1114,7 +1149,7 @@ async fn admin_patch_role(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
-    if env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1") && claims.sub == id {
+    if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own role.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
     }
 
@@ -1165,7 +1200,7 @@ async fn admin_patch_user(
     if claims.role != "admin" {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
-    if env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1") && claims.sub == id {
+    if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own tier or role.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
     }
 
@@ -1696,11 +1731,15 @@ async fn main() {
             .unwrap_or_else(|e| { eprintln!("FATAL: OPAQUE_SERVER_SETUP rejected: {e}"); std::process::exit(1); }),
     );
 
+    let self_promotion_guard = parse_self_promotion_guard(env::var("SELF_PROMOTION_GUARD").ok().as_deref())
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+
     let state = AppState {
         auth: AuthContext::configure(bbn_auth::audience::USERS, &cfg.jwt_secret, &cfg.service_secret, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         opaque,
+        self_promotion_guard,
     };
 
     let app = Router::new()
@@ -1793,5 +1832,33 @@ mod key_write_sites {
         assert_eq!(writes, 2, "unexpected writer of publicKey");
         let uses = prod.matches("key_unchanged_filter(").count();
         assert!(uses >= 3, "both writers must use key_unchanged_filter (definition + 2 uses), found {uses}");
+    }
+}
+
+#[cfg(test)]
+mod admin_safety_tests {
+    use super::{may_delete_account, parse_self_promotion_guard as parse, self_change_forbidden};
+
+    #[test]
+    fn the_guard_is_on_by_default_and_a_typo_stops_the_service() {
+        for on in [None, Some(""), Some("1"), Some("on"), Some(" ON ")] { assert_eq!(parse(on), Ok(true), "{on:?}"); }
+        for off in [Some("0"), Some("off"), Some("OFF")] { assert_eq!(parse(off), Ok(false), "{off:?}"); }
+        for bad in ["true", "yes", "false", "2", "of"] { assert!(parse(Some(bad)).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn an_admin_cannot_change_themselves_with_the_guard_on() {
+        assert!(self_change_forbidden(true, "a1", "a1"));
+        assert!(!self_change_forbidden(true, "a1", "u2"), "changing someone else is fine");
+        assert!(!self_change_forbidden(false, "a1", "a1"), "guard off: the old behaviour");
+    }
+
+    #[test]
+    fn the_last_admin_cannot_delete_the_account() {
+        assert!(!may_delete_account("admin", 1));
+        assert!(!may_delete_account("admin", 0));
+        assert!(may_delete_account("admin", 2));
+        assert!(may_delete_account("user", 1));
+        assert!(may_delete_account("venue_manager", 0));
     }
 }

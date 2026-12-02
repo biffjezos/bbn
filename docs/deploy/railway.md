@@ -69,7 +69,7 @@ All values below come from reading the code; secrets are the only blanks.
 | Service | Port | Mandatory vars (besides `PORT`) | Optional vars |
 |---|---|---|---|
 | authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_BOOTSTRAP_USER_ID` |
-| users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD=1` |
+| users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD` (`on` by default; `off` disables) |
 | blocks | 8086 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` |
 | favourites | 8085 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` | `DB_NAME` |
 | location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |

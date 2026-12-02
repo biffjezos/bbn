@@ -73,7 +73,7 @@ export default defineRailway(() => {
   const users = svc("users", {
     ...mongoEnv,
     OPAQUE_SERVER_SETUP,
-    SELF_PROMOTION_GUARD: "1", // optional; "1" blocks admins changing their own tier/role
+    SELF_PROMOTION_GUARD: "on", // default on; "off" lets admins change their own tier/role (any other value stops the service)
   });
 
   const blocks = svc("blocks", { ...mongoEnv });
