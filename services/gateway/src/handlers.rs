@@ -84,6 +84,19 @@ pub async fn auth_guest(State(s): State<AppState>, headers: HeaderMap, body: Byt
     if let Err(wait) = check_lim(&s.lim_guest, real_ip(&headers)).await { return rate_limited(wait); }
     proxy(&s, Method::POST, format!("{}/auth/guest", s.authority_url), auth_hdr(&headers), Some(body), None).await
 }
+pub async fn auth_logout(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
+    // The authority revokes the very token in the Authorization header.
+    proxy(&s, Method::POST, format!("{}/auth/logout", s.authority_url), auth_hdr(&headers), Some(Bytes::from_static(b"{}")), None).await
+}
+pub async fn users_signout_all(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_login, real_ip(&headers)).await { return rate_limited(wait); }
+    verified_proxy(&s, &headers, Method::POST, format!("{}/users/me/signout-all", s.user_url), Some(Bytes::from_static(b"{}")), None).await
+}
+pub async fn admin_signout_user(State(s): State<AppState>, headers: HeaderMap, OidPath(uid): OidPath) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
+    admin_guard_then(&s, &headers, |id| proxy(&s, Method::POST, format!("{}/admin/users/{}/signout", s.user_url, uid), auth_hdr(&headers), Some(Bytes::from_static(b"{}")), Some(id))).await
+}
 pub async fn auth_register_start(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_register, real_ip(&headers)).await { return rate_limited(wait); }
     proxy(&s, Method::POST, format!("{}/auth/register/start", s.authority_url), auth_hdr(&headers), Some(body), None).await

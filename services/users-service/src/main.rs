@@ -1176,6 +1176,41 @@ async fn admin_patch_role(
     Json(json!({ "ok": true, "tokenVersion": result.token_version.unwrap_or(0) })).into_response()
 }
 
+// ── POST /users/me/signout-all and POST /admin/users/:id/signout ──────────────
+//
+// Bumping the token version invalidates every token of the account at once (every device, every browser). The
+// user does it for themselves; an admin can do it for anybody (for example after a lost device or abuse). An admin
+// signing out their own account is allowed: it promotes nobody.
+
+async fn bump_token_version(state: &AppState, oid: mongodb::bson::oid::ObjectId, who: &str) -> axum::response::Response {
+    match state.db.collection::<TvDoc>("users")
+        .find_one_and_update(doc! { "_id": oid }, doc! { "$inc": { "tokenVersion": 1 } })
+        .projection(doc! { "tokenVersion": 1 })
+        .await
+    {
+        Ok(Some(_)) => Json(json!({ "ok": true })).into_response(),
+        Ok(None)    => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e)      => { eprintln!("[{who} signout] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+    }
+}
+
+async fn signout_all_me(_svc: ServiceToken, RequireRegistered(claims): RequireRegistered, State(state): State<AppState>) -> impl IntoResponse {
+    let Some(oid) = safe_object_id(&claims.sub) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
+    };
+    bump_token_version(&state, oid, "me").await
+}
+
+async fn admin_signout_user(_svc: ServiceToken, AuthToken(claims): AuthToken, State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    if claims.role != "admin" {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+    }
+    let Some(oid) = safe_object_id(&id) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
+    };
+    bump_token_version(&state, oid, "admin").await
+}
+
 // ── PATCH /admin/users/:id ────────────────────────────────────────────────────
 // Atomically update tier and/or role in one request. When an admin patches their
 // own account a fresh JWT is returned so their session stays valid.
@@ -1748,6 +1783,7 @@ async fn main() {
         .route("/users/me/keys",             put(put_keys))
         .route("/users/me/keys",             get(get_keys))
         .route("/users/me/preferences",      get(get_preferences).put(put_preferences))
+        .route("/users/me/signout-all",      post(signout_all_me))
         .route("/users/me/password/start",   post(users_me_password_start))
         .route("/users/me/password/finish",  post(users_me_password_finish))
         .route("/admin/config",              get(admin_get_config))
@@ -1757,6 +1793,7 @@ async fn main() {
         .route("/admin/users/{id}",              patch(admin_patch_user))
         .route("/admin/users/{id}/tier",         patch(admin_patch_tier))
         .route("/admin/users/{id}/role",         patch(admin_patch_role))
+        .route("/admin/users/{id}/signout",      post(admin_signout_user))
         .route("/admin/venues/{id}/manager",     patch(admin_patch_venue_manager))
         .route("/manager/venues",            get(get_manager_venues).post(post_manager_venues))
         .route("/manager/venues/{id}",       put(put_manager_venue).delete(delete_manager_venue))

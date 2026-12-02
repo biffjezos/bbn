@@ -137,6 +137,25 @@ export async function initBlockedUsers() {
   }
 }
 
+// ── Sessions ──────────────────────────────────────────────
+export function initSignOutAll() {
+  const wrap = document.getElementById('signOutAllWrap');
+  const btn  = document.getElementById('signOutAllBtn');
+  if (!wrap || !btn) return;
+  wrap.classList.remove('d-none');
+  btn.onclick = async () => {
+    if (!window.confirm(t('settings.signout_all.confirm'))) return;
+    btn.disabled = true;
+    try {
+      await Api.signOutEverywhere();
+      await Auth.logout();
+    } catch (err) {
+      console.error('[Settings] signOutEverywhere failed:', err.message);
+      btn.disabled = false;
+    }
+  };
+}
+
 // ── Danger Zone ───────────────────────────────────────────
 export function initDangerZone() {
   const wrap    = document.getElementById('dangerZoneWrap');
@@ -182,6 +201,7 @@ export async function initSettings() {
 
   // No API dependency — show immediately
   initPreferences();
+  initSignOutAll();
   initDangerZone();
 
   // API-dependent sections run in parallel (don't block each other or preferences)

@@ -207,6 +207,12 @@ async fn main() {
         features_cache:    Arc::new(TokioRwLock::new(None)),
     };
 
+    // The deny list of logged-out tokens expires by itself (TTL index).
+    if let Err(e) = state.auth.revocations().ensure_index().await {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    }
+
     // Background: refresh JWT TTL every 60 s
     {
         let s = state.clone();

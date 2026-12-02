@@ -174,6 +174,9 @@ async function runUserSearch() {
     out.querySelectorAll('[data-save-user]').forEach(function (btn) {
       btn.addEventListener('click', function () { saveUserChanges(btn.dataset.saveUser); });
     });
+    out.querySelectorAll('[data-signout-user]').forEach(function (btn) {
+      btn.addEventListener('click', function () { signOutUser(btn.dataset.signoutUser); });
+    });
     out.querySelectorAll('[data-reassign-venue]').forEach(function (btn) {
       btn.addEventListener('click', function () { reassignVenueManager(btn.dataset.reassignVenue); });
     });
@@ -250,6 +253,9 @@ function renderUserCard(u) {
     '      <button class="btn btn-bbn-ghost btn-sm" data-reassign-venue="' + escHtml(u.userId) + '">',
     '        <i class="bi bi-person-fill-gear me-1"></i>' + bbnT('admin.reassign_manager.button'),
     '      </button>',
+    '      <button class="btn btn-bbn-ghost btn-sm" data-signout-user="' + escHtml(u.userId) + '">',
+    '        <i class="bi bi-box-arrow-right me-1"></i>' + bbnT('admin.signout_user.button'),
+    '      </button>',
     '      <span id="save-status-' + escHtml(u.userId) + '" class="u-fs-0-8rem"></span>',
     '    </div>',
   ].join('') : [
@@ -288,6 +294,9 @@ function renderUserCard(u) {
     '    <div class="d-flex align-items-center gap-3">',
     '      <button class="btn btn-bbn-primary btn-sm" data-save-user="' + escHtml(u.userId) + '">',
     '        <i class="bi bi-check2 me-1"></i>' + bbnT('admin.save_changes.button'),
+    '      </button>',
+    '      <button class="btn btn-bbn-ghost btn-sm" data-signout-user="' + escHtml(u.userId) + '">',
+    '        <i class="bi bi-box-arrow-right me-1"></i>' + bbnT('admin.signout_user.button'),
     '      </button>',
     '      <span id="save-status-' + escHtml(u.userId) + '" class="u-fs-0-8rem"></span>',
     '    </div>',
@@ -336,6 +345,19 @@ async function _maybeLoadManagerDropdown(userId) {
         }).join('');
   } catch (e) {
     sel.innerHTML = '<option value="">' + bbnT('admin.load_managers_failed.option') + '</option>';
+  }
+}
+
+async function signOutUser(userId) {
+  var statusEl = document.getElementById('save-status-' + userId);
+  if (!window.confirm(bbnT('admin.signout_user.confirm'))) return;
+  try {
+    await window.Api.adminSignOutUser(userId);
+    statusEl.className = 'text-success';
+    statusEl.textContent = bbnT('admin.signout_user.done.status');
+  } catch (err) {
+    statusEl.className = 'text-danger';
+    statusEl.textContent = err.message;
   }
 }
 

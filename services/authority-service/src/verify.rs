@@ -65,6 +65,13 @@ pub async fn authority_verify(
         Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token invalid or expired.", "code": "TOKEN_INVALID" }))).into_response(),
     };
 
+    // ── 1b. revoked (logged-out) token ────────────────────────────────────────
+    match state.auth.check_not_revoked(&claims).await {
+        Ok(()) => {}
+        Err(bbn_auth::AuthError::TokenRevoked) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
+        Err(e) => { eprintln!("[authority/verify] revocation check: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+    }
+
     // ── 2. tokenVersion check for registered users ───────────────────────────
     if matches!(claims.role.as_str(), "user" | "admin" | "venue_manager") {
         let Some(oid) = safe_object_id(&claims.sub) else {

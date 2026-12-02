@@ -300,7 +300,7 @@ impl AuthConfig {
     /// Start-up self-check: a token made by the signer must verify with the configured public keys.
     /// Catches a signing key whose public key is missing from the list, or a mismatched pair.
     pub(crate) fn self_check(&self, signer: &Signer<User>, verifier: &Verifier<User>) -> Result<(), String> {
-        let ext = BbnExt { tier: None, account_type: "probe".into() };
+        let ext = BbnExt { tier: None, account_type: "probe".into(), jti: None };
         let claims = Claims::new("probe", "guest", None, std::time::Duration::from_secs(60), ext);
         let token = signer.issue(&claims).map_err(|e| format!("USER_TOKEN_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
         verifier

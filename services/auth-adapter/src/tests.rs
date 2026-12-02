@@ -140,7 +140,7 @@ async fn an_expired_token_is_refused() {
     let keys = Keys::new();
     let r = app(&keys).await;
     let signer = Signer::<User>::ed25519(&keys.user.private, "k1").unwrap();
-    let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
+    let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into(), jti: None };
     let mut claims = Claims::new("g", "guest", None, Duration::from_secs(60), ext);
     claims.iat = now() - 7200;
     claims.exp = now() - 3600;
@@ -175,7 +175,7 @@ async fn alg_none_and_foreign_keys_are_refused() {
     // signed with another Ed25519 key under the right key id
     let other = pair();
     let signer = Signer::<User>::ed25519(&other.private, "k1").unwrap();
-    let ext = BbnExt { tier: Some("regular".into()), account_type: "user".into() };
+    let ext = BbnExt { tier: Some("regular".into()), account_type: "user".into(), jti: None };
     let claims = Claims::new("x", "admin", Some(0), Duration::from_secs(600), ext);
     let (st, _) = call(&r, "/admin", &bearer_header(&signer.issue(&claims).unwrap())).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
@@ -232,6 +232,42 @@ async fn plain_identity_headers_are_never_believed() {
     assert_eq!((st, b.as_str()), (StatusCode::OK, "g9|guest|guest|0|None|false"));
     let (st, _) = call(&r, "/gateway", &[]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn every_token_has_its_own_id() {
+    let keys = Keys::new();
+    let ctx = keys.issuer().await;
+    let a = ctx.decode_user_token(&keys.user_token("user").await).unwrap();
+    let b = ctx.decode_user_token(&keys.user_token("user").await).unwrap();
+    let (ja, jb) = (a.jti.clone().unwrap(), b.jti.clone().unwrap());
+    assert!(ja.len() == 32 && ja.bytes().all(|c| c.is_ascii_hexdigit()) && ja != jb, "{ja} {jb}");
+    assert!(a.exp > now(), "the claims carry the expiry (the deny list entry lives until then)");
+    assert!(ctx.decode_user_token(&keys.guest_token("g").await).unwrap().jti.is_some());
+}
+
+/// The revocation check: guests and tokens without an id are not looked up; a registered token IS, and a database
+/// that cannot answer is an error, never "not revoked" (fails closed).
+#[tokio::test]
+async fn the_revocation_check_fails_closed_for_registered_tokens() {
+    let keys = Keys::new();
+    let ctx = keys.ctx(Role::USERS).await; // its database is unreachable in tests
+    let claims = |role: &str, jti: Option<&str>| UserClaims {
+        sub: "65f000000000000000000001".into(), role: role.into(), tier: None, tv: Some(1),
+        account_type: "user".into(), jti: jti.map(String::from), exp: now() + 600,
+    };
+    assert!(ctx.check_not_revoked(&claims("guest", Some("j"))).await.is_ok(), "guests are not revocable");
+    assert!(ctx.check_not_revoked(&claims("user", None)).await.is_ok(), "a token without an id cannot be looked up");
+    for role in ["user", "admin", "venue_manager"] {
+        assert!(ctx.check_not_revoked(&claims(role, Some("j"))).await.is_err(), "{role}: unknown state is not 'not revoked'");
+    }
+}
+
+#[test]
+fn a_revocation_expires_with_the_token() {
+    let d = revocation_doc("abc", 1_800_000_000);
+    assert_eq!(d.get_str("_id").unwrap(), "abc");
+    assert_eq!(d.get_datetime("expiresAt").unwrap().timestamp_millis(), 1_800_000_000_000);
 }
 
 #[tokio::test]

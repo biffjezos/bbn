@@ -54,6 +54,18 @@ pub struct BbnExt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<String>,
     pub account_type: String,
+    /// Unique id of this token, so that one token can be revoked (logout). Tokens without one (older ones) can only
+    /// be revoked through the token version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jti: Option<String>,
+}
+
+/// 128 random bits as hex: the id of one token.
+fn new_jti() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// The claims as the services have always seen them (flat).
@@ -66,6 +78,10 @@ pub struct UserClaims {
     /// Token version.
     pub tv: Option<u32>,
     pub account_type: String,
+    /// Id of this token (`None` for tokens made before ids existed).
+    pub jti: Option<String>,
+    /// Expiry, seconds since the epoch.
+    pub exp: u64,
 }
 
 impl From<Claims<BbnExt>> for UserClaims {
@@ -76,6 +92,8 @@ impl From<Claims<BbnExt>> for UserClaims {
             tier: c.ext.tier,
             tv: c.tv,
             account_type: c.ext.account_type,
+            jti: c.ext.jti,
+            exp: c.exp,
         }
     }
 }
@@ -115,6 +133,56 @@ impl TokenVersionStore for MongoVersions {
             .await
             .map_err(AuthError::internal)?;
         Ok(found.map(|d| stored_version(version_from(&d))))
+    }
+}
+
+/// Revoked tokens (`revoked_tokens`, one document per token id, removed by a TTL index when the token would have
+/// expired anyway). Only registered accounts are checked, like the token version. A database error is an error,
+/// never "not revoked": the check fails closed.
+pub struct Revocations {
+    db: Database,
+}
+
+/// The document stored for a revoked token: `_id` = token id, `expiresAt` = when the token expires on its own.
+pub(crate) fn revocation_doc(jti: &str, exp: u64) -> mongodb::bson::Document {
+    let at = mongodb::bson::DateTime::from_millis(i64::try_from(exp).unwrap_or(i64::MAX / 1000).saturating_mul(1000));
+    doc! { "_id": jti, "expiresAt": at }
+}
+
+impl Revocations {
+    const COLLECTION: &'static str = "revoked_tokens";
+
+    /// Creates the TTL index (call once at start of the authority).
+    pub async fn ensure_index(&self) -> Result<(), String> {
+        use mongodb::{IndexModel, options::IndexOptions};
+        let opts = IndexOptions::builder().expire_after(Duration::from_secs(0)).build();
+        self.db
+            .collection::<mongodb::bson::Document>(Self::COLLECTION)
+            .create_index(IndexModel::builder().keys(doc! { "expiresAt": 1 }).options(opts).build())
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("revoked_tokens index: {e}"))
+    }
+
+    pub async fn revoke(&self, jti: &str, exp: u64) -> Result<(), AuthError> {
+        use mongodb::options::ReplaceOptions;
+        self.db
+            .collection::<mongodb::bson::Document>(Self::COLLECTION)
+            .replace_one(doc! { "_id": jti }, revocation_doc(jti, exp))
+            .with_options(ReplaceOptions::builder().upsert(true).build())
+            .await
+            .map(|_| ())
+            .map_err(AuthError::internal)
+    }
+
+    pub async fn is_revoked(&self, jti: &str) -> Result<bool, AuthError> {
+        self.db
+            .collection::<mongodb::bson::Document>(Self::COLLECTION)
+            .find_one(doc! { "_id": jti })
+            .projection(doc! { "_id": 1 })
+            .await
+            .map(|d| d.is_some())
+            .map_err(AuthError::internal)
     }
 }
 
@@ -170,6 +238,7 @@ pub struct AuthContext {
     /// The gateway's public keys; this service's own name is the only accepted audience.
     assertion_verifier: Arc<Verifier<Forwarded>>,
     versions: Arc<MongoVersions>,
+    revocations: Arc<Revocations>,
 }
 
 impl AuthContext {
@@ -196,8 +265,28 @@ impl AuthContext {
             service_verifier: Arc::new(service_verifier),
             assertion_verifier: Arc::new(cfg.assertion_verifier(cfg.role.audience)?),
             user_signer: signer.map(Arc::new),
-            versions: Arc::new(MongoVersions { db }),
+            versions: Arc::new(MongoVersions { db: db.clone() }),
+            revocations: Arc::new(Revocations { db }),
         })
+    }
+
+    /// The deny list of revoked tokens (the authority creates its index and writes to it).
+    pub fn revocations(&self) -> &Revocations {
+        &self.revocations
+    }
+
+    /// Has this registered account's token been revoked (logout)? Guests and tokens without an id are not revocable
+    /// this way; a database error is an error.
+    pub async fn check_not_revoked(&self, claims: &UserClaims) -> Result<(), AuthError> {
+        match &claims.jti {
+            Some(jti) if is_registered_role(&claims.role) => {
+                if self.revocations.is_revoked(jti).await? {
+                    return Err(AuthError::TokenRevoked);
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Verify signature and expiry only (no token-version check): for callers that check it themselves.
@@ -215,14 +304,14 @@ impl AuthContext {
 
     /// Sign a user token. The lifetime is the admin-configured one.
     pub fn issue_user_token(&self, p: UserTokenParams<'_>) -> Result<String, AuthError> {
-        let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string() };
+        let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string(), jti: Some(new_jti()) };
         let claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs), ext);
         self.sign(&claims)
     }
 
     /// Sign a guest token (15 minutes, no token version).
     pub fn issue_guest_token(&self, guest_id: &str) -> Result<String, AuthError> {
-        let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
+        let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into(), jti: Some(new_jti()) };
         let claims = Claims::new(guest_id, "guest", None, GUEST_TOKEN_TTL, ext);
         self.sign(&claims)
     }
@@ -319,7 +408,9 @@ where
 {
     let ctx = AuthContext::from_ref(state);
     let Auth { claims, .. } = Auth::<Bbn, P>::from_request_parts(parts, &ctx).await?;
-    Ok(claims.into())
+    let claims: UserClaims = claims.into();
+    ctx.check_not_revoked(&claims).await.map_err(ApiRejection)?;
+    Ok(claims)
 }
 
 /// Any valid user or guest token; registered roles are also checked against the token version.

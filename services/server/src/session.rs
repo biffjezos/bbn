@@ -126,10 +126,26 @@ pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
     }
 }
 
-/// `POST /api/auth/logout`: JavaScript cannot remove an HttpOnly cookie, so the server does.
-pub async fn logout(method: Method, headers: HeaderMap) -> Response {
+/// `POST /api/auth/logout`: the token is revoked at the authority (through the gateway) and the cookie removed.
+/// JavaScript cannot remove an HttpOnly cookie, so the server does. If the revocation call fails the cookie is
+/// removed anyway (the user's intent) and the failure is logged: the token then lives until it expires.
+pub async fn logout(State(state): State<Arc<AppState>>, method: Method, headers: HeaderMap) -> Response {
     if !csrf_ok(&method, &headers) {
         return forbidden();
+    }
+    if let Some(token) = extract_cookie(&headers, COOKIE_NAME) {
+        let sent = state
+            .http_client
+            .post(format!("{}/api/auth/logout", state.gateway_url))
+            .bearer_auth(&token)
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await;
+        match sent {
+            Ok(r) if r.status().is_success() => {}
+            Ok(r) => tracing::warn!("logout: the token could not be revoked ({})", r.status()),
+            Err(e) => tracing::warn!("logout: the token could not be revoked ({e})"),
+        }
     }
     with_cookie(no_store((StatusCode::OK, Json(json!({ "ok": true }))).into_response()), &clear_cookie_value())
 }
