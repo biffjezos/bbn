@@ -23,7 +23,7 @@ function escHtml(str) {
 
 function isRegistered() {
   try {
-    return typeof Auth?.isRegistered === 'function' ? Auth.isRegistered() : ['user','admin','venue_manager','api-user'].includes(Auth.getRole());
+    return typeof Auth?.isRegistered === 'function' ? Auth.isRegistered() : false;
   } catch { return false; }
 }
 

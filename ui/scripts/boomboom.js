@@ -39,10 +39,6 @@ const PROTECTED_PATHS = [
 ];
 
 // ------------------ Helpers ------------------
-function getRole() {
-  return Auth.getRole();
-}
-
 // The UI follows the state of the app (app-state.js): only what works is offered. Bootstrap classes only.
 // Shown AFTER the session is known, so a signed-in admin does not see a notice that is not meant for them.
 function renderAppState() {
@@ -55,7 +51,7 @@ function renderAppState() {
   if (mode === null || mode === 'open') return;
   const text = mode === 'setup' ? t('app.setup_pending.notice')
     : mode === 'closed' ? t('app.unavailable.notice')
-    : Auth.getRole() === 'admin' ? t('app.setup_code_still_set.notice')
+    : Auth.isAdmin() ? t('app.setup_code_still_set.notice')
     : t('app.closed.notice');
   const div = document.createElement('div');
   div.className = 'alert alert-warning mb-0 rounded-0 text-center bbn-app-closed-banner';
@@ -139,7 +135,7 @@ function syncOffcanvas(isReg) {
   if (!guestMenu || !userMenu) return;
 
   if (adminLink) {
-    adminLink.classList.toggle('d-none', !(isReg && getRole() === 'admin'));
+    adminLink.classList.toggle('d-none', !(isReg && Auth.isAdmin()));
   }
 
   if (isReg) {

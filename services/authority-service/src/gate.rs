@@ -57,7 +57,7 @@ impl Mode {
     pub fn allows_login_of(self, role: &str) -> bool {
         match self {
             Self::Open => true,
-            Self::Lockdown => role == "admin",
+            Self::Lockdown => bbn_auth::roles::is_admin(role),
             Self::Closed | Self::SetupOpen => false,
         }
     }
@@ -171,7 +171,7 @@ impl Gate {
     async fn refresh(&self, db: &Database) -> Result<Snapshot, String> {
         let users = db.collection::<mongodb::bson::Document>("users");
         let meta = db.collection::<mongodb::bson::Document>("meta_state");
-        let admin_exists = users.find_one(doc! { "role": "admin" }).await.map_err(|e| format!("admin lookup: {e}"))?.is_some();
+        let admin_exists = users.find_one(doc! { "role": bbn_auth::roles::ADMIN }).await.map_err(|e| format!("admin lookup: {e}"))?.is_some();
         if !admin_exists {
             revoke_all_sessions_once(db).await?;
         } else {

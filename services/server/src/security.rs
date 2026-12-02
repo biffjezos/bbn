@@ -297,6 +297,29 @@ mod tests {
     /// The policy has no 'unsafe-inline' for styles, so the browser drops every style attribute and <style> element.
     /// This keeps them out of the templates and out of the HTML the scripts build, and checks that every `u-*` class
     /// used there is defined (a typo would silently lose its styling).
+    /// The page does not decide what a role means: it asks `Auth.isAdmin()`, `Auth.isRegistered()` and so on (answers
+    /// from the server, `/api/session`). No list of role names and no comparison of the current user's role.
+    #[test]
+    fn scripts_do_not_decide_what_a_role_means() {
+        let mut scripts = Vec::new();
+        walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
+        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
+        assert!(scripts.len() > 5, "found no scripts: this check would pass without checking anything");
+        let mut problems = Vec::new();
+        for f in &scripts {
+            let text = std::fs::read_to_string(f).unwrap();
+            let name = f.display().to_string();
+            for (i, line) in text.lines().enumerate() {
+                let l = line.trim_start();
+                if l.starts_with("//") { continue; }
+                let list = ["['user'", "[\"user\"", "'admin', 'venue_manager'", "'user', 'admin'", "['admin'"].iter().any(|p| line.contains(p));
+                let own_role = ["getRole() ===", "getRole() !==", "getRole() ==", "getRole()).includes", "getRole() &&"].iter().any(|p| line.contains(p));
+                if list || own_role { problems.push(format!("{name}:{}: {}", i + 1, line.trim())); }
+            }
+        }
+        assert!(problems.is_empty(), "ask the Auth helpers (isAdmin, isRegistered, ...) instead:\n  {}", problems.join("\n  "));
+    }
+
     /// The login token lives only in the HttpOnly cookie: no script may read, store or send it.
     #[test]
     fn scripts_never_touch_the_login_token() {

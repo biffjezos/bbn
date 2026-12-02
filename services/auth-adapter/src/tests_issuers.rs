@@ -71,3 +71,50 @@ fn no_shared_secret_and_no_plain_identity_headers_anywhere() {
     assert!(checked >= 8, "found only {checked} source files: this check would pass without checking anything");
     assert!(offenders.is_empty(), "legacy auth paths are removed:\n  {}", offenders.join("\n  "));
 }
+
+/// Services never spell a role name next to the word "role": they ask `bbn_auth::roles` (roles.rs). A new role is added
+/// there and nowhere else.
+#[test]
+fn no_service_spells_a_role_name_outside_roles_rs() {
+    const NAMES: [&str; 5] = ["admin", "user", "venue_manager", "api-user", "guest"];
+    let services = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut checked = 0;
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&services).unwrap().flatten() {
+        if !entry.path().join("src").is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        rust_files(&entry.path().join("src"), &mut files);
+        for f in files {
+            let fname = f.file_name().unwrap().to_string_lossy().to_string();
+            // the definition itself and the adapter's own tests (they name roles to prove behaviour)
+            if fname == "roles.rs" || (fname.starts_with("tests") && fname.ends_with(".rs")) {
+                continue;
+            }
+            checked += 1;
+            let text = std::fs::read_to_string(&f).unwrap();
+            // test modules at the end of a file are not production code
+            let code = text.split("#[cfg(test)]").next().unwrap_or("");
+            for (i, line) in code.lines().enumerate() {
+                let l = line.trim_start();
+                if l.starts_with("//") || !l.to_ascii_lowercase().contains("role") {
+                    continue;
+                }
+                // the account type ("user", "venue") is not a role, and a JSON key such as "admin": ... is not a role value
+                if line.contains("account_type") || line.contains("accountType") {
+                    continue;
+                }
+                let spelled = NAMES.iter().any(|n| {
+                    let quoted = format!("\"{n}\"");
+                    line.match_indices(&quoted).any(|(at, _)| !line[at + quoted.len()..].trim_start().starts_with(':'))
+                });
+                if spelled {
+                    offenders.push(format!("{}:{}: {}", f.display(), i + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(checked >= 8, "found only {checked} source files: this check would pass without checking anything");
+    assert!(offenders.is_empty(), "spell roles through bbn_auth::roles, not as strings:\n  {}", offenders.join("\n  "));
+}

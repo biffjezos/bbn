@@ -73,14 +73,10 @@ pub fn origin_matches_host(headers: &HeaderMap) -> bool {
     }
 }
 
-/// The role whose bearer tokens may be used from scripts. It is a role, not a tier: the account's tier (guest,
-/// regular, premium, unrestricted) stays whatever the admin set.
-pub const API_ROLE: &str = "api-user";
-
 /// May a request that carries its token as an `Authorization` header (the way a script does) go on? Only for the
-/// api-user role; the website itself never sends that header, it uses the HttpOnly cookie.
+/// api-user role (bbn_auth::roles); the website itself never sends that header, it uses the HttpOnly cookie.
 pub fn bearer_allowed(role: &str) -> bool {
-    role == API_ROLE
+    bbn_auth::roles::may_use_script_api(role)
 }
 
 /// Does the request look like it comes from this website's own pages? Browsers set these headers themselves and a
@@ -185,6 +181,10 @@ pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
             "role": c.role,
             "tier": c.tier,
             "accountType": c.account_type,
+            // What the role means is decided here (bbn_auth::roles), so the page never lists role names itself.
+            "registered": bbn_auth::roles::is_registered(&c.role),
+            "admin": bbn_auth::roles::is_admin(&c.role),
+            "venueManager": bbn_auth::roles::is_venue_manager(&c.role),
         }))
         .into_response(),
     )

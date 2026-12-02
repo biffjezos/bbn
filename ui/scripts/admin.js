@@ -8,10 +8,6 @@ function escHtml(s) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function getAdminRole() {
-  return window.Auth.getRole();
-}
-
 function getAdminSub() {
   return window.Auth.getMyId();
 }
@@ -69,7 +65,7 @@ async function initAdmin() {
   var panel = document.getElementById('adminPanel');
   if (!panel) return;
 
-  if (getAdminRole() !== 'admin') {
+  if (!window.Auth.isAdmin()) {
     panel.innerHTML = '<div class="alert alert-danger mt-4">' + bbnT('admin.access_denied.error') + '</div>';
     return;
   }

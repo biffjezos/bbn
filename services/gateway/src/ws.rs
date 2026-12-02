@@ -216,7 +216,7 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
         Ok(c)  => c,
         Err(_) => { tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return; }
     };
-    if !matches!(claims.role.as_str(), "user" | "admin" | "api-user") {
+    if !bbn_auth::roles::is_individual(&claims.role) {
         tx.send(ws_close(4003, "Registered account required")).ok(); sender_task.abort(); return;
     }
     if !crate::guards::token_is_valid(&state, &token).await {

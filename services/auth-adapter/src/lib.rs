@@ -30,6 +30,7 @@ use tokio::sync::Mutex;
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
 mod config;
+pub mod roles;
 mod limiter;
 mod opaque;
 pub use config::{AuthConfig, KeyVars, Role, TokenDecoder};
@@ -38,12 +39,7 @@ pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_
 
 // ── Claims ────────────────────────────────────────────────────────────────────
 
-/// Roles that belong to a registered account (and are therefore revocable via `tokenVersion`).
-pub const REGISTERED_ROLES: [&str; 4] = ["user", "admin", "venue_manager", "api-user"];
-
-fn is_registered_role(role: &str) -> bool {
-    REGISTERED_ROLES.contains(&role)
-}
+// The roles and what each may do: roles.rs (the only place that spells role names).
 
 /// bbn's claims next to the library's registered ones (`sub`, `role`, `tv`, `iat`, `exp`).
 /// The JSON names are the ones bbn has always used, so tokens issued before the migration verify.
@@ -205,7 +201,7 @@ impl Policy<Bbn> for AnyUser {
         Ok(())
     }
     fn revocable(claims: &Claims<BbnExt>) -> bool {
-        is_registered_role(&claims.role)
+        roles::is_registered(&claims.role)
     }
 }
 
@@ -214,7 +210,7 @@ pub struct Registered;
 
 impl Policy<Bbn> for Registered {
     fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
-        if is_registered_role(&claims.role) { Ok(()) } else { Err(Denied("REGISTERED_REQUIRED")) }
+        if roles::is_registered(&claims.role) { Ok(()) } else { Err(Denied("REGISTERED_REQUIRED")) }
     }
 }
 
@@ -223,7 +219,7 @@ pub struct Admin;
 
 impl Policy<Bbn> for Admin {
     fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
-        if claims.role == "admin" { Ok(()) } else { Err(Denied("ADMIN_REQUIRED")) }
+        if roles::is_admin(&claims.role) { Ok(()) } else { Err(Denied("ADMIN_REQUIRED")) }
     }
 }
 
@@ -280,7 +276,7 @@ impl AuthContext {
 
     /// Is a registered account's token still current: its account exists and its version equals the stored one?
     pub async fn check_token_version(&self, claims: &UserClaims) -> Result<(), AuthError> {
-        if !is_registered_role(&claims.role) {
+        if !roles::is_registered(&claims.role) {
             return Ok(());
         }
         match self.stored_token_version(&claims.sub).await? {
@@ -298,7 +294,7 @@ impl AuthContext {
     /// this way; a database error is an error.
     pub async fn check_not_revoked(&self, claims: &UserClaims) -> Result<(), AuthError> {
         match &claims.jti {
-            Some(jti) if is_registered_role(&claims.role) => {
+            Some(jti) if roles::is_registered(&claims.role) => {
                 if self.revocations.is_revoked(jti).await? {
                     return Err(AuthError::TokenRevoked);
                 }
@@ -530,10 +526,10 @@ pub struct GatewayIdentity {
 
 impl GatewayIdentity {
     pub fn is_guest(&self) -> bool {
-        self.role == "guest"
+        roles::is_guest(&self.role)
     }
     pub fn is_registered(&self) -> bool {
-        is_registered_role(&self.role)
+        roles::is_registered(&self.role)
     }
     pub fn has_feature(&self, f: &str) -> bool {
         self.features.iter().any(|x| x == f)

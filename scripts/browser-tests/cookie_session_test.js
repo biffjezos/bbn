@@ -48,6 +48,7 @@ const gw = http.createServer((q, r) => {
     check('login answer has no token, has userId', login.status === 200 && !('token' in login.body) && login.body.userId === '65f000000000000000000001', JSON.stringify(login.body));
     const sess = await p.evaluate(() => fetch('/api/session').then(r => r.json()));
     check('/api/session gives the claims (admin)', sess.authenticated && sess.role === 'admin' && sess.userId === '65f000000000000000000001' && !('token' in sess), JSON.stringify(sess));
+    check('/api/session says what the role means (registered, admin), the page lists no roles', sess.registered === true && sess.admin === true && sess.venueManager === false, JSON.stringify(sess));
     const reg = await p.evaluate(async () => { await window.Auth.init(); return { reg: window.Auth.isRegistered(), role: window.Auth.getRole(), id: window.Auth.getMyId(), tier: window.Auth.getTier() }; });
     check('Auth.init after a reload takes the session from the cookie', reg.reg && reg.role === 'admin' && reg.id === '65f000000000000000000001' && reg.tier === 'regular', JSON.stringify(reg));
     // nothing readable by script

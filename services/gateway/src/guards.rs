@@ -96,10 +96,12 @@ pub async fn authority_guard(
 /// Returns an error response if the identity's role doesn't match `required`.
 pub fn role_guard(identity: &VerifyResponse, required: &str) -> Option<axum::response::Response> {
     if identity.role != required {
-        let (msg, code) = match required {
-            "admin"         => ("Admin access required.",         "ADMIN_REQUIRED"),
-            "venue_manager" => ("Venue manager role required.",   "MANAGER_REQUIRED"),
-            _               => ("Insufficient role.",             "ROLE_REQUIRED"),
+        let (msg, code) = if required == bbn_auth::roles::ADMIN {
+            ("Admin access required.", "ADMIN_REQUIRED")
+        } else if required == bbn_auth::roles::VENUE_MANAGER {
+            ("Venue manager role required.", "MANAGER_REQUIRED")
+        } else {
+            ("Insufficient role.", "ROLE_REQUIRED")
         };
         Some((StatusCode::FORBIDDEN, Json(json!({ "error": msg, "code": code }))).into_response())
     } else {

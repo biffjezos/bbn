@@ -43,16 +43,13 @@ pub fn is_valid_email_hash(h: &str) -> bool {
 // ── Valid tiers / roles ───────────────────────────────────────────────────────
 
 const VALID_USER_TIERS: &[&str] = &["regular", "premium", "unrestricted"];
-/// "api-user" = a registered account that may also use the API from scripts with a bearer token (server/src/session.rs).
-/// It is independent of the tier (an api-user can be regular, premium, unrestricted or even guest tier).
-const VALID_USER_ROLES: &[&str] = &["user", "admin", "venue_manager", "api-user"];
 
 fn sanitize_tier(tier: Option<&str>) -> &str {
     tier.filter(|t| VALID_USER_TIERS.contains(t)).unwrap_or("regular")
 }
 
 fn sanitize_role(role: Option<&str>) -> &str {
-    role.filter(|r| VALID_USER_ROLES.contains(r)).unwrap_or("user")
+    role.filter(|r| bbn_auth::roles::is_assignable(r)).unwrap_or(bbn_auth::roles::USER)
 }
 
 // ── DB projection for login ───────────────────────────────────────────────────
@@ -269,7 +266,7 @@ async fn auth_register_finish(
     } else {
         false
     };
-    let new_role = if admin_registration { "admin" } else { "user" };
+    let new_role = if admin_registration { bbn_auth::roles::ADMIN } else { bbn_auth::roles::USER };
 
     let insert_result = state.db.collection::<mongodb::bson::Document>("users").insert_one(doc! {
         "_id": new_id,
@@ -423,7 +420,7 @@ async fn auth_login_finish(
 
 pub async fn auth_logout(svc: ServiceToken, AuthToken(claims): AuthToken, State(state): State<AppState>) -> impl IntoResponse {
     if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
-    if let (Some(jti), true) = (&claims.jti, bbn_auth::REGISTERED_ROLES.contains(&claims.role.as_str())) {
+    if let (Some(jti), true) = (&claims.jti, bbn_auth::roles::is_registered(&claims.role)) {
         if let Err(e) = state.auth.revocations().revoke(jti, claims.exp).await {
             eprintln!("[authority/logout] revoke: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
