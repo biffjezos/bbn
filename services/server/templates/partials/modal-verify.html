@@ -16,8 +16,14 @@
           {{ t(key="verify.privacy.text") }}
         </div>
 
-        <h6 class="mb-2">{{ t(key="verify.pose.heading") }}</h6>
-        <p class="fs-5 mb-3" id="verifyPoseText"></p>
+        <div class="ratio ratio-4x3 mb-3 rounded overflow-hidden bg-black d-none" id="verifyPreview">
+          <video id="verifyVideo" class="u-mirror" autoplay playsinline muted></video>
+        </div>
+
+        <div id="verifyPose" class="d-none">
+          <h6 class="mb-2">{{ t(key="verify.pose.heading") }}</h6>
+          <p class="fs-5 mb-3" id="verifyPoseText"></p>
+        </div>
 
         <div id="verifyStatus" class="text-muted-bb small mb-3" role="status"></div>
 
