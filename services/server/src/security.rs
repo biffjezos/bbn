@@ -51,6 +51,17 @@ pub struct SecurityConfig {
     pub mode: CspMode,
     /// Origin pattern of the map tiles, e.g. `https://tile.openstreetmap.org`.
     pub tile_origin: String,
+    /// Secret part of the report address (`/csp-report?k=...`), new at every start. Reports without it are refused,
+    /// so only a browser that was served this policy can file one (see [`csp_report`]).
+    pub report_key: String,
+}
+
+/// 128 random bits as hex, for [`SecurityConfig::report_key`].
+pub fn new_report_key() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// `https://{s}.tile.example.org/{z}/{x}/{y}.png` -> `https://*.tile.example.org`
@@ -100,7 +111,7 @@ pub fn csp_policy(cfg: &SecurityConfig, host: &str) -> String {
         "base-uri 'self'".to_string(),
         "form-action 'self'".to_string(),
         "frame-ancestors 'none'".to_string(),
-        "report-uri /csp-report".to_string(),
+        format!("report-uri /csp-report?k={}", cfg.report_key),
     ]
     .join("; ")
 }
@@ -176,7 +187,27 @@ pub fn parse_report(body: &[u8]) -> Option<(String, String)> {
     Some((clean(directive), origin_only(blocked)))
 }
 
-pub async fn csp_report(_headers: HeaderMap, body: Bytes) -> StatusCode {
+/// Equal without leaking where they differ.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A report counts only with the current key from the policy (the browser copies it from the policy it was served)
+/// and a report content type; everything else gets 404 as if the address did not exist. The key is readable by
+/// every visitor, so this keeps out blind posts, not someone who loads the page; size and log caps still apply.
+pub async fn csp_report(
+    State(key): State<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    if !q.get("k").is_some_and(|k| same_secret(k, &key)) {
+        return StatusCode::NOT_FOUND;
+    }
+    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !(ct.starts_with("application/csp-report") || ct.starts_with("application/reports+json") || ct.starts_with("application/json")) {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE;
+    }
     if body.len() <= 8 * 1024 && allow_log() {
         if let Some((directive, blocked)) = parse_report(&body) {
             eprintln!("[csp] violated={directive} blocked={blocked}");
@@ -190,7 +221,7 @@ mod tests {
     use super::*;
 
     fn cfg(mode: CspMode) -> SecurityConfig {
-        SecurityConfig { mode, tile_origin: "https://tile.openstreetmap.org".into() }
+        SecurityConfig { mode, tile_origin: "https://tile.openstreetmap.org".into(), report_key: "k1".into() }
     }
 
     #[test]
@@ -214,7 +245,7 @@ mod tests {
         assert!(directive("connect-src").contains("wss://boom.up.railway.app"));
         assert!(!directive("connect-src").contains("ws://"), "no plain ws outside local development");
         assert!(directive("img-src").contains("https://tile.openstreetmap.org"));
-        assert!(p.contains("report-uri /csp-report"));
+        assert!(p.contains("report-uri /csp-report?k=k1"));
     }
 
     #[test]
@@ -501,5 +532,30 @@ mod tests {
         let modern = br#"[{"type":"csp-violation","body":{"effectiveDirective":"img-src","blockedURL":"inline","documentURL":"https://boom.up.railway.app/"}}]"#;
         assert_eq!(parse_report(modern), Some(("img-src".into(), "inline".into())));
         assert_eq!(parse_report(b"not json"), None);
+    }
+
+    async fn report(key_in_url: Option<&str>, ct: &str) -> StatusCode {
+        let mut q = std::collections::HashMap::new();
+        if let Some(k) = key_in_url { q.insert("k".to_string(), k.to_string()); }
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_str(ct).unwrap());
+        csp_report(State("secret".into()), axum::extract::Query(q), h, Bytes::from_static(b"{}")).await
+    }
+
+    #[tokio::test]
+    async fn a_report_needs_the_current_key_and_a_report_content_type() {
+        assert_eq!(report(None, "application/csp-report").await, StatusCode::NOT_FOUND);
+        assert_eq!(report(Some("wrong"), "application/csp-report").await, StatusCode::NOT_FOUND);
+        assert_eq!(report(Some("secre"), "application/csp-report").await, StatusCode::NOT_FOUND);
+        assert_eq!(report(Some("secret"), "text/plain").await, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(report(Some("secret"), "application/csp-report").await, StatusCode::NO_CONTENT);
+        assert_eq!(report(Some("secret"), "application/reports+json").await, StatusCode::NO_CONTENT);
+    }
+
+    #[test]
+    fn the_report_key_is_random_hex() {
+        let (a, b) = (new_report_key(), new_report_key());
+        assert_eq!(a.len(), 32);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()) && a != b);
     }
 }
