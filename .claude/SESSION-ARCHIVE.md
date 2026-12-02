@@ -248,3 +248,17 @@ Step 10 (was 6) analysis: the `bbn_tok` cookie is only read by the server's page
 - Railway CLI + IaC how-to: `SESSION-ARCHIVE.md` section "Deployment (Railway)". Key design: `docs/key-protection.md`; env vars: `docs/deploy/railway.md`; README is current.
 - `ui/CLAUDE.md` still says "never modify crypto.js/crypto-worker.js": the owner allowed it for the key work (2026-12-01); ask before further crypto edits.
 
+
+
+---
+## Moved from SESSION.md on 2026-12-02 (finished work, kept for history)
+
+## State
+- **PR #130 is MERGED and DEPLOYED** (dev head 09d6309, all 8 services SUCCESS, guest/session smoke test passed). It contains hardening steps 1-10 and round 2: pinned non-root images, Ed25519 service/user/assertion keys (NO legacy: no JWT_SECRET/SERVICE_SECRET/HS256/X-Auth headers; keys mandatory per `Role`), signed per-service gateway identity, one token issuer (authority), library throttle, no inline styles (CSP `style-src 'self'`), admin self-promotion guard, `Retry-After` on 429, HttpOnly cookie-only session (`GET /api/session`, CSRF = SameSite=Strict + `X-Requested-With: bbn` + Origin/Sec-Fetch-Site), token revocation (jti deny list, logout revokes, "sign out on all devices", admin "sign out user"), `/csp-report` key.
+- Railway keys were set with `scripts/generate-railway-keys.sh` (run in the agent sandbox with the owner's OK); old JWT_SECRET/SERVICE_SECRET deleted. NEVER re-run the script without the owner's consent (`--force`): new keys sign everybody out.
+- A new PR is needed for the two small unmerged commits (only when the owner asks; PRs go to `dev`).
+
+## DONE in this round (branch, PR #131 + follow-up): admin setup code replaces ADMIN_BOOTSTRAP_USER_ID (`authority-service/src/gate.rs`, four states, owner's matrix 2026-12-02; guests blocked unless open; lockdown = admin only; no admin => all sessions revoked once via token-version bump + `meta_state` "notBefore"; forced logout on APP_CLOSED/TOKEN_REVOKED; status endpoint `/api/auth/status`; WS connect verifies with the authority). NOT integration-tested against MongoDB (none in the sandbox): the first live check is the owner's. NEXT in the plan (docs/architecture-scaling.md): atomic last-admin rule, complete deletion through the owning services, account suspend; then reserved nicknames + permissions; then multi-instance.
+
+## DONE (branch, not yet in a PR): CLOSED API (owner 2026-12-02): only /api/health open; other requests must look like the website (Sec-Fetch-Site/Origin/Referer, forgeable by scripts: said so to the owner) or carry a bearer token of an account with ROLE **api-user** (owner corrected 2026-12-02: a role, not a tier; independent of the tier; assigned by an admin in the admin page; every other account's bearer token is refused, admins' too; an api-user's login answer contains its token). WS handshake needs Origin. Enforced in `server/src/proxy.rs` + `session.rs`. TODO: audit items "user directory scraping via search" and "favourite/notification spam" added; account `[bOOmbOOm Assistant]` exists on the live app (creds in scratchpad `bbn_assistant.json`, favourites Biff+Emily, owner favourites back).
+
