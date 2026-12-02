@@ -87,8 +87,9 @@ pub fn csp_policy(cfg: &SecurityConfig, host: &str) -> String {
     [
         "default-src 'self'".to_string(),
         "script-src 'self' 'wasm-unsafe-eval'".to_string(),
-        // Inline style attributes are still used by the pages; scripts are what matter for the policy.
-        "style-src 'self' 'unsafe-inline'".to_string(),
+        // No inline styles: the pages use classes (ui/styles/utilities.css); a test fails if a style attribute or
+        // a <style> element comes back. Scripts may still set styles through the CSSOM (el.style.x = ...).
+        "style-src 'self'".to_string(),
         format!("img-src {}", img.join(" ")),
         "font-src 'self'".to_string(),
         format!("connect-src {}", connect.join(" ")),
@@ -260,6 +261,48 @@ mod tests {
             i += 1;
         }
         found
+    }
+
+    /// The policy has no 'unsafe-inline' for styles, so the browser drops every style attribute and <style> element.
+    /// This keeps them out of the templates and out of the HTML the scripts build, and checks that every `u-*` class
+    /// used there is defined (a typo would silently lose its styling).
+    #[test]
+    fn no_inline_styles_and_every_utility_class_exists() {
+        let mut files = Vec::new();
+        walk(&repo("templates"), &["html"], &mut files);
+        let mut scripts = Vec::new();
+        walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
+        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
+        assert!(files.len() > 5 && scripts.len() > 5, "found no templates or scripts: this check would pass without checking anything");
+        files.extend(scripts);
+        let css = std::fs::read_to_string(repo("../../ui/styles/utilities.css")).unwrap();
+        let defined: std::collections::HashSet<String> = css
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+            .filter_map(|w| w.strip_prefix('.')).map(str::to_string).collect();
+        assert!(defined.len() > 40, "utilities.css defines only {} classes", defined.len());
+        let mut problems = Vec::new();
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            let name = f.display().to_string();
+            if text.contains(" style=\"") || text.contains(" style='") { problems.push(format!("{name}: style attribute")); }
+            if text.contains("<style") { problems.push(format!("{name}: <style> element")); }
+            if text.contains("setAttribute('style'") || text.contains("setAttribute(\"style\"") { problems.push(format!("{name}: setAttribute('style')")); }
+            for (i, _) in text.match_indices("u-") {
+                let before = text[..i].chars().next_back().unwrap_or(' ');
+                if before.is_ascii_alphanumeric() || before == '-' || before == '_' { continue; } // part of another word
+                let word: String = text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+                if word.len() > 3 && word.chars().nth(2).is_some_and(|c| c.is_ascii_alphanumeric()) && !defined.contains(&word)
+                    && (word.starts_with("u-fs-") || word.starts_with("u-mw-") || word.starts_with("u-x") || word.starts_with("u-c-") || word.starts_with("u-td-")
+                        || word.starts_with("u-border") || word.starts_with("u-minw") || word.starts_with("u-minh") || word.starts_with("u-lh-")
+                        || word.starts_with("u-pl-") || word.starts_with("u-cur-") || word.starts_with("u-op-")) {
+                    problems.push(format!("{name}: class {word} is not defined in utilities.css"));
+                }
+            }
+        }
+        let base = std::fs::read_to_string(repo("templates/base.html")).unwrap();
+        let (a, b) = (base.find("/styles/boomboom.css"), base.find("/styles/utilities.css"));
+        assert!(matches!((a, b), (Some(a), Some(b)) if a < b), "base.html must load utilities.css AFTER boomboom.css");
+        assert!(problems.is_empty(), "inline styles are refused by the policy:\n  {}", problems.join("\n  "));
     }
 
     #[test]

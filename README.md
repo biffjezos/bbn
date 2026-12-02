@@ -46,7 +46,7 @@ Both parties derive the same AES-GCM key from their own private key and the othe
 - **Token version** — `tv` is a counter on the user document, bumped on password change and on role or tier changes, which invalidates every older token of that user without a deny list.
 - **Service tokens** — short-lived HS256 tokens signed with `SERVICE_SECRET`, carrying the name of the issuing service. The gateway adds one to every call it forwards. Internal endpoints name the services that may call them (for example only `location` may post range syncs), and only `server` has a public address; the other services sit on Railway's private network.
 - **Gateway** — verifies the user token with the authority service, injects the verified identity as headers, validates every path parameter (24-hex ids and plain names only, so nothing can be redirected to another internal path), and rate-limits per client IP (`TRUSTED_PROXY_HOPS` says how many proxy entries to trust).
-- **Browser hardening** — Content-Security-Policy in enforce mode, security headers, no inline scripts or handlers, vendored assets. Violations are reported to `/csp-report` (directive and origin only).
+- **Browser hardening** — Content-Security-Policy in enforce mode (no inline scripts, handlers or styles: styles are classes in `ui/styles/utilities.css`), security headers, vendored assets. Violations are reported to `/csp-report` (directive and origin only).
 
 ---
 

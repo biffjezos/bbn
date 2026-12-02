@@ -2,7 +2,7 @@
      MODAL — Create Account
      ============================================================ -->
 <div class="modal fade" id="registerModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered" style="max-width:440px">
+  <div class="modal-dialog modal-dialog-centered u-mw-440px">
     <div class="modal-content">
 
       <form id="registerForm" autocomplete="off">
@@ -33,7 +33,7 @@
         <div class="mb-3">
           <label class="form-label" for="regNickname">
             {{ t(key="register.nickname.label") }}
-            <span class="text-faint fw-normal ms-1" style="text-transform:none;letter-spacing:0">{{ t(key="register.nickname.hint") }}</span>
+            <span class="text-faint fw-normal ms-1 u-x16">{{ t(key="register.nickname.hint") }}</span>
           </label>
           <input
             type="text"
@@ -96,8 +96,8 @@
           {{ t(key="register.have_account.text") }}
           <a
             href="#"
-            class="text-pink"
-            style="text-decoration:none"
+            class="text-pink u-td-none"
+           
             data-bs-dismiss="modal"
             data-bs-toggle="modal"
             data-bs-target="#loginModal"

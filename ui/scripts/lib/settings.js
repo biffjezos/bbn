@@ -67,7 +67,7 @@ export async function initAppLimits() {
     if (info.message_radius  != null) rows.push(infoRow(t('settings.message_radius.label'), formatRadius(info.message_radius)));
     if (rows.length) {
       fields.innerHTML = rows.join('');
-      wrap.style.display = '';
+      wrap.classList.remove('d-none');
     }
   } catch { /* silently skip */ }
 }
@@ -81,7 +81,7 @@ export async function initPreferences() {
   const statusEl = document.getElementById('prefStatus');
   if (!wrap || !zoomEl || !favPinsEl || !saveBtn) return;
 
-  wrap.style.display = '';
+  wrap.classList.remove('d-none');
   zoomEl.value    = localStorage.getItem(PREF_MAP_ZOOM) || '17';
   favPinsEl.checked = localStorage.getItem(PREF_FAV_PINS) !== 'false';
 
@@ -152,7 +152,7 @@ export function initDangerZone() {
   const confBtn = document.getElementById('confirmDeleteBtn');
   if (!wrap || !openBtn || !modal || !input || !confBtn) return;
 
-  wrap.style.display = '';
+  wrap.classList.remove('d-none');
 
   // Enable confirm button only when nickname matches
   input.addEventListener('input', () => {

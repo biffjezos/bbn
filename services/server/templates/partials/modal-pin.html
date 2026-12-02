@@ -3,7 +3,7 @@
      Minimal: nickname · age · sex · link to full profile
      ============================================================ -->
 <div class="modal fade" id="pinModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered" style="max-width:320px">
+  <div class="modal-dialog modal-dialog-centered u-mw-320px">
     <div class="modal-content">
 
       <div class="modal-header border-0 pb-0">
@@ -18,17 +18,17 @@
         </div>
 
         <!-- Name -->
-        <h5 class="heading-serif mb-1" id="pinNickname" style="font-size:1.3rem">—</h5>
+        <h5 class="heading-serif mb-1 u-fs-1-3rem" id="pinNickname">—</h5>
 
         <!-- Meta row -->
-        <p class="text-muted-bb mb-1" style="font-size:0.85rem">
+        <p class="text-muted-bb mb-1 u-fs-0-85rem">
           <span id="pinAge">—</span>
           <span class="mx-1 text-faint">·</span>
           <span id="pinSex">—</span>
           <span class="mx-1 text-faint">·</span>
           <span id="pinDist">—</span>
         </p>
-        <p id="pinAccuracyWrap" class="d-none mb-3" style="font-size:0.78rem">
+        <p id="pinAccuracyWrap" class="d-none mb-3 u-fs-0-78rem">
           <span class="badge bg-secondary"><i class="bi bi-crosshair me-1"></i>{{ t(key="pin.approximate.label") }}</span>
         </p>
 
@@ -40,13 +40,13 @@
           <button type="button" id="pinFavBtn" class="btn btn-bbn-ghost w-100">
             <i class="bi bi-star me-2" id="pinFavIcon"></i><span id="pinFavLabel">{{ t(key="pin.favourite_add.button") }}</span>
           </button>
-          <a href="#" id="pinProfileLink" class="btn btn-bbn-outline w-100" style="border-color:var(--bbn-border)">
+          <a href="#" id="pinProfileLink" class="btn btn-bbn-outline w-100 u-border-color-var-bbn-border">
             <i class="bi bi-person me-2"></i>{{ t(key="pin.profile.button") }}
           </a>
-          <div class="border-top pt-1" style="border-color:var(--bbn-border) !important">
+          <div class="border-top pt-1 u-border-color-var-bbn-border">
             <button type="button" id="pinBlockBtn"
-              class="btn btn-link text-danger w-100 py-1"
-              style="font-size:0.8rem;text-decoration:none">
+              class="btn btn-link text-danger w-100 py-1 u-x15"
+             >
               <i class="bi bi-slash-circle me-1"></i>{{ t(key="pin.report_block.button") }}
             </button>
           </div>

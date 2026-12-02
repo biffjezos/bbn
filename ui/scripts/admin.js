@@ -132,7 +132,7 @@ async function renderUsersTab() {
     '  <div class="col-12 col-md-7">',
     '    <div class="input-group">',
     '      <input type="text" class="form-control" id="adminUserSearch" placeholder="' + escHtml(bbnT('admin.users_search.placeholder')) + '" />',
-    '      <select class="form-select" id="adminSearchBy" style="max-width:150px">',
+    '      <select class="form-select u-mw-150px" id="adminSearchBy">',
     '        <option value="nickname">' + bbnT('admin.search_by_nickname.option') + '</option>',
     '        <option value="id">' + bbnT('admin.search_by_id.option') + '</option>',
     '      </select>',
@@ -198,21 +198,21 @@ async function runUserSearch() {
 
 function renderUserCard(u) {
   var dot = u.online
-    ? '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#00e5a0;margin-right:6px;vertical-align:middle"></span>'
+    ? '<span class="u-x26"></span>'
     : '';
   var acctBadge  = u.accountType === 'venue'
-    ? '<span class="badge bg-secondary ms-1" style="font-size:0.65rem">' + bbnT('admin.badge_venue.label') + '</span>'
+    ? '<span class="badge bg-secondary ms-1 u-fs-0-65rem">' + bbnT('admin.badge_venue.label') + '</span>'
     : '';
   var adminBadge = u.role === 'admin'
-    ? '<span class="badge bg-danger ms-1" style="font-size:0.65rem">' + bbnT('admin.badge_admin.label') + '</span>'
+    ? '<span class="badge bg-danger ms-1 u-fs-0-65rem">' + bbnT('admin.badge_admin.label') + '</span>'
     : u.role === 'venue_manager'
-      ? '<span class="badge bg-info ms-1" style="font-size:0.65rem">' + bbnT('admin.badge_venue_manager.label') + '</span>'
+      ? '<span class="badge bg-info ms-1 u-fs-0-65rem">' + bbnT('admin.badge_venue_manager.label') + '</span>'
       : '';
 
   var isVenue = u.accountType === 'venue';
   var isSelf  = _selfPromotionGuard && u.userId === getAdminSub();
   var selfNote = isSelf
-    ? '<div class="small mt-2" style="color:var(--bbn-muted,#888)">'
+    ? '<div class="small mt-2 u-c-var-bbn-muted-888">'
       + '<i class="bi bi-lock me-1"></i>' + bbnT('admin.self_modify.notice') + '</div>'
     : '';
 
@@ -222,17 +222,17 @@ function renderUserCard(u) {
     '      <div class="col-12 col-sm-6 col-md-4">',
     '        <div class="small text-muted-bb mb-1">' + bbnT('admin.venue_id.label') + '</div>',
     '        <div class="d-flex align-items-center gap-1">',
-    '          <code style="font-size:0.72rem;word-break:break-all">' + escHtml(u.userId) + '</code>',
-    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.userId) + '" title="' + escHtml(bbnT('admin.copy_id.tooltip')) + '" style="line-height:1">',
-    '            <i class="bi bi-clipboard" style="font-size:0.72rem"></i>',
+    '          <code class="u-x25">' + escHtml(u.userId) + '</code>',
+    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1 u-lh-1" data-copy-id="' + escHtml(u.userId) + '" title="' + escHtml(bbnT('admin.copy_id.tooltip')) + '">',
+    '            <i class="bi bi-clipboard u-fs-0-72rem"></i>',
     '          </button>',
     '        </div>',
     '      </div>',
     '      <div class="col-12 col-sm-6 col-md-4">',
     '        <div class="small text-muted-bb mb-1">' + bbnT('admin.manager_id.label') + '</div>',
     '        <div class="d-flex align-items-center gap-1">',
-    '          <code style="font-size:0.72rem;word-break:break-all" id="mgr-current-' + escHtml(u.userId) + '">' + escHtml(u.managerId || '—') + '</code>',
-    '          ' + (u.managerId ? '<button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.managerId) + '" title="' + escHtml(bbnT('admin.copy_manager_id.tooltip')) + '" style="line-height:1"><i class="bi bi-clipboard" style="font-size:0.72rem"></i></button>' : ''),
+    '          <code class="u-x25" id="mgr-current-' + escHtml(u.userId) + '">' + escHtml(u.managerId || '—') + '</code>',
+    '          ' + (u.managerId ? '<button class="btn btn-bbn-ghost btn-sm p-0 px-1 u-lh-1" data-copy-id="' + escHtml(u.managerId) + '" title="' + escHtml(bbnT('admin.copy_manager_id.tooltip')) + '"><i class="bi bi-clipboard u-fs-0-72rem"></i></button>' : ''),
     '        </div>',
     '      </div>',
     '      <div class="col-6 col-md-2">',
@@ -256,16 +256,16 @@ function renderUserCard(u) {
     '      <button class="btn btn-bbn-ghost btn-sm" data-reassign-venue="' + escHtml(u.userId) + '">',
     '        <i class="bi bi-person-fill-gear me-1"></i>' + bbnT('admin.reassign_manager.button'),
     '      </button>',
-    '      <span id="save-status-' + escHtml(u.userId) + '" style="font-size:0.8rem"></span>',
+    '      <span id="save-status-' + escHtml(u.userId) + '" class="u-fs-0-8rem"></span>',
     '    </div>',
   ].join('') : [
     '    <div class="row g-3 mb-3">',
     '      <div class="col-12 col-sm-6 col-md-4">',
     '        <div class="small text-muted-bb mb-1">' + bbnT('admin.user_id.label') + '</div>',
     '        <div class="d-flex align-items-center gap-1">',
-    '          <code style="font-size:0.72rem;word-break:break-all">' + escHtml(u.userId) + '</code>',
-    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1" data-copy-id="' + escHtml(u.userId) + '" title="' + escHtml(bbnT('admin.copy_id.tooltip')) + '" style="line-height:1">',
-    '            <i class="bi bi-clipboard" style="font-size:0.72rem"></i>',
+    '          <code class="u-x25">' + escHtml(u.userId) + '</code>',
+    '          <button class="btn btn-bbn-ghost btn-sm p-0 px-1 u-lh-1" data-copy-id="' + escHtml(u.userId) + '" title="' + escHtml(bbnT('admin.copy_id.tooltip')) + '">',
+    '            <i class="bi bi-clipboard u-fs-0-72rem"></i>',
     '          </button>',
     '        </div>',
     '      </div>',
@@ -295,22 +295,22 @@ function renderUserCard(u) {
     '      <button class="btn btn-bbn-primary btn-sm" data-save-user="' + escHtml(u.userId) + '">',
     '        <i class="bi bi-check2 me-1"></i>' + bbnT('admin.save_changes.button'),
     '      </button>',
-    '      <span id="save-status-' + escHtml(u.userId) + '" style="font-size:0.8rem"></span>',
+    '      <span id="save-status-' + escHtml(u.userId) + '" class="u-fs-0-8rem"></span>',
     '    </div>',
   ].join('');
 
   return [
     '<div class="bbn-section mb-3" id="ucard-' + escHtml(u.userId) + '">',
-    '  <div class="d-flex align-items-center justify-content-between gap-3"',
-    '       style="cursor:pointer" data-toggle-card="' + escHtml(u.userId) + '">',
+    '  <div class="d-flex align-items-center justify-content-between gap-3 u-cur-pointer"',
+    '       data-toggle-card="' + escHtml(u.userId) + '">',
     '    <div class="text-truncate">',
     '      ' + dot + '<strong>' + escHtml(u.nickname) + '</strong>',
-    '      <span class="badge bg-' + escHtml(_tierCls(u.tier)) + ' ms-2" style="font-size:0.65rem">' + escHtml(u.tier) + '</span>',
+    '      <span class="badge bg-' + escHtml(_tierCls(u.tier)) + ' ms-2 u-fs-0-65rem">' + escHtml(u.tier) + '</span>',
     '      ' + acctBadge + adminBadge,
     '    </div>',
     '    <i class="bi bi-chevron-down text-muted flex-shrink-0"></i>',
     '  </div>',
-    '  <div class="d-none mt-3 pt-3" style="border-top:1px solid var(--bbn-border)"',
+    '  <div class="d-none mt-3 pt-3 u-border-top-1px-solid-var-bbn-border"',
     '       id="uexpand-' + escHtml(u.userId) + '">',
     expandedBody,
     '  </div>',
@@ -472,9 +472,9 @@ function renderTierRow(t) {
     '<div class="bbn-section mb-3 d-flex align-items-center justify-content-between gap-3 flex-wrap">',
     '  <div>',
     '    <span class="badge bg-' + escHtml(t.cls || 'secondary') + ' me-2">' + escHtml(t.label) + '</span>',
-    '    <code style="font-size:0.8rem">' + escHtml(t.name) + '</code>',
-    '    <span class="text-muted-bb ms-2" style="font-size:0.78rem">' + bbnT('admin.tier_rank.text', { rank: escHtml(String(t.rank)) }) + '</span>',
-    '    <span class="text-muted-bb ms-3" style="font-size:0.78rem">',
+    '    <code class="u-fs-0-8rem">' + escHtml(t.name) + '</code>',
+    '    <span class="text-muted-bb ms-2 u-fs-0-78rem">' + bbnT('admin.tier_rank.text', { rank: escHtml(String(t.rank)) }) + '</span>',
+    '    <span class="text-muted-bb ms-3 u-fs-0-78rem">',
     '      ' + bbnT('admin.tier_nearby.text', { nearby: escHtml(String(nearby)) }),
     '      · ' + bbnT('admin.tier_msg.text', { message: escHtml(String(message)) }),
     '    </span>',
@@ -524,7 +524,7 @@ function showTierForm(existing, allTiers) {
 
   var nameRow = isEdit ? '' : [
     '<div class="col-12 col-sm-6 col-md-3">',
-    '  <label class="form-label">' + bbnT('admin.tier_name.label') + ' <span class="text-muted-bb" style="font-size:0.75rem">' + bbnT('admin.tier_name.hint') + '</span></label>',
+    '  <label class="form-label">' + bbnT('admin.tier_name.label') + ' <span class="text-muted-bb u-fs-0-75rem">' + bbnT('admin.tier_name.hint') + '</span></label>',
     '  <input type="text" class="form-control" id="tf-name" placeholder="vip" />',
     '</div>',
   ].join('');
@@ -651,7 +651,7 @@ function renderRolesTab() {
     '  <div class="d-flex align-items-center justify-content-between mb-2">',
     '    <div><strong>user</strong> <span class="badge bg-secondary ms-2">' + bbnT('admin.role_default.label') + '</span></div>',
     '  </div>',
-    '  <ul class="text-muted-bb small mb-0" style="padding-left:1.2rem">',
+    '  <ul class="text-muted-bb small mb-0 u-pl-1-2rem">',
     '    <li>' + bbnT('admin.role_user_standard.text') + '</li>',
     '    <li>' + bbnT('admin.role_user_limits.text') + '</li>',
     '  </ul>',
@@ -660,12 +660,12 @@ function renderRolesTab() {
     '  <div class="d-flex align-items-center justify-content-between mb-2">',
     '    <div><strong>admin</strong> <span class="badge bg-danger ms-2">' + bbnT('admin.role_elevated.label') + '</span></div>',
     '  </div>',
-    '  <ul class="text-muted-bb small mb-2" style="padding-left:1.2rem">',
+    '  <ul class="text-muted-bb small mb-2 u-pl-1-2rem">',
     '    <li>' + bbnT('admin.role_admin_access.text') + '</li>',
     '    <li>' + bbnT('admin.role_admin_self_assign.text') + '</li>',
     '    <li>' + bbnT('admin.role_admin_token.text') + '</li>',
     '  </ul>',
-    '  <div class="small" style="color:var(--bbn-muted,#888)">',
+    '  <div class="small u-c-var-bbn-muted-888">',
     '    <i class="bi bi-lock me-1"></i>',
     '    ' + bbnT('admin.role_admin_guard.notice'),
     '  </div>',
@@ -674,7 +674,7 @@ function renderRolesTab() {
     '  <div class="d-flex align-items-center justify-content-between mb-2">',
     '    <div><strong>venue_manager</strong> <span class="badge bg-info ms-2">' + bbnT('admin.role_elevated.label') + '</span></div>',
     '  </div>',
-    '  <ul class="text-muted-bb small mb-0" style="padding-left:1.2rem">',
+    '  <ul class="text-muted-bb small mb-0 u-pl-1-2rem">',
     '    <li>' + bbnT('admin.role_vm_regular.text') + '</li>',
     '    <li>' + bbnT('admin.role_vm_manage.text') + '</li>',
     '    <li>' + bbnT('admin.role_vm_limit.text') + '</li>',
@@ -718,9 +718,9 @@ async function renderFeaturesTab() {
       features.forEach(function (f) {
         html.push('    <div class="col-12 col-sm-6 col-md-4">');
         html.push('      <div class="bbn-section p-3">');
-        html.push('        <div class="fw-semibold mb-1" style="font-size:0.9rem">' + escHtml(f.label) + '</div>');
+        html.push('        <div class="fw-semibold mb-1 u-fs-0-9rem">' + escHtml(f.label) + '</div>');
         html.push('        <code class="small text-muted-bb d-block mb-1">' + escHtml(f.name) + '</code>');
-        html.push('        <div class="small text-muted-bb mb-2" style="font-size:0.75rem">' + escHtml(f.description) + '</div>');
+        html.push('        <div class="small text-muted-bb mb-2 u-fs-0-75rem">' + escHtml(f.description) + '</div>');
         html.push('        <div class="d-flex align-items-center gap-2">');
         html.push('          <select class="form-select form-select-sm" id="feature-tier-' + escHtml(f.name) + '" data-feature-name="' + escHtml(f.name) + '">');
         TIER_ORDER.forEach(function (t) {
@@ -734,7 +734,7 @@ async function renderFeaturesTab() {
           + ' data-feature-desc="' + escHtml(f.description) + '"'
           + '>' + bbnT('admin.save.button') + '</button>');
         html.push('        </div>');
-        html.push('        <div id="feature-msg-' + escHtml(f.name) + '" class="small mt-1" style="min-height:1em"></div>');
+        html.push('        <div id="feature-msg-' + escHtml(f.name) + '" class="small mt-1 u-minh-1em"></div>');
         html.push('      </div>');
         html.push('    </div>');
       });
@@ -846,20 +846,20 @@ async function renderSettingsTab() {
     html.push('  <div class="row g-3">');
     sections[sec].forEach(function (s) {
       var restartNote = s.restartRequired
-        ? '<span class="text-muted-bb ms-1" style="font-size:0.7rem" title="' + escHtml(bbnT('admin.settings_restart.tooltip')) + '">' + bbnT('admin.settings_restart.text') + '</span>'
+        ? '<span class="text-muted-bb ms-1 u-fs-0-7rem" title="' + escHtml(bbnT('admin.settings_restart.tooltip')) + '">' + bbnT('admin.settings_restart.text') + '</span>'
         : '';
       html.push('    <div class="col-12 col-sm-6 col-md-4">');
       html.push('      <label class="form-label small mb-1" for="setting-' + escHtml(s.key) + '">');
       html.push('        ' + escHtml(s.label) + restartNote);
       html.push('      </label>');
-      html.push('      <div class="small text-muted-bb mb-1" style="font-size:0.7rem">' + escHtml(s.description) + '</div>');
+      html.push('      <div class="small text-muted-bb mb-1 u-fs-0-7rem">' + escHtml(s.description) + '</div>');
       html.push('      <div class="input-group input-group-sm">');
       html.push('        <input type="number" class="form-control" id="setting-' + escHtml(s.key) + '"');
       html.push('               data-setting-key="' + escHtml(s.key) + '"');
       html.push('               value="' + escHtml(String(s.value)) + '" min="0" />');
       html.push('        <button class="btn btn-bbn-primary btn-sm" data-save-setting="' + escHtml(s.key) + '">' + bbnT('admin.save.button') + '</button>');
       html.push('      </div>');
-      html.push('      <div id="setting-msg-' + escHtml(s.key) + '" class="small mt-1" style="min-height:1em"></div>');
+      html.push('      <div id="setting-msg-' + escHtml(s.key) + '" class="small mt-1 u-minh-1em"></div>');
       html.push('    </div>');
     });
     html.push('  </div>');
@@ -895,8 +895,8 @@ async function renderSettingsTab() {
         if (val === undefined || val === null) return;
         locHtml.push('  <div class="col-12 col-sm-6 col-md-4">');
         locHtml.push('    <div class="form-label small mb-1">' + escHtml(field.label) + '</div>');
-        locHtml.push('    <div class="small text-muted-bb mb-1" style="font-size:0.7rem">' + escHtml(field.description) + '</div>');
-        locHtml.push('    <div class="form-control form-control-sm text-muted-bb" style="background:var(--bbn-input-bg,#1a1a2e);cursor:default">' + escHtml(String(val)) + '</div>');
+        locHtml.push('    <div class="small text-muted-bb mb-1 u-fs-0-7rem">' + escHtml(field.description) + '</div>');
+        locHtml.push('    <div class="form-control form-control-sm text-muted-bb u-x24">' + escHtml(String(val)) + '</div>');
         locHtml.push('  </div>');
       });
       locHtml.push('</div>');

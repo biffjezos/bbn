@@ -13,14 +13,14 @@
         </a>
 
         <!-- Status badge — shrinks, never wraps -->
-        <span class="bbn-status flex-shrink-1 text-truncate me-auto" id="statusBadge" style="min-width:0">
+        <span class="bbn-status flex-shrink-1 text-truncate me-auto u-minw-0" id="statusBadge">
           <span class="bbn-status-dot" id="statusDot"></span>
           <span id="statusText" class="d-none d-md-inline">{{ t(key="nav.status.text") }}</span>
         </span>
 
         <!-- Guest session countdown -->
-        <span id="guestCountdown" class="d-none flex-shrink-0" style="font-size:0.72rem;color:var(--bbn-text-muted);white-space:nowrap">
-          <i class="bi bi-clock" style="font-size:0.7rem"></i>
+        <span id="guestCountdown" class="d-none flex-shrink-0 u-x21">
+          <i class="bi bi-clock u-fs-0-7rem"></i>
           <span id="countdownTimer">15:00</span>
         </span>
 
@@ -35,7 +35,7 @@
 
         <!-- Hamburger — always visible, never pushed to next line -->
         <div class="position-relative flex-shrink-0">
-          <span id="notifDot" class="d-none" style="width:8px;height:8px;background:#e5005a;border-radius:50%;position:absolute;top:4px;right:4px;pointer-events:none;z-index:1"></span>
+          <span id="notifDot" class="d-none u-x20"></span>
           <button
             class="navbar-toggler"
             type="button"
@@ -52,4 +52,4 @@
     </nav>
 
     <!-- Notification banners (populated by NotifModule in app.js) -->
-    <div id="notifBanner" style="position:fixed;top:56px;left:0;right:0;z-index:1029"></div>
+    <div id="notifBanner" class="u-x19"></div>

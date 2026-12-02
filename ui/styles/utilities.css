@@ -1,0 +1,73 @@
+/* Classes that replace the former inline `style` attributes, so the Content-Security-Policy can refuse inline styles.
+   Generated from the old attributes (see git history); `!important` stands in for the specificity of an inline style.
+   Keep this file loaded AFTER boomboom.css. Do not add `style="..."` attributes: a test fails if one appears. */
+
+.u-border-bottom-1px-solid-var-bbn-border { border-bottom: 1px solid var(--bbn-border) !important; }
+.u-border-bottom-color-var-bbn-danger-border { border-bottom-color: var(--bbn-danger-border) !important; }
+.u-border-color-var-bbn-border { border-color: var(--bbn-border) !important; }
+.u-border-color-var-bbn-danger-border { border-color: var(--bbn-danger-border) !important; }
+.u-border-top-1px-solid-var-bbn-border { border-top: 1px solid var(--bbn-border) !important; }
+.u-border-top-color-var-bbn-danger-border { border-top-color: var(--bbn-danger-border) !important; }
+.u-c-var-bbn-danger-text { color: var(--bbn-danger-text) !important; }
+.u-c-var-bbn-muted-888 { color: var(--bbn-muted,#888) !important; }
+.u-c-var-bbn-text-faint-aaa { color: var(--bbn-text-faint,#aaa) !important; }
+.u-cur-pointer { cursor: pointer !important; }
+.u-fs-0-65rem { font-size: 0.65rem !important; }
+.u-fs-0-72rem { font-size: 0.72rem !important; }
+.u-fs-0-75rem { font-size: 0.75rem !important; }
+.u-fs-0-78rem { font-size: 0.78rem !important; }
+.u-fs-0-7rem { font-size: 0.7rem !important; }
+.u-fs-0-85rem { font-size: 0.85rem !important; }
+.u-fs-0-8rem { font-size: 0.8rem !important; }
+.u-fs-0-9rem { font-size: 0.9rem !important; }
+.u-fs-1-1rem { font-size: 1.1rem !important; }
+.u-fs-1-3rem { font-size: 1.3rem !important; }
+.u-lh-1 { line-height: 1 !important; }
+.u-lh-1-6 { line-height: 1.6 !important; }
+.u-minh-1em { min-height: 1em !important; }
+.u-minw-0 { min-width: 0 !important; }
+.u-mw-150px { max-width: 150px !important; }
+.u-mw-320px { max-width: 320px !important; }
+.u-mw-360px { max-width: 360px !important; }
+.u-mw-380px { max-width: 380px !important; }
+.u-mw-400px { max-width: 400px !important; }
+.u-mw-420px { max-width: 420px !important; }
+.u-mw-440px { max-width: 440px !important; }
+.u-op-0-5 { opacity: 0.5 !important; }
+.u-pl-0 { padding-left: 0 !important; }
+.u-pl-1-2rem { padding-left: 1.2rem !important; }
+.u-td-none { text-decoration: none !important; }
+.u-x1 { color: var(--bbn-text-faint) !important; text-decoration: none !important; }
+.u-x10 { border: 1px solid var(--bbn-danger,#e05) !important; border-radius: var(--bbn-radius,12px) !important; padding: 1.25rem !important; }
+.u-x11 { color: var(--bbn-text-faint) !important; letter-spacing: 0.05em !important; text-transform: uppercase !important; font-size: 0.78rem !important; }
+.u-x12 { font-size: 0.8rem !important; font-weight: 400 !important; }
+.u-x13 { -webkit-text-fill-color: var(--bbn-danger-text) !important; background: none !important; color: var(--bbn-danger-text) !important; }
+.u-x14 { font-variant-numeric: tabular-nums !important; letter-spacing: .04em !important; }
+.u-x15 { font-size: 0.8rem !important; text-decoration: none !important; }
+.u-x16 { text-transform: none !important; letter-spacing: 0 !important; }
+.u-x17 { font-size: 0.9rem !important; line-height: 1.65 !important; }
+.u-x18 { font-size: 2.2rem !important; margin-bottom: 0.75rem !important; }
+.u-x19 { position: fixed !important; top: 56px !important; left: 0 !important; right: 0 !important; z-index: 1029 !important; }
+.u-x2 { font-size: 0.8rem !important; color: var(--bbn-text-faint) !important; }
+.u-x20 { width: 8px !important; height: 8px !important; background: #e5005a !important; border-radius: 50% !important; position: absolute !important; top: 4px !important; right: 4px !important; pointer-events: none !important; z-index: 1 !important; }
+.u-x21 { font-size: 0.72rem !important; color: var(--bbn-text-muted) !important; white-space: nowrap !important; }
+.u-x22 { font-size: 0.65rem !important; color: var(--bbn-text-faint,#555) !important; letter-spacing: 0.04em !important; }
+.u-x23 { font-size: 0.72rem !important; letter-spacing: 0.06em !important; text-transform: uppercase !important; }
+.u-x24 { background: var(--bbn-input-bg,#1a1a2e) !important; cursor: default !important; }
+.u-x25 { font-size: 0.72rem !important; word-break: break-all !important; }
+.u-x26 { display: inline-block; width: 8px !important; height: 8px !important; border-radius: 50% !important; background: #00e5a0 !important; margin-right: 6px !important; vertical-align: middle !important; }
+.u-x27 { margin: 0 !important; white-space: pre-wrap !important; word-break: break-all !important; }
+.u-x28 { display: flex; justify-content: space-between !important; padding: 2px 4px !important; }
+.u-x29 { position: fixed !important; bottom: 0 !important; left: 0 !important; right: 0 !important; max-height: 40vh !important; background: #000 !important; color: #0f0 !important; font-size: 11px !important; font-family: monospace !important; z-index: 99999 !important; overflow-y: auto !important; border-top: 2px solid #0f0 !important; padding: 4px !important; }
+.u-x3 { padding: 0.85rem 2.5rem !important; font-size: 1.05rem !important; border-radius: 50px !important; }
+.u-x30 { border-left: none !important; border-right: none !important; border-top: none !important; }
+.u-x31 { font-size: 0.875rem !important; text-decoration: none !important; }
+.u-x32 { cursor: pointer !important; font-size: 0.8rem !important; user-select: none !important; }
+.u-x33 { font-size: 0.78rem !important; color: var(--bbn-text-faint) !important; }
+.u-x34 { font-size: 0.8rem !important; opacity: 0.7 !important; }
+.u-x4 { color: var(--bbn-text-muted) !important; line-height: 2 !important; padding-left: 1.25rem !important; }
+.u-x5 { border: 1px solid var(--bbn-border) !important; border-radius: 16px !important; padding: 2rem !important; }
+.u-x6 { color: var(--bbn-text-muted) !important; line-height: 1.75 !important; }
+.u-x7 { font-size: 2rem !important; margin-bottom: 0.5rem !important; }
+.u-x8 { font-size: 3rem !important; margin-bottom: 1rem !important; }
+.u-x9 { max-width: 640px !important; padding: 3rem 1.5rem !important; }
