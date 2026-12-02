@@ -47,10 +47,11 @@ export default defineRailway(() => {
   const EMAIL_PEPPER = preserve();
   const OPAQUE_SERVER_SETUP = preserve();
 
-  // Public keys (not secret): who may sign what. Key id = purpose or service name.
-  const USER_TOKEN_PUBLIC_KEYS = "k1:jzglPzhdycaWwXHtwhEzf0WcbvUSDdNcayuL7XBDE+E=";
-  const SERVICE_PUBLIC_KEYS = "gateway:ogcTE5uATKmKeAwsUwY9ElqeDB3+jOi/U4glFP32oT4=,location:hBCiLC87soMqS5GCLe22a61f8XIPlusDihnQ+SxE8/U=,messages:C9dno+ax0EXBcNheXSeRXjz182VVqZVODuCz/w6Id6U=,favourites:y+1v96gST54iQUH8R14B+ggwDNygSVl0W4gtFSgyr/s=";
-  const GATEWAY_ASSERTION_PUBLIC_KEYS = "gw1:hlxYi+0o+gNQIOvNPud4/xTLIa9fk5mHZ2UVJH77cFo=";
+  // Public keys: not secret, but set by scripts/generate-railway-keys.sh together with the private ones, so the file
+  // keeps whatever Railway holds (never edit them here by hand). Key id = purpose or service name.
+  const USER_TOKEN_PUBLIC_KEYS = preserve();
+  const SERVICE_PUBLIC_KEYS = preserve();
+  const GATEWAY_ASSERTION_PUBLIC_KEYS = preserve();
   const verifyKeys = { USER_TOKEN_PUBLIC_KEYS, SERVICE_PUBLIC_KEYS, GATEWAY_ASSERTION_PUBLIC_KEYS };
 
   const svc = <E extends Record<string, any>>(n: Name, env: E) =>
