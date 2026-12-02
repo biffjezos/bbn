@@ -1,0 +1,40 @@
+# ── Build stage ───────────────────────────────────────────────
+# Compiler pinned to the same version as services/rust-toolchain.toml (tag + digest; the builder is not shipped).
+FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS builder
+WORKDIR /build
+# Copy workspace files (build context is repo root)
+COPY services/Cargo.toml services/Cargo.lock services/rust-toolchain.toml ./
+COPY services/common ./common
+COPY services/auth-adapter ./auth-adapter
+# Stub workspace members not being built
+COPY services/blocks-service/Cargo.toml ./blocks-service/Cargo.toml
+RUN mkdir -p ./blocks-service/src && echo 'fn main(){}' > ./blocks-service/src/main.rs
+COPY services/messages-service/Cargo.toml ./messages-service/Cargo.toml
+RUN mkdir -p ./messages-service/src && echo 'fn main(){}' > ./messages-service/src/main.rs
+COPY services/users-service/Cargo.toml ./users-service/Cargo.toml
+RUN mkdir -p ./users-service/src && echo 'fn main(){}' > ./users-service/src/main.rs
+COPY services/favourites-service/Cargo.toml ./favourites-service/Cargo.toml
+RUN mkdir -p ./favourites-service/src && echo 'fn main(){}' > ./favourites-service/src/main.rs
+COPY services/gateway/Cargo.toml ./gateway/Cargo.toml
+RUN mkdir -p ./gateway/src && echo 'fn main(){}' > ./gateway/src/main.rs
+COPY services/authority-service/Cargo.toml ./authority-service/Cargo.toml
+RUN mkdir -p ./authority-service/src && echo 'fn main(){}' > ./authority-service/src/main.rs
+COPY services/server/Cargo.toml ./server/Cargo.toml
+RUN mkdir -p ./server/src && echo 'fn main(){}' > ./server/src/main.rs
+COPY services/location-service/Cargo.toml ./location-service/Cargo.toml
+RUN mkdir -p ./location-service/src && echo 'fn main(){}' > ./location-service/src/main.rs
+# Build target (the pose models in models/ are compiled into the binary: nothing is downloaded at build or run time)
+COPY services/verification-service ./verification-service
+RUN cargo build --release -p verification-service
+
+# ── Runtime stage ─────────────────────────────────────────────
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /build/target/release/verification-service /usr/local/bin/verification-service
+# Run as an unprivileged user: a flaw in the service must not give root inside the container.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+USER 10001:10001
+EXPOSE 8080
+CMD ["/usr/local/bin/verification-service"]

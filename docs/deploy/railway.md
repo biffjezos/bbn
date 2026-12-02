@@ -69,10 +69,11 @@ All values below come from reading the code; secrets are the only blanks.
 | authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_SETUP_CODE` (only while setting up) |
 | users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD` (`on` by default; `off` disables) |
 | blocks | 8086 | `MONGO_URI` + the verify keys (section "Keys") | `DB_NAME` |
+| verification | 8087 | the verify keys (section "Keys"; public keys only) | `RUST_LOG`. No database: the camera footage lives in memory for the seconds of one check and is never stored. The key that signs its attestations is added with the attestation release (`docs/verification-service.md`); until then the service refuses to start. **Adding it to a running project:** `scripts/copy-railway-public-keys.sh blocks verification` copies the three public key variables (never `generate-railway-keys.sh --force`: that signs everybody out). The gateway needs `VERIFY_SERVICE_URL` and `VERIFY_SERVICE_ALLOWED_HOST` (set in `.railway/railway.ts`) or it stops at start. |
 | favourites | 8085 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` | `DB_NAME` |
 | location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
 | messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
-| gateway | 3000 | the gateway keys (section "Keys") `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks | `RUST_LOG` |
+| gateway | 3000 | the gateway keys (section "Keys") `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks, verify | `RUST_LOG` |
 | server | 8080 | `USER_TOKEN_PUBLIC_KEYS` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `CSP_MODE` (`off`/`report`/`enforce`, default `report`, **`enforce` on Railway**: Content-Security-Policy, see `services/server/src/security.rs`), `PASSWORD_MIN_LENGTH` (8–128, default 8: the one password rule for registration and password change), `KEY_FINGERPRINT` (`on`/`off`, default `on`: the optional fingerprint panel in message threads; key pinning and the block after an unexpected key change are always on), `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
 
 - `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
@@ -153,11 +154,11 @@ Every credential between services and every login token is an Ed25519 signature.
 
 | Variable | Where | Value |
 |---|---|---|
-| `USER_TOKEN_PUBLIC_KEYS` | **every** service (authority, users, blocks, favourites, location, messages, gateway, server) | `k1:<base64 public key>` |
+| `USER_TOKEN_PUBLIC_KEYS` | **every** service (authority, users, blocks, verification, favourites, location, messages, gateway, server) | `k1:<base64 public key>` |
 | `USER_TOKEN_SIGNING_KEY` | **authority only** (secret) | base64 PKCS#8 private key of `k1`; `USER_TOKEN_KEY_ID` defaults to `k1` |
-| `SERVICE_PUBLIC_KEYS` | authority, users, blocks, favourites, location, messages | `gateway:<pub>,location:<pub>,messages:<pub>,favourites:<pub>` (key id = service name) |
+| `SERVICE_PUBLIC_KEYS` | authority, users, blocks, verification, favourites, location, messages | `gateway:<pub>,location:<pub>,messages:<pub>,favourites:<pub>` (key id = service name) |
 | `SERVICE_TOKEN_SIGNING_KEY` | gateway, location, messages, favourites, **each its OWN** (secret) | that service's private key |
-| `GATEWAY_ASSERTION_PUBLIC_KEYS` | authority, users, blocks, favourites, location, messages, gateway | `gw1:<pub>` |
+| `GATEWAY_ASSERTION_PUBLIC_KEYS` | authority, users, blocks, verification, favourites, location, messages, gateway | `gw1:<pub>` |
 | `GATEWAY_ASSERTION_SIGNING_KEY` | **gateway only** (secret) | private key of `gw1` (`GATEWAY_ASSERTION_KEY_ID` defaults to `gw1`) |
 
 - **Login tokens** carry no personal data; the browser never sees them (HttpOnly cookie set by the `server` service). Only the authority issues tokens (a test fails if another service calls `issue_user_token` or `issue_guest_token`).

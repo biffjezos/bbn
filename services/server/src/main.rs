@@ -500,3 +500,6 @@ mod key_fingerprint_tests {
         for bad in ["0", "false", "of", "yes", "1"] { assert!(parse(Some(bad)).is_err(), "{bad}"); }
     }
 }
+
+#[cfg(test)]
+mod dockerfile_tests;

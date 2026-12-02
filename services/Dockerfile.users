@@ -22,6 +22,8 @@ COPY services/authority-service/Cargo.toml ./authority-service/Cargo.toml
 RUN mkdir -p ./authority-service/src && echo 'fn main(){}' > ./authority-service/src/main.rs
 COPY services/server/Cargo.toml ./server/Cargo.toml
 RUN mkdir -p ./server/src && echo 'fn main(){}' > ./server/src/main.rs
+COPY services/verification-service/Cargo.toml ./verification-service/Cargo.toml
+RUN mkdir -p ./verification-service/src && echo 'fn main(){}' > ./verification-service/src/main.rs
 RUN cargo build --release -p users-service
 
 # ── Runtime stage ─────────────────────────────────────────────

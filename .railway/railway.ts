@@ -25,6 +25,7 @@ const PORT = {
   messages: 8084,
   favourites: 8085,
   blocks: 8086,
+  verification: 8087,
 } as const;
 type Name = keyof typeof PORT;
 
@@ -90,6 +91,10 @@ export default defineRailway(() => {
 
   const blocks = svc("blocks", { ...mongoEnv });
 
+  // Live human check: no database, footage only in memory. Needs the verify keys; the key that signs its attestations
+  // is added with the attestation release (see docs/verification-service.md).
+  const verification = svc("verification", { ...verifyKeys, RUST_LOG: "info" });
+
   const favourites = svc("favourites", {
     ...mongoEnv,
     SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_FAVOURITES,
@@ -145,6 +150,8 @@ export default defineRailway(() => {
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     BLOCKS_SERVICE_URL: internal("blocks"),
     BLOCKS_SERVICE_ALLOWED_HOST: host("blocks"),
+    VERIFY_SERVICE_URL: internal("verification"),
+    VERIFY_SERVICE_ALLOWED_HOST: host("verification"),
     // Which X-Forwarded-For entry, counted from the right, is the client (services/gateway/src/proxy.rs).
     // Measured on Railway: the edge writes exactly [client, edge node], so 2. A wrong value lets clients dodge
     // the per-IP limits (too small a pick of an edge node = shared by everyone, too large = client-forgeable).
@@ -179,6 +186,6 @@ export default defineRailway(() => {
   });
 
   return project("bbn", {
-    resources: [db, authority, users, blocks, favourites, location, messages, gateway, server],
+    resources: [db, authority, users, blocks, verification, favourites, location, messages, gateway, server],
   });
 });
