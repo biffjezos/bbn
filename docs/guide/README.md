@@ -140,7 +140,7 @@ server.js — public gateway (port 3000)
 - MongoDB (single database `boomboom`, shared by all services)
 - JWT authentication — stateless, verified locally in each service
 - Inter-service requests authenticated via short-lived `X-Service-Token` JWTs
-- All services share `JWT_SECRET` and `MONGO_URI` via Railway environment variables
+- All services share `MONGO_URI`; login tokens are Ed25519-signed (only the authority holds the private key), see `docs/deploy/railway.md`, "Keys"
 
 ---
 
@@ -219,7 +219,7 @@ See [Messages](messages.md) for the full E2EE protocol details.
 |---|---|---|
 | `MONGO_URI` | All services | MongoDB connection string |
 | `DB_NAME` | All services | Database name (default: `boomboom`) |
-| `JWT_SECRET` | All services | Shared secret for JWTs. **Must be identical across all services.** |
+| `USER_TOKEN_PUBLIC_KEYS` | All services | Ed25519 public key(s) of the login tokens (the private key exists on the authority only). The other key variables: `docs/deploy/railway.md`, "Keys". |
 | `PORT` | Each service | Port the service listens on |
 | `AUTH_SERVICE_URL` | `server.js` | Internal URL of auth-service |
 | `USER_SERVICE_URL` | `server.js` | Internal URL of users-service |

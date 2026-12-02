@@ -37,10 +37,21 @@ export default defineRailway(() => {
 
   // Secrets are never stored in this file: preserve() keeps whatever value
   // Railway already holds. Set them with `railway variable set --stdin`.
-  const JWT_SECRET = preserve();
-  const SERVICE_SECRET = preserve();
+  // Private Ed25519 keys, one per purpose (see docs/deploy/railway.md, "Keys"). Each is set on ONE service only.
+  const USER_TOKEN_SIGNING_KEY = preserve();        // authority: signs login/guest tokens
+  const GATEWAY_ASSERTION_SIGNING_KEY = preserve(); // gateway: signs the per-service identity assertions
+  const SERVICE_KEY_GATEWAY = preserve();           // each calling service signs its service tokens with its own key
+  const SERVICE_KEY_LOCATION = preserve();
+  const SERVICE_KEY_MESSAGES = preserve();
+  const SERVICE_KEY_FAVOURITES = preserve();
   const EMAIL_PEPPER = preserve();
   const OPAQUE_SERVER_SETUP = preserve();
+
+  // Public keys (not secret): who may sign what. Key id = purpose or service name.
+  const USER_TOKEN_PUBLIC_KEYS = "k1:jzglPzhdycaWwXHtwhEzf0WcbvUSDdNcayuL7XBDE+E=";
+  const SERVICE_PUBLIC_KEYS = "gateway:ogcTE5uATKmKeAwsUwY9ElqeDB3+jOi/U4glFP32oT4=,location:hBCiLC87soMqS5GCLe22a61f8XIPlusDihnQ+SxE8/U=,messages:C9dno+ax0EXBcNheXSeRXjz182VVqZVODuCz/w6Id6U=,favourites:y+1v96gST54iQUH8R14B+ggwDNygSVl0W4gtFSgyr/s=";
+  const GATEWAY_ASSERTION_PUBLIC_KEYS = "gw1:hlxYi+0o+gNQIOvNPud4/xTLIa9fk5mHZ2UVJH77cFo=";
+  const verifyKeys = { USER_TOKEN_PUBLIC_KEYS, SERVICE_PUBLIC_KEYS, GATEWAY_ASSERTION_PUBLIC_KEYS };
 
   const svc = <E extends Record<string, any>>(n: Name, env: E) =>
     service(n, {
@@ -58,12 +69,12 @@ export default defineRailway(() => {
   const mongoEnv = {
     MONGO_URI: db.env.MONGO_URL,
     DB_NAME,
-    JWT_SECRET,
-    SERVICE_SECRET,
+    ...verifyKeys,
   };
 
   const authority = svc("authority", {
     ...mongoEnv,
+    USER_TOKEN_SIGNING_KEY,
     EMAIL_PEPPER,
     OPAQUE_SERVER_SETUP,
     // optional, no default: ObjectId of a user to promote to admin on startup.
@@ -80,6 +91,7 @@ export default defineRailway(() => {
 
   const favourites = svc("favourites", {
     ...mongoEnv,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_FAVOURITES,
     LOC_SERVICE_URL: internal("location"),
     LOC_SERVICE_ALLOWED_HOST: host("location"),
     AUTHORITY_SERVICE_URL: internal("authority"),
@@ -88,6 +100,7 @@ export default defineRailway(() => {
 
   const location = svc("location", {
     ...mongoEnv,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_LOCATION,
     FAV_SERVICE_URL: internal("favourites"),
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     AUTHORITY_SERVICE_URL: internal("authority"),
@@ -104,6 +117,7 @@ export default defineRailway(() => {
 
   const messages = svc("messages", {
     ...mongoEnv,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_MESSAGES,
     LOC_SERVICE_URL: internal("location"),
     LOC_SERVICE_ALLOWED_HOST: host("location"),
     AUTHORITY_SERVICE_URL: internal("authority"),
@@ -113,8 +127,10 @@ export default defineRailway(() => {
   });
 
   const gateway = svc("gateway", {
-    JWT_SECRET,
-    SERVICE_SECRET,
+    USER_TOKEN_PUBLIC_KEYS,
+    GATEWAY_ASSERTION_PUBLIC_KEYS,
+    GATEWAY_ASSERTION_SIGNING_KEY,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_GATEWAY,
     CORS_ORIGINS: PUBLIC_ORIGIN, // exact public origin(s), comma separated
     AUTHORITY_SERVICE_URL: internal("authority"),
     AUTHORITY_SERVICE_ALLOWED_HOST: host("authority"),
@@ -140,7 +156,7 @@ export default defineRailway(() => {
   // or with `railway domain`. ASSET_VERSION is intentionally unset: when absent
   // the server falls back to the git commit SHA (an empty value would NOT).
   const server = svc("server", {
-    JWT_SECRET,
+    USER_TOKEN_PUBLIC_KEYS,
     GATEWAY_URL: internal("gateway"),
     GATEWAY_ALLOWED_HOST: host("gateway"),
     // Map tiles (optional; values shown are the code defaults, https only)

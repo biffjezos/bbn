@@ -10,9 +10,9 @@ Review status wording stays everywhere: the crypto code was reviewed by AI agent
 | # | Step | State |
 |---|---|---|
 | 1 | Containers: pinned builder (`rust:1.97.0-bookworm@sha256`), `rust-toolchain.toml` 1.97.0, run as uid 10001 | code in PR #130 |
-| 2 | Per-service Ed25519 service-token keys (`SERVICE_PUBLIC_KEYS`, `SERVICE_TOKEN_SIGNING_KEY`, `SERVICE_TOKEN_LEGACY_HS256`) | code in PR #130, **Railway rollout not started** |
-| 3 | Signed 30 s gateway identity per service (`GATEWAY_ASSERTION_*`, `GATEWAY_IDENTITY_HEADERS`) | code in PR #130, **Railway rollout not started** |
-| 4 | Only the authority issues tokens (users service no longer does); Ed25519 user tokens (`USER_TOKEN_*`) | code in PR #130, **Railway rollout not started** |
+| 2 | Per-service Ed25519 service-token keys (`SERVICE_PUBLIC_KEYS`, `SERVICE_TOKEN_SIGNING_KEY`) | code in PR #130; legacy removed in round 2; **Railway variables not set yet** |
+| 3 | Signed 30 s gateway identity per service (`GATEWAY_ASSERTION_*`; plain headers removed) | code in PR #130; **Railway variables not set yet** |
+| 4 | Only the authority issues tokens (users service no longer does); Ed25519 user tokens (`USER_TOKEN_*`, mandatory) | code in PR #130; **Railway variables not set yet** |
 | 5 | Gateway limits on the library throttle (`bbn_auth::IpLimiter`), fix: settings refresh reset all counts each minute | code in PR #130 |
 | 6 | HttpOnly `bbn_tok` | done in step 10 |
 | 7 | No inline styles (`style-src 'self'`, `ui/styles/utilities.css`) | code in PR #130 |
@@ -20,18 +20,13 @@ Review status wording stays everywhere: the crypto code was reviewed by AI agent
 | 9 | `Retry-After` on the gateway's 429 answers | code in PR #130 |
 | 10 | Cookie-only session (token only in an HttpOnly cookie) | code in PR #130 (design: owner 2026-12-02, section 4) |
 
-## 2. Railway rollout of steps 2-4 (after PR #130 is merged AND deployed; owner said: rollout when steps 1-8 are done)
+## 2. Railway rollout of the keys (after PR merge; owner decided 2026-12-02: NO legacy code, one cut-over)
 
-Details and exact order: `docs/deploy/railway.md` (sections "Service-token keys", "Gateway identity assertions", "User-token keys"). The decision taken:
-**gradual** (old and new accepted side by side, then the old switched off), never a one-shot cut-over. Summary:
-- Generate keys here, never print a private key: `cargo run -p bbn-auth --example keygen -- <dir> <kid>` (prints only the public `kid:base64` line, writes `<kid>.private.b64` mode 0600), set with `railway variable set NAME --stdin --service X < file`, delete the file.
-- Step 2 keys: ids `gateway`, `location`, `messages`, `favourites` (key id = service name). Public list on the receivers first, then each signer's own private key, then (after checking) `SERVICE_TOKEN_LEGACY_HS256=off` on the receivers.
-- Step 3 key: id `gw1`. Public key on the six receivers AND the gateway FIRST, then the private key on the gateway only, then `GATEWAY_IDENTITY_HEADERS=off` on the receivers. A service without the public key refuses assertions (no fallback to headers).
-- Step 4 keys: id `k1`; public keys on ALL services, signing key on the authority only, after 24 h `USER_TOKEN_LEGACY_HS256=off`, then `JWT_SECRET` is only a legacy leftover.
-- Between every step: log in, register, send a message both ways, location, favourites, admin pages, password change (then log in again).
-- Keep `.railway/railway.ts` in step: `config apply` DELETES variables it does not list. Add each new variable there when it is set (public keys can be literals, private keys `preserve()`d).
-- How to use the Railway CLI and the IaC: `.claude/SESSION-ARCHIVE.md`, section "Deployment (Railway)" (CLI via `npm install @railway/cli`, `RAILWAY_TOKEN=proxy-injected`; the project token is in the credential store for host `backboard.railway.com`).
-- `SERVICE_SECRET` stays required to start even after the legacy switch-off; making it optional is a small code change for later.
+All legacy auth is removed from the code (no `JWT_SECRET`, `SERVICE_SECRET`, HS256, plain `X-Auth-*` headers, `*_LEGACY_*` switches). The services refuse to start without their keys, so the variables must be on Railway BEFORE the merge deploys (the previous code ignores them). Which variable goes where: `docs/deploy/railway.md`, section "Keys"; `.railway/railway.ts` already lists them (public keys as literals, private ones `preserve()`).
+- Keys were generated into the scratchpad `keys/` directory (private files mode 0600, never printed): `k1` (user tokens, authority), `gw1` (gateway assertions, gateway), `gateway`, `location`, `messages`, `favourites` (service tokens, each on its own service). Setting them needs the owner's OK, one group at a time: `railway variable set NAME --stdin --service X --skip-deploys < file`, delete the file afterwards, then the public keys; the merge then deploys everything.
+- Afterwards: login, register, message both ways, location, favourites, admin pages, password change; everybody is signed out once.
+- `.railway/railway.ts`: `config apply` DELETES variables it does not list. It is in step with the code now.
+- How to use the Railway CLI and the IaC: `.claude/SESSION-ARCHIVE.md`, section "Deployment (Railway)".
 
 ## 3. Step 9: `Retry-After` on 429 answers (medium, mechanical, about 60 call sites)
 
