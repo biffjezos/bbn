@@ -20,11 +20,21 @@
 //!                              it the service signs with SERVICE_SECRET (HS256) as before.
 //!   SERVICE_TOKEN_LEGACY_HS256 `off` stops accepting SERVICE_SECRET tokens (once every service signs with its own key).
 //!
+//! GATEWAY IDENTITY (who the user is, as the gateway tells the services)
+//!   GATEWAY_ASSERTION_SIGNING_KEY  base64 PKCS#8 Ed25519 private key. Set ONLY on the gateway. With it the gateway
+//!                                  sends a short-lived signed assertion (header `x-hmmly-assertion`, valid for ONE
+//!                                  service, 30 s) next to the old `X-Auth-*` headers.
+//!   GATEWAY_ASSERTION_KEY_ID       key id of that key (default `gw1`).
+//!   GATEWAY_ASSERTION_PUBLIC_KEYS  `kid:base64,...`: the gateway's public key(s), on every service that receives
+//!                                  identities. A request WITH an assertion is judged by it alone.
+//!   GATEWAY_IDENTITY_HEADERS       `off` stops believing the plain `X-Auth-*` headers (set it once every service
+//!                                  verifies assertions); then only a signed assertion can name a user.
+//!
 //! Nothing set = exactly the behaviour from before these variables existed.
 
 use std::sync::Arc;
 
-use hmmly_auth_core::{Claims, Service, ServiceClaims, Signer, User, Verifier};
+use hmmly_auth_core::{Assertion, Claims, Forwarded, Service, ServiceClaims, Signer, User, Verifier};
 use hmmly_auth_opaque::wire;
 
 use crate::{AuthError, BbnExt, UserClaims};
@@ -43,6 +53,10 @@ pub struct AuthConfig {
     pub(crate) service_legacy_hs256: bool,
     /// PKCS#8 private key of this service for its service tokens.
     pub(crate) service_signing_key: Option<Vec<u8>>,
+    /// (PKCS#8 private key, key id): only on the gateway.
+    pub(crate) assertion_signing_key: Option<(Vec<u8>, String)>,
+    pub(crate) assertion_public_keys: Vec<(String, Vec<u8>)>,
+    pub(crate) identity_headers: bool,
 }
 
 impl std::fmt::Debug for AuthConfig {
@@ -55,6 +69,9 @@ impl std::fmt::Debug for AuthConfig {
             .field("service_public_keys", &self.service_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
             .field("service_legacy_hs256", &self.service_legacy_hs256)
             .field("service_signing_key", &self.service_signing_key.is_some())
+            .field("assertion_signing", &self.assertion_signing_key.as_ref().map(|(_, kid)| kid))
+            .field("assertion_public_keys", &self.assertion_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("identity_headers", &self.identity_headers)
             .finish_non_exhaustive()
     }
 }
@@ -102,6 +119,12 @@ impl AuthConfig {
             var("SERVICE_TOKEN_SIGNING_KEY").as_deref(),
             var("SERVICE_PUBLIC_KEYS").as_deref(),
             var("SERVICE_TOKEN_LEGACY_HS256").as_deref(),
+        )?
+        .with_gateway_values(
+            var("GATEWAY_ASSERTION_SIGNING_KEY").as_deref(),
+            var("GATEWAY_ASSERTION_KEY_ID").as_deref(),
+            var("GATEWAY_ASSERTION_PUBLIC_KEYS").as_deref(),
+            var("GATEWAY_IDENTITY_HEADERS").as_deref(),
         )
     }
 
@@ -145,7 +168,75 @@ impl AuthConfig {
             service_public_keys: Vec::new(),
             service_legacy_hs256: true,
             service_signing_key: None,
+            assertion_signing_key: None,
+            assertion_public_keys: Vec::new(),
+            identity_headers: true,
         })
+    }
+
+    /// The gateway-identity variables (see the header). Nothing set keeps the plain-header behaviour.
+    pub(crate) fn with_gateway_values(
+        mut self,
+        signing_key_b64: Option<&str>,
+        kid: Option<&str>,
+        public_keys: Option<&str>,
+        headers: Option<&str>,
+    ) -> Result<Self, String> {
+        self.identity_headers = match headers.map(str::to_ascii_lowercase).as_deref() {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(other) => return Err(format!("GATEWAY_IDENTITY_HEADERS must be on or off, got '{other}'")),
+        };
+        self.assertion_public_keys = parse_public_keys(public_keys.unwrap_or(""), "GATEWAY_ASSERTION_PUBLIC_KEYS")?;
+        if !self.identity_headers && self.assertion_public_keys.is_empty() {
+            return Err("GATEWAY_IDENTITY_HEADERS=off needs GATEWAY_ASSERTION_PUBLIC_KEYS (otherwise no user could ever be identified)".into());
+        }
+        self.assertion_signing_key = match signing_key_b64 {
+            None => None,
+            Some(b64) => {
+                let kid = kid.unwrap_or("gw1");
+                if !valid_kid(kid) {
+                    return Err(format!("GATEWAY_ASSERTION_KEY_ID: bad key id '{kid}'"));
+                }
+                let key = wire::decode(b64).map_err(|_| "GATEWAY_ASSERTION_SIGNING_KEY is not valid base64".to_string())?;
+                Some((key, kid.to_string()))
+            }
+        };
+        Ok(self)
+    }
+
+    /// The verifier a service uses for assertions: the gateway's public keys, issuer `gateway`, and the service's own
+    /// name as the only accepted audience. `None` while no public key is configured.
+    pub(crate) fn assertion_verifier(&self, audience: &str) -> Result<Option<Verifier<Forwarded>>, String> {
+        if self.assertion_public_keys.is_empty() {
+            return Ok(None);
+        }
+        let mut v = Verifier::<Forwarded>::new();
+        for (kid, key) in &self.assertion_public_keys {
+            v = v.with_ed25519(kid, key).map_err(|e| format!("GATEWAY_ASSERTION_PUBLIC_KEYS: {e}"))?;
+        }
+        Ok(Some(v.expect_issuer("gateway").expect_audience(audience)))
+    }
+
+    /// The gateway's signer, with a start-up check that an assertion it makes verifies with the configured public keys.
+    pub(crate) fn assertion_signer(&self) -> Result<Option<Signer<Forwarded>>, String> {
+        let Some((key, kid)) = &self.assertion_signing_key else { return Ok(None) };
+        let signer = Signer::<Forwarded>::ed25519(key, kid)
+            .map_err(|e| format!("GATEWAY_ASSERTION_SIGNING_KEY is not a usable Ed25519 key: {e}"))?
+            .issuer("gateway");
+        let probe = Assertion::from_claims(
+            Claims::new("probe", "guest", None, std::time::Duration::from_secs(30), crate::AssertionExt::probe()),
+            "probe",
+            std::time::Duration::from_secs(30),
+        );
+        let token = signer.issue(&probe).map_err(|e| format!("GATEWAY_ASSERTION_SIGNING_KEY cannot sign: {e}"))?;
+        let verifier = self
+            .assertion_verifier("probe")?
+            .ok_or("GATEWAY_ASSERTION_SIGNING_KEY needs GATEWAY_ASSERTION_PUBLIC_KEYS with its public key")?;
+        verifier
+            .verify_assertion::<crate::AssertionExt>(&token)
+            .map_err(|_| "GATEWAY_ASSERTION_PUBLIC_KEYS must contain the public key of GATEWAY_ASSERTION_SIGNING_KEY (under GATEWAY_ASSERTION_KEY_ID)".to_string())?;
+        Ok(Some(signer))
     }
 
     /// The service-token variables (see the header). Nothing set keeps the shared-secret behaviour.

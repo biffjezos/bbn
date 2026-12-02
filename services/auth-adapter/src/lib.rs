@@ -21,7 +21,7 @@ use axum::{
 };
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Claims, Denied, Policy, ServiceKeys, Signer, TokenVersionStore, User, UserKeys, Verifier, Service,
+    App, Assertion, Claims, Denied, Forwarded, Policy, ServiceKeys, Signer, TokenVersionStore, User, UserKeys, Verifier, Service,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
@@ -169,6 +169,10 @@ pub struct AuthContext {
     /// Verify-only views: the extractors never see a key that can sign.
     user_verifier: Arc<Verifier<User>>,
     service_verifier: Arc<Verifier<Service>>,
+    /// The gateway's public keys; `None` until `GATEWAY_ASSERTION_PUBLIC_KEYS` is set.
+    assertion_verifier: Option<Arc<Verifier<Forwarded>>>,
+    /// Believe the plain `X-Auth-*` headers (GATEWAY_IDENTITY_HEADERS, default on).
+    identity_headers: bool,
     versions: Arc<MongoVersions>,
 }
 
@@ -181,12 +185,17 @@ impl AuthContext {
 
     /// What a service calls at start: the two secrets from its own config plus the optional
     /// `USER_TOKEN_*` variables (see `config.rs`). A bad value stops the service with a clear message.
-    pub fn configure(jwt_secret: &str, service_secret: &str, db: Database) -> Result<Self, String> {
+    /// `audience` is the service's own name (see [`audience`]): gateway assertions are only accepted for it.
+    pub fn configure(audience: &str, jwt_secret: &str, service_secret: &str, db: Database) -> Result<Self, String> {
         let cfg = AuthConfig::from_env(jwt_secret, service_secret)?;
-        Self::with_config(&cfg, db)
+        Self::with_config_for(&cfg, audience, db)
     }
 
     pub fn with_config(cfg: &AuthConfig, db: Database) -> Result<Self, String> {
+        Self::with_config_for(cfg, "", db)
+    }
+
+    pub fn with_config_for(cfg: &AuthConfig, audience: &str, db: Database) -> Result<Self, String> {
         let user_keys = UserKeys::hs256(cfg.jwt_secret.as_bytes());
         let service_verifier = cfg.service_verifier()?;
         cfg.check_service_signing_key()?;
@@ -198,6 +207,8 @@ impl AuthContext {
         Ok(Self {
             user_verifier: Arc::new(verifier),
             service_verifier: Arc::new(service_verifier),
+            assertion_verifier: cfg.assertion_verifier(audience)?.map(Arc::new),
+            identity_headers: cfg.identity_headers,
             user_signer: signer.map(Arc::new),
             legacy_signing: cfg.legacy_hs256,
             user_keys: Arc::new(user_keys),
@@ -440,8 +451,76 @@ fn header<'a>(parts: &'a Parts, name: &str) -> Option<&'a str> {
     parts.headers.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// Reads the X-Auth-* headers when `X-Auth-Sub` is present (and a valid service token comes with
-/// them); otherwise falls back to [`AuthToken`].
+/// The names under which services receive assertions (each service passes its own to `AuthContext::configure`).
+pub mod audience {
+    pub const AUTHORITY: &str = "authority";
+    pub const USERS: &str = "users";
+    pub const LOCATION: &str = "location";
+    pub const MESSAGES: &str = "messages";
+    pub const FAVOURITES: &str = "favourites";
+    pub const BLOCKS: &str = "blocks";
+}
+
+const ASSERTION_HEADER: &str = "x-hmmly-assertion";
+
+/// What the gateway adds to the registered claims (`sub`, `role`, `tv`, `aud`, `iat`, `exp`) of an assertion.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssertionExt {
+    pub account_type: String,
+    pub tier: String,
+    pub features: Vec<String>,
+    pub radii: GatewayRadii,
+}
+
+impl AssertionExt {
+    pub(crate) fn probe() -> Self {
+        Self { account_type: "guest".into(), tier: "guest".into(), features: Vec::new(), radii: GatewayRadii { nearby_m: 0, message_m: None } }
+    }
+}
+
+/// The gateway's way to vouch for a user towards ONE service: a signed assertion valid for 30 seconds.
+#[derive(Clone)]
+pub struct GatewayAssertions {
+    signer: Arc<Signer<Forwarded>>,
+}
+
+impl GatewayAssertions {
+    /// From the environment (`GATEWAY_ASSERTION_*`); `None` while no signing key is set (plain headers only).
+    pub fn from_env(jwt_secret: &str) -> Result<Option<Self>, String> {
+        let cfg = AuthConfig::from_env(jwt_secret, "")?;
+        Self::from_config(&cfg)
+    }
+
+    pub fn from_config(cfg: &AuthConfig) -> Result<Option<Self>, String> {
+        Ok(cfg.assertion_signer()?.map(|s| Self { signer: Arc::new(s) }))
+    }
+
+    /// The assertion for `audience` (the service the request goes to) naming `identity`.
+    pub fn issue(&self, identity: &GatewayIdentity, audience: &str) -> Result<String, AuthError> {
+        let claims = Claims::new(
+            identity.sub.clone(),
+            identity.role.clone(),
+            Some(identity.tv),
+            Duration::from_secs(30),
+            AssertionExt {
+                account_type: identity.account_type.clone(),
+                tier: identity.tier.clone(),
+                features: identity.features.clone(),
+                radii: identity.radii.clone(),
+            },
+        );
+        self.signer.issue(&Assertion::from_claims(claims, audience, Duration::from_secs(30)))
+    }
+}
+
+/// The identity of the request's user, as the gateway vouches for it.
+///
+/// 1. With an assertion header (`x-hmmly-assertion`): the signed assertion decides, for this service only, and
+///    the plain headers are not even read. A bad, expired or misaddressed assertion is refused, never replaced by
+///    the headers (no downgrade).
+/// 2. Without one, `X-Auth-*` headers are believed from a caller with a valid service token, unless
+///    `GATEWAY_IDENTITY_HEADERS=off`.
+/// 3. With neither, the user's own token is verified here (as WebSocket-originated calls always do).
 pub struct AuthedByGateway(pub GatewayIdentity);
 
 impl<S> FromRequestParts<S> for AuthedByGateway
@@ -452,11 +531,30 @@ where
     type Rejection = ApiRejection;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
+        let ctx = AuthContext::from_ref(state);
+        if let Some(token) = header(parts, ASSERTION_HEADER).map(String::from) {
+            // Only a bbn service may bring one; the assertion itself proves the gateway vouched for the user.
+            let ServiceAuth(_) = ServiceAuth::from_request_parts(parts, &ctx).await?;
+            let verifier = ctx.assertion_verifier.as_ref().ok_or(ApiRejection(AuthError::AssertionInvalid))?;
+            let claims = verifier.verify_assertion::<AssertionExt>(&token).map_err(ApiRejection)?;
+            return Ok(Self(GatewayIdentity {
+                tv: claims.tv.unwrap_or(0),
+                sub: claims.sub,
+                role: claims.role,
+                account_type: claims.ext.account_type,
+                tier: claims.ext.tier,
+                features: claims.ext.features,
+                radii: claims.ext.radii,
+            }));
+        }
         if let Some(sub) = header(parts, "x-auth-sub").map(String::from) {
+            // With the headers switched off a plain header names nobody.
+            if !ctx.identity_headers {
+                return Err(ApiRejection(AuthError::NoAssertion));
+            }
             // The headers are only believed from a caller that proves it is a bbn service: without
             // this, anyone who can reach a service port could claim any identity (admin included).
             // Handlers also take `ServiceToken`, but the check lives here so a new handler cannot forget it.
-            let ctx = AuthContext::from_ref(state);
             let ServiceAuth(_) = ServiceAuth::from_request_parts(parts, &ctx).await?;
             // The gateway has already verified this identity — trust the headers.
             let identity = GatewayIdentity {
@@ -475,7 +573,7 @@ where
             };
             return Ok(Self(identity));
         }
-        // Fallback: gateway did not inject headers — verify the token and the token version.
+        // Fallback: gateway did not inject an identity — verify the token and the token version.
         let AuthToken(claims) = AuthToken::from_request_parts(parts, state).await?;
         Ok(Self(GatewayIdentity {
             sub: claims.sub,
@@ -570,3 +668,5 @@ mod tests_keys;
 mod tests_opaque;
 #[cfg(test)]
 mod tests_service;
+#[cfg(test)]
+mod tests_gateway;

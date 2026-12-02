@@ -177,6 +177,24 @@ Rollout (each step is a production change; verify login, messaging, location and
 5. After checking the logs, set `SERVICE_TOKEN_LEGACY_HS256=off` on the receiving services.
 6. `SERVICE_SECRET` is then unused but still required to start; removing it needs a small code change.
 
+## Gateway identity assertions (signed identity instead of plain headers)
+
+The gateway verifies the user's token and tells the services who the user is. It used to do that with plain `X-Auth-*` headers, which a service believed whenever the request carried a valid service token: anyone who could make a service call (a compromised service, a trick that made the gateway call another path) could name any user, an admin included. Now the gateway can send a **signed assertion** instead (`x-hmmly-assertion`): an Ed25519 signature by the gateway over the identity, valid 30 seconds and for exactly ONE service (its audience: `authority`, `users`, `location`, `messages`, `favourites`, `blocks`). A request with an assertion is judged by the assertion alone; a bad, expired or misaddressed one is refused and the plain headers are never used instead. Calls the gateway makes from its WebSocket handlers carry the user's own token and are unchanged.
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `GATEWAY_ASSERTION_PUBLIC_KEYS` | every service that receives identities (authority, users, location, messages, favourites, blocks) AND the gateway (it checks its own key at start) | `kid:base64` public key of the gateway (32 bytes) |
+| `GATEWAY_ASSERTION_SIGNING_KEY` | **gateway only** (secret) | base64 PKCS#8 Ed25519 private key |
+| `GATEWAY_ASSERTION_KEY_ID` | gateway | key id of the signing key (default `gw1`) |
+| `GATEWAY_IDENTITY_HEADERS` | the receiving services | `off` stops believing the plain `X-Auth-*` headers |
+
+Rollout (production changes, one at a time, with the owner's OK; keep `railway.ts` in step). **The order matters:** a service that has no public key refuses assertions, so the keys come first.
+1. Deploy the code (nothing set: behaviour unchanged).
+2. `cargo run -p bbn-auth --example keygen -- <dir> gw1` (prints only the public `gw1:base64` line).
+3. Set `GATEWAY_ASSERTION_PUBLIC_KEYS` on the six receiving services and on the gateway.
+4. Set `GATEWAY_ASSERTION_SIGNING_KEY` on the gateway only (`railway variable set GATEWAY_ASSERTION_SIGNING_KEY --stdin --service gateway < <dir>/gw1.private.b64`), delete the file. The gateway now sends assertions next to the headers; check login, messaging, location, favourites, the admin pages.
+5. Set `GATEWAY_IDENTITY_HEADERS=off` on the receiving services.
+
 ## Client address for rate limits (`TRUSTED_PROXY_HOPS`)
 
 The gateway limits logins, registrations, guest tokens and API calls per client address. The address comes from `X-Forwarded-For`, and only entries written by OUR proxies are believed. `CF-Connecting-IP` and `X-Real-IP` are ignored. **Measured on Railway (2026-12-01):** the edge delivers exactly two entries, `[client, edge node]`, and drops whatever entries a client sends; so the client is the second entry from the right and `TRUSTED_PROXY_HOPS=2` (the default and the value in `railway.ts`). Counting only 1 would pick the edge node, a handful of values shared by all users (one user could exhaust the login limit for everybody); a larger value than the real chain would pick something the client controls.

@@ -794,7 +794,7 @@ async fn main() {
     }
 
     let state = AppState {
-        auth: AuthContext::configure(&cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::audience::FAVOURITES, &cfg.jwt_secret, &cfg.service_secret, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         service_secret:    cfg.service_secret,

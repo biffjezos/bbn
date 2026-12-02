@@ -686,7 +686,7 @@ async fn main() {
     let user_buckets     = Arc::new(Mutex::new(HashMap::new()));
 
     let state = AppState {
-        auth: AuthContext::configure(&cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::audience::MESSAGES, &cfg.jwt_secret, &cfg.service_secret, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         service_secret:    cfg.service_secret,

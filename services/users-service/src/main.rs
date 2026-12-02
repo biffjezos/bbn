@@ -1754,7 +1754,7 @@ async fn main() {
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
 
     let state = AppState {
-        auth: AuthContext::configure(&cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::audience::USERS, &cfg.jwt_secret, &cfg.service_secret, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         opaque,

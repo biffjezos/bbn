@@ -119,6 +119,8 @@ pub struct AppState {
     pub blocks_url:      String,
     pub http:            reqwest::Client,
     pub svc_token_cache: Arc<ServiceTokenCache>,
+    /// Signs the per-service identity assertions (GATEWAY_ASSERTION_SIGNING_KEY); `None` = plain headers only.
+    pub assertions:      Option<bbn_auth::GatewayAssertions>,
     pub lim_login:       LiveLimiter,
     pub lim_register:    LiveLimiter,
     pub lim_guest:       LiveLimiter,
@@ -167,9 +169,12 @@ async fn main() {
 
     let decoder = bbn_auth::TokenDecoder::from_env(&cfg.jwt_secret)
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    let assertions = bbn_auth::GatewayAssertions::from_env(&cfg.jwt_secret)
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let state = AppState {
         cors_origins:    cfg.cors_origins.clone(),
         decoder,
+        assertions,
         service_secret:  cfg.service_secret,
         authority_url:   cfg.authority_url,
         user_url:        cfg.user_url,
