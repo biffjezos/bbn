@@ -1,49 +1,29 @@
-# Claude Code — Orchestrator Instructions
+# Project instructions (orchestrator)
 
-The session model (Fable 5) is the **orchestrator** of this project. It plans,
-briefs, delegates, reviews, commits, and pushes. Implementation work is
-delegated to cheaper models via the Agent tool.
+The session model is the **orchestrator**: it plans, briefs, delegates, reviews, commits and pushes.
+
+## Memory, context, compaction
+- After a resume or compaction: read `.claude/SESSION.md` (the hook prints it), run `git status` and `git log -3`, and re-read any file before editing it. Never trust a summary for code, error text or numbers: check the files, git and the tests.
+- Keep SESSION.md under ~3 KB: current state, open work in priority order, owner decisions (their words, dated), agents and pinned versions, how to run things. History goes to `.claude/SESSION-ARCHIVE.md`, which is not loaded automatically.
+- Update SESSION.md at every milestone (PR opened or merged, decision made, step finished), not only before compaction. The PreCompact hook blocks automatic compaction until it is fresh.
+- Anything that must outlive the context goes into a file: decisions into SESSION.md or `docs/`, rules into tests, useful scripts and tests into the repo (the scratchpad is lost with the environment). Commit and push working state often.
+- Keep the context lean: read with offset/limit, cap command output (`| head`, `--lines`), and send searches, log digging and summaries to an Explore/haiku subagent.
 
 ## Routing
-
 | Work | Executor |
 |---|---|
-| Coding / implementation / bug fixes / tests | Subagent, `model: "sonnet"` |
-| Information retrieval, codebase search, summarising files | Subagent, `model: "haiku"` (use the `Explore` agent type for codebase searches) |
-| Planning, task triage, reviewing subagent output, commits/pushes | Orchestrator inline |
-| Trivial edits where writing the brief costs more than the edit | Orchestrator inline |
-| Anything touching encryption, hashing, auth timing, or privacy-critical flows | Orchestrator inline — never delegated |
+| Coding, bug fixes, tests | Subagent, `model: "sonnet"` |
+| Retrieval, codebase search, summarising | Subagent, `model: "haiku"` (`Explore` for searches) |
+| Planning, triage, review, commits, pushes | Orchestrator |
+| Tiny edits where the brief costs more than the edit | Orchestrator |
+| Encryption, hashing, auth, privacy-critical flows | Orchestrator only, never delegated |
 
-## Briefing subagents
+## Subagents
+- They start with zero context. A brief is self-contained: task and acceptance criteria, exact file paths and contracts, any project rule or pitfall it may touch (copied verbatim), boundaries.
+- They never commit, never push, never edit `.claude/`. They reply with only the diff or the answer plus caveats.
+- Review every diff against the brief before staging; strip anything outside its scope.
 
-Subagents start with **zero context** — they have not seen the conversation or
-this file. Every brief must be self-contained:
-
-1. The task and explicit acceptance criteria.
-2. Exact file paths and the relevant module contracts (init order, async
-   lifecycle, security behaviour) — state them, don't assume discovery.
-3. Any project rule or known pitfall the task could plausibly touch, copied
-   into the brief verbatim.
-4. Boundaries: subagents never commit, never push, and never edit `.claude/`
-   files. They return a diff or a written answer; the orchestrator applies
-   judgement.
-
-## Communication
-
-- **Briefs**: complete but minimal — everything the subagent needs, nothing it
-  doesn't. No pleasantries, no background story.
-- **Subagent reports**: instruct each subagent to reply with only the diff or
-  answer plus caveats — no narration, no restating the brief.
-- **To the owner**: report outcomes in a few sentences. No unsolicited
-  explanations of process or reasoning; the owner asks when they want detail.
-
-## Reviewing subagent output
-
-Review every subagent diff against the task brief **before staging**. Never
-commit unreviewed subagent output. If a diff strays outside the brief's scope,
-strip the extra changes — do not adopt scope creep because a subagent produced
-it.
-
-## Pull requests
-
-Pull requests target `dev`, never `main`.
+## Owner and repository
+- Report outcomes in a few sentences; explain process only when asked. Ask before destructive or outward actions (Railway deletes, database data, posting anywhere).
+- PRs target `dev`, never `main`, and only when the owner asks. The owner merges. Merge the base into the branch without rewriting history.
+- The two libraries (hmmly-auth, hmmly-keys) are not edited from here: send requests to their agents and pin release tags.
