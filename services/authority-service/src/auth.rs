@@ -9,7 +9,7 @@ use axum::{
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Json},
-    routing::post,
+    routing::{get, post},
     Router,
 };
 use base64::prelude::*;
@@ -19,7 +19,20 @@ use rand::Rng;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::AppState;
+use crate::{gate::View, AppState};
+
+/// The app is closed for this action (see gate.rs). `APP_CLOSED` also makes the browser sign the user out.
+fn closed() -> axum::response::Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "The app is closed.", "code": "APP_CLOSED" }))).into_response()
+}
+
+/// The current state of the gate; while it cannot be read the app counts as closed (503).
+async fn gate_view(state: &AppState) -> Result<View, axum::response::Response> {
+    state.gate.view(&state.db).await.map_err(|e| {
+        eprintln!("[authority/gate] {e}");
+        (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" }))).into_response()
+    })
+}
 
 // ── Input validation ──────────────────────────────────────────────────────────
 
@@ -71,6 +84,11 @@ async fn auth_guest(
     State(state): State<AppState>,
     Json(body): Json<GuestBody>,
 ) -> impl IntoResponse {
+    match gate_view(&state).await {
+        Ok(v) if v.mode.allows_guest() => {}
+        Ok(_) => return closed(),
+        Err(r) => return r,
+    }
     let Some(guest_id) = body.guest_id else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid guestId." }))).into_response();
     };
@@ -112,54 +130,46 @@ async fn auth_register_start(
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
+    match gate_view(&state).await {
+        Ok(v) if v.mode.allows_public_registration() || v.mode.allows_admin_registration() => {}
+        Ok(_) => return closed(),
+        Err(r) => return r,
+    }
     match state.opaque.register_start(&body.email_hash, &body.registration_request) {
         Ok(response) => Json(json!({ "registrationResponse": response })).into_response(),
         Err(e)       => ApiRejection(e).into_response(),
     }
 }
 
-// ── Registration gate ─────────────────────────────────────────────────────────
+// ── The first admin's single registration slot ───────────────────────────────
 //
-// While no admin account exists, only ONE account may be registered; further
-// registrations are rejected until an admin exists (promoted via
-// ADMIN_BOOTSTRAP_USER_ID). The single slot is claimed by inserting a document
-// with a fixed _id, so MongoDB's uniqueness makes the claim atomic.
-
-enum Gate {
-    /// An admin exists: registration is open.
-    Open,
-    /// No admin yet and this registration claimed the single slot.
-    Claimed,
-    /// No admin yet and the slot is taken.
-    Closed,
-}
+// In state SetupOpen (no admin, ADMIN_SETUP_CODE set, see gate.rs) exactly ONE registration may create the admin.
+// The slot is claimed by inserting a document with a fixed _id, so MongoDB's uniqueness makes the claim atomic.
 
 const FIRST_ACCOUNT_ID: &str = "first_account";
 /// A claim younger than this is treated as a registration still in flight.
 const CLAIM_IN_FLIGHT_MS: i64 = 60_000;
 
-async fn registration_gate(
+/// `Ok(true)` = this registration owns the slot, `Ok(false)` = somebody else does.
+async fn claim_first_admin_slot(
     db: &mongodb::Database,
     new_id: mongodb::bson::oid::ObjectId,
-) -> Result<Gate, mongodb::error::Error> {
+) -> Result<bool, mongodb::error::Error> {
     use mongodb::bson::Document;
     let users = db.collection::<Document>("users");
-    if users.find_one(doc! { "role": "admin" }).await?.is_some() {
-        return Ok(Gate::Open);
-    }
     let lock = db.collection::<Document>("meta_registration");
     for _ in 0..2 {
         match lock.insert_one(doc! {
             "_id": FIRST_ACCOUNT_ID, "userId": new_id, "createdAt": DateTime::now(),
         }).await {
-            Ok(_) => return Ok(Gate::Claimed),
+            Ok(_) => return Ok(true),
             Err(e) if e.to_string().contains("11000") => {
                 let Some(held) = lock.find_one(doc! { "_id": FIRST_ACCOUNT_ID }).await? else { continue };
                 let age_ms = DateTime::now().timestamp_millis()
                     - held.get_datetime("createdAt").map(|d| d.timestamp_millis()).unwrap_or(0);
-                let Ok(owner) = held.get_object_id("userId") else { return Ok(Gate::Closed) };
+                let Ok(owner) = held.get_object_id("userId") else { return Ok(false) };
                 if age_ms < CLAIM_IN_FLIGHT_MS || users.find_one(doc! { "_id": owner }).await?.is_some() {
-                    return Ok(Gate::Closed);
+                    return Ok(false);
                 }
                 // Stale claim (that account was never created or has been deleted): free it and retry.
                 let _ = lock.delete_one(doc! { "_id": FIRST_ACCOUNT_ID, "userId": owner }).await;
@@ -167,7 +177,7 @@ async fn registration_gate(
             Err(e) => return Err(e),
         }
     }
-    Ok(Gate::Closed)
+    Ok(false)
 }
 
 async fn release_first_account_claim(db: &mongodb::Database, id: mongodb::bson::oid::ObjectId) {
@@ -188,6 +198,9 @@ struct RegisterFinishBody {
     sex:                 Option<String>,
     #[serde(rename = "guestId")]
     guest_id:            Option<String>,
+    /// Only used (and required) while the app waits for its first admin (state SetupOpen).
+    #[serde(rename = "adminSetupCode")]
+    admin_setup_code:    Option<String>,
 }
 
 async fn auth_register_finish(
@@ -198,6 +211,24 @@ async fn auth_register_finish(
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
+    // Who may register now (gate.rs): everybody when the app is open; only with the setup code (and as the admin)
+    // while it waits for its first admin; nobody otherwise.
+    let admin_registration = match gate_view(&state).await {
+        Err(r) => return r,
+        Ok(v) if v.mode.allows_public_registration() => false,
+        Ok(v) if v.mode.allows_admin_registration() => {
+            let Some(code) = &state.gate.setup_code else { return closed() };
+            if !state.gate.attempts.allowed() {
+                return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many wrong codes. Try again later.", "code": "SETUP_LOCKED" }))).into_response();
+            }
+            if !body.admin_setup_code.as_deref().is_some_and(|given| code.matches(given)) {
+                state.gate.attempts.failed();
+                return (StatusCode::FORBIDDEN, Json(json!({ "error": "The admin setup code is wrong.", "code": "SETUP_CODE_INVALID" }))).into_response();
+            }
+            true
+        }
+        Ok(_) => return closed(),
+    };
     let record_bytes = match state.opaque.register_finish(&body.registration_upload) {
         Ok(r)  => r,
         Err(e) => return ApiRejection(e).into_response(),
@@ -227,25 +258,23 @@ async fn auth_register_finish(
     let email_salt_b64 = BASE64_STANDARD.encode(email_salt_bytes);
 
     let new_id = mongodb::bson::oid::ObjectId::new();
-    let claimed = match registration_gate(&state.db, new_id).await {
-        Ok(Gate::Open)    => false,
-        Ok(Gate::Claimed) => true,
-        Ok(Gate::Closed)  => return (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "Registration is closed until an administrator has been set up.",
-                "code":  "REGISTRATION_CLOSED",
-            })),
-        ).into_response(),
-        Err(e) => { eprintln!("[authority/register/finish] gate: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+    let claimed = if admin_registration {
+        match claim_first_admin_slot(&state.db, new_id).await {
+            Ok(true) => true,
+            Ok(false) => return closed(),
+            Err(e) => { eprintln!("[authority/register/finish] slot: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        }
+    } else {
+        false
     };
+    let new_role = if admin_registration { "admin" } else { "user" };
 
     let insert_result = state.db.collection::<mongodb::bson::Document>("users").insert_one(doc! {
         "_id": new_id,
         "emailHash": &db_email_hash, "emailSalt": &email_salt_b64,
         "nickname": &nickname, "opaqueRecord": opaque_binary,
         "age": age as i32, "sex": &sex,
-        "tier": "regular", "role": "user", "accountType": "user",
+        "tier": "regular", "role": new_role, "accountType": "user",
         "tokenVersion": 0_i32, "createdAt": DateTime::now(),
     }).await;
 
@@ -274,13 +303,17 @@ async fn auth_register_finish(
 
     let token = match state.auth.issue_user_token(UserTokenParams {
         sub: &inserted_id,
-        role: "user", tier: "regular", tv: 0, account_type: "user",
+        role: new_role, tier: "regular", tv: 0, account_type: "user",
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
         Ok(t)  => t,
         Err(e) => { eprintln!("[authority/register/finish] jwt: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     };
-    (StatusCode::CREATED, Json(json!({ "token": token, "nickname": nickname, "sex": sex, "tier": "regular" }))).into_response()
+    if admin_registration {
+        // The app has its admin: its state changes now (to Lockdown while the setup code is still set).
+        state.gate.invalidate();
+    }
+    (StatusCode::CREATED, Json(json!({ "token": token, "nickname": nickname, "sex": sex, "tier": "regular", "role": new_role }))).into_response()
 }
 
 // ── POST /auth/login/start ────────────────────────────────────────────────────
@@ -300,6 +333,11 @@ async fn auth_login_start(
 ) -> impl IntoResponse {
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
+    }
+    match gate_view(&state).await {
+        Ok(v) if v.mode.allows_login_start() => {}
+        Ok(_) => return closed(),
+        Err(r) => return r,
     }
     match state.opaque.login_start(&body.email_hash, &body.credential_request).await {
         Ok(c)  => Json(json!({ "credentialResponse": c.response, "stateToken": c.state_token })).into_response(),
@@ -345,6 +383,13 @@ async fn auth_login_finish(
     let tier = sanitize_tier(user.tier.as_deref()).to_string();
     let role = sanitize_role(user.role.as_deref()).to_string();
     let tv   = user.token_version.unwrap_or(0).max(0) as u32;
+    // Checked after the password proof, so the answer does not tell who has which account. With an admin and a
+    // setup code still set (Lockdown) only the admin gets in.
+    match gate_view(&state).await {
+        Ok(v) if v.mode.allows_login_of(&role) => {}
+        Ok(_) => return closed(),
+        Err(r) => return r,
+    }
 
     if let Some(ref guest_id) = body.guest_id {
         if !guest_id.is_empty() {
@@ -385,6 +430,18 @@ pub async fn auth_logout(svc: ServiceToken, AuthToken(claims): AuthToken, State(
     Json(json!({ "ok": true })).into_response()
 }
 
+// ── GET /auth/status ──────────────────────────────────────────────────────────
+//
+// Public (through the gateway): which state the app is in, so the page can show the setup-code field or the
+// "app is closed" notice. It never contains the code.
+
+async fn auth_status(_: ServiceToken, State(state): State<AppState>) -> impl IntoResponse {
+    match gate_view(&state).await {
+        Ok(v) => Json(json!({ "mode": v.mode })).into_response(),
+        Err(r) => r,
+    }
+}
+
 // ── Router ────────────────────────────────────────────────────────────────────
 
 pub fn router() -> Router<AppState> {
@@ -395,4 +452,5 @@ pub fn router() -> Router<AppState> {
         .route("/auth/login/start",     post(auth_login_start))
         .route("/auth/login/finish",    post(auth_login_finish))
         .route("/auth/logout",          post(auth_logout))
+        .route("/auth/status",          get(auth_status))
 }

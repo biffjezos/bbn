@@ -254,7 +254,7 @@ async fn the_revocation_check_fails_closed_for_registered_tokens() {
     let ctx = keys.ctx(Role::USERS).await; // its database is unreachable in tests
     let claims = |role: &str, jti: Option<&str>| UserClaims {
         sub: "65f000000000000000000001".into(), role: role.into(), tier: None, tv: Some(1),
-        account_type: "user".into(), jti: jti.map(String::from), exp: now() + 600,
+        account_type: "user".into(), jti: jti.map(String::from), exp: now() + 600, iat: now(),
     };
     assert!(ctx.check_not_revoked(&claims("guest", Some("j"))).await.is_ok(), "guests are not revocable");
     assert!(ctx.check_not_revoked(&claims("user", None)).await.is_ok(), "a token without an id cannot be looked up");

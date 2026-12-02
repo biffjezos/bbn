@@ -59,6 +59,11 @@ async function apiFetch(path, options = {}, _retries = 1) {
         if (res.status === 401 && (data.code === 'TOKEN_REVOKED' || data.code === 'TOKEN_INVALID')) {
             window.Auth?.logout?.();
         }
+        if (data.code === 'APP_CLOSED') {
+            // The app is closed (no admin yet, or only the admin may use it): a signed-in user is signed out at once.
+            document.dispatchEvent(new CustomEvent('bbn:app-closed'));
+            if (window.Auth?.isRegistered?.()) window.Auth.logout();
+        }
         throw err;
     }
 
@@ -70,7 +75,7 @@ export const Api = {
 
     // Resolves to the server's answer plus `exportKey` (base64, the OPAQUE export key of the new record). The
     // caller hands it to the crypto worker and must not store it anywhere else.
-    register: async ({ email, nickname, password, age, sex }) => {
+    register: async ({ email, nickname, password, age, sex, adminSetupCode }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
         const regRequest = await opaque.registerStart(password);
@@ -81,7 +86,7 @@ export const Api = {
         const { upload: regUpload, exportKey } = await opaque.registerFinish(password, startRes.registrationResponse);
         const data = await apiFetch('/auth/register/finish', {
             method: 'POST',
-            body: JSON.stringify({ emailHash, registrationUpload: regUpload, nickname, age: Number(age), sex }),
+            body: JSON.stringify({ emailHash, registrationUpload: regUpload, nickname, age: Number(age), sex, ...(adminSetupCode ? { adminSetupCode } : {}) }),
         });
         return { ...data, exportKey };
     },
@@ -157,6 +162,7 @@ export const Api = {
     getProfile: (userId) => apiFetch(`/users/${encodeURIComponent(userId)}/profile`),
     saveKeys: (publicKey, encryptedPrivateKey) => apiFetch('/users/me/keys', { method: 'PUT', body: JSON.stringify({ publicKey, encryptedPrivateKey }) }),
     session: () => apiFetch('/session'),
+    authStatus: () => apiFetch('/auth/status'),
     logout: () => apiFetch('/auth/logout', { method: 'POST', body: '{}' }),
     getMyKeys: () => apiFetch('/users/me/keys'),
     getPreferences: () => apiFetch('/users/me/preferences'),

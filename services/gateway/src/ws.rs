@@ -73,7 +73,7 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
         Some(t) if !t.is_empty() => t.to_string(),
         _ => { tx.send(ws_close(4001, "Auth required")).ok(); sender_task.abort(); return; }
     };
-    if state.decoder.decode(&token).is_err() {
+    if state.decoder.decode(&token).is_err() || !crate::guards::token_is_valid(&state, &token).await {
         tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return;
     }
 
@@ -218,6 +218,9 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
     };
     if !matches!(claims.role.as_str(), "user" | "admin") {
         tx.send(ws_close(4003, "Registered account required")).ok(); sender_task.abort(); return;
+    }
+    if !crate::guards::token_is_valid(&state, &token).await {
+        tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return;
     }
 
     let user_id = claims.sub.clone();

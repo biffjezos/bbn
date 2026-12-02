@@ -66,7 +66,7 @@ All values below come from reading the code; secrets are the only blanks.
 
 | Service | Port | Mandatory vars (besides `PORT`) | Optional vars |
 |---|---|---|---|
-| authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_BOOTSTRAP_USER_ID` |
+| authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_SETUP_CODE` (only while setting up) |
 | users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD` (`on` by default; `off` disables) |
 | blocks | 8086 | `MONGO_URI` + the verify keys (section "Keys") | `DB_NAME` |
 | favourites | 8085 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` | `DB_NAME` |
@@ -76,9 +76,9 @@ All values below come from reading the code; secrets are the only blanks.
 | server | 8080 | `USER_TOKEN_PUBLIC_KEYS` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `CSP_MODE` (`off`/`report`/`enforce`, default `report`, **`enforce` on Railway**: Content-Security-Policy, see `services/server/src/security.rs`), `PASSWORD_MIN_LENGTH` (8–128, default 8: the one password rule for registration and password change), `KEY_FINGERPRINT` (`on`/`off`, default `on`: the optional fingerprint panel in message threads; key pinning and the block after an unexpected key change are always on), `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
 
 - `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
-- `ADMIN_BOOTSTRAP_USER_ID` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty
-  `ASSET_VERSION` and the server would use `""` instead of falling back to the git SHA. To use
-  `ADMIN_BOOTSTRAP_USER_ID`, add it to the `authority` env in `railway.ts` (and remove it after the first boot).
+- `ADMIN_SETUP_CODE` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty
+  `ASSET_VERSION` and the server would use `""` instead of falling back to the git SHA. `ADMIN_SETUP_CODE` is a secret:
+  set it with `railway variable set ADMIN_SETUP_CODE --stdin --service authority`, never in the file.
 - `MONGO_URI` is a typed reference to the Railway MongoDB's `MONGO_URL`.
 - `CORS_ORIGINS` is `https://boom.up.railway.app`; change `PUBLIC_ORIGIN` in `railway.ts` if the domain differs.
 
@@ -116,17 +116,21 @@ is for light use only; switch providers for heavy production traffic. Redeploy `
 
 ## First admin and the registration gate
 
-While no admin account exists, **only one account can be registered**; further registrations are rejected
-("Registration is closed until an administrator has been set up.") until an admin exists. Guests are unaffected.
+## First admin and who may use the app (four states)
 
-To create the first admin:
-1. Register the first account on the public URL.
-2. Copy its user id (the `sub` claim of its token, also returned by `GET /api/users/me`).
-3. Set `ADMIN_BOOTSTRAP_USER_ID=<id>` on the `authority` service and redeploy it. At startup, if no admin exists,
-   that user is promoted to admin. Log in again afterwards.
-4. Remove `ADMIN_BOOTSTRAP_USER_ID`. Registration is open again as soon as the admin exists.
+The authority decides from two facts: does an admin exist, and is `ADMIN_SETUP_CODE` set (at least 16 characters)?
 
-If the first account is deleted before an admin exists, the slot is freed after a short delay.
+| Admin | Setup code | State | Guests | Registration | Login | Tokens already issued |
+|---|---|---|---|---|---|---|
+| no | no | closed | no | no | no | none valid |
+| no | yes | setup | no | only with the code; the account becomes admin | no | none valid |
+| yes | yes | lockdown | no | no | admin only | admin only |
+| yes | no | open | yes | yes | yes | all |
+
+First admin: (1) set `ADMIN_SETUP_CODE` on the `authority` service (random, 16+ characters; it redeploys), (2) open the app: the register form shows the extra field "Admin setup code"; register with it, that account is the admin, (3) the app is now in lockdown for everybody else: **remove `ADMIN_SETUP_CODE`** (the authority redeploys) and registration and login open for everyone. Wrong codes are limited (20 per 15 minutes in total), and the code is compared in constant time.
+
+Whenever the app has no admin (the last admin gone by whatever means), every session issued before is revoked once: all accounts get a new token version and a "not before" marker voids older tokens (guests included), so nothing issued earlier works again after a new admin opens the app. Signed-in browsers are signed out at once when the app answers `APP_CLOSED` or `TOKEN_REVOKED`. There is no database fallback and no "claim admin" in the settings: with users but no admin (which the last-admin rule prevents), the owner registers a NEW admin account with the code, which is a new identity.
+
 
 ## Region (EU)
 
