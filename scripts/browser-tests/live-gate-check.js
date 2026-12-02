@@ -3,6 +3,7 @@
 //   OP=status                       state of the app + what a guest gets
 //   OP=register NICK="..."          register (full key flow if it succeeds); optional ADMIN_CODE
 //   OP=login                        log in with the account from CREDS_FILE
+//   OP=befriend NAMES="Biff,Emily"  log in, add each name as a favourite when exactly ONE account has that nickname
 //   OP=session                      is the stored session still accepted (needs a previous successful login in this run)
 const { chromium } = require('playwright');
 const fs = require('fs'), crypto = require('crypto');
@@ -49,6 +50,27 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
     }, creds);
     log('login', JSON.stringify(r));
     if (r.ok) log('session', JSON.stringify(await outcome(async () => { try { return { ok: true, me: !!(await window.Api.getMe()) }; } catch (e) { return { ok: false, status: e.status, code: e.data?.code }; } })));
+  }
+  if (OP === 'befriend') {
+    const creds = JSON.parse(fs.readFileSync(CREDS, 'utf8'));
+    const r = await outcome(async (a) => {
+      const out = [];
+      try { await window.Api.login({ email: a.c.email, password: a.c.password, guestId: 'live-gate-check' }); } catch (e) { return [{ login: 'failed', status: e.status, code: e.data?.code }]; }
+      const me = await window.Api.getMe();
+      for (const name of a.names) {
+        try {
+          const res = await window.Api.searchUsers({ nickname: name });
+          const hits = (res.users || []).filter(u => String(u.nickname).toLowerCase() === name.toLowerCase() && u.userId !== me.userId);
+          if (hits.length !== 1) { out.push({ name, matches: hits.length, added: false }); continue; }
+          await window.Api.addFavourite(hits[0].userId);
+          out.push({ name, matches: 1, added: true });
+        } catch (e) { out.push({ name, added: false, status: e.status, code: e.data?.code, message: String(e.message).slice(0, 80) }); }
+      }
+      const favs = await window.Api.getFavourites().catch(() => null);
+      out.push({ favouritesNow: favs ? (favs.favourites || []).length : null });
+      return out;
+    }, { c: creds, names: (process.env.NAMES || '').split(',').map(x => x.trim()).filter(Boolean) });
+    log('befriend', JSON.stringify(r));
   }
   await browser.close();
 })().catch(e => { console.error('HARNESS ERROR', String(e).slice(0, 200)); process.exit(2); });
