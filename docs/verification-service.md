@@ -6,21 +6,47 @@
 
 A guest proves a live person is present before registration. Footage is never stored.
 
-1. The browser opens a verification session. The service creates an ephemeral P-256 key pair in RAM, signs the public
-   key with its long-lived Ed25519 key (public half pinned in the client) and returns both plus a random challenge and
-   a single-use registration nonce.
-2. The browser seals each captured JPEG frame to that public key (hmmly-keys sealed box, HPKE RFC 9180, `context`
-   contains the session nonce) and sends the ciphertext through server -> gateway -> verification-service.
-3. The service opens the frames in memory, checks the pose, drops the private key and all frames, and returns an
-   Ed25519-signed attestation (pass, challenge, time, registration nonce). Registration accepts only an account that
-   carries a valid, unused attestation.
-4. Headshot (step 3): after registration the browser seals ONE frame to the user's own public key; only ciphertext is
-   stored, in a separate `verification` collection (own `VERIFICATION_MONGO_URI`), deleted with the account. Nobody
-   else can open it; the owner may later decrypt it for an age check, with their consent. Pending: hmmly-keys' analysis
-   of sealing to the account key (message encryption derives its AES key from the raw ECDH output without a KDF).
+1. **Session.** `POST /api/verify/session` (guest allowed; server -> gateway -> service). The service creates an ephemeral
+   P-256 key pair in RAM, picks the challenge with the operating system's random source, and returns the public key,
+   the challenge name, a session id and a signed proof that the key belongs to the session (the proof needs the
+   hmmly-auth `Attestation` kind, in progress; until it exists the browser refuses to open a channel). One open
+   session per account or guest; two minutes; one attempt.
+2. **Capture.** The browser asks for the camera only after the user clicks Start, counts down, captures 22 JPEG frames
+   at about 10 per second (not mirrored, at most 640 px wide) and one more frame for the headshot ("look straight at
+   the camera"), switches the camera off, and only then seals and uploads.
+3. **Channel.** Every frame is sealed to the session key (hmmly-keys sealed box = HPKE RFC 9180, P-256). The context
+   binds session id, frame count and position, so frames cannot be moved, repeated, dropped or reordered. The server
+   and the gateway carry ciphertext only. `POST /api/verify/frames` (at most 3 MB, 5-24 frames).
+4. **Check.** The service opens the frames in memory (wiped when dropped), runs the detector, drops the private key,
+   and answers pass/fail with a coarse reason. A pass carries an Ed25519-signed attestation (audience: the authority,
+   with a `jti`, accepted once, valid for minutes). Registration (and, in step 4, the gate) will require it.
+5. **Headshot.** After registration, in the same sequence as the key setup, the browser seals the headshot frame to a
+   sealing key DERIVED from the account key (`derive_sealing_keypair`, label `headshot/v1`; one-way, never stored,
+   recomputed in the crypto worker at setup and unlock, wiped on lock/logout) and stores the ciphertext with
+   `PUT /api/verify/headshot`. The service keeps ONE ciphertext per account in its own database
+   (`VERIFICATION_MONGO_URI`, `VERIFICATION_DB_NAME`, today the same MongoDB with another database name), deletes
+   it when the account is deleted (the gateway asks first; a leftover is unreadable anyway because the wrapped key
+   goes with the account) and nobody can open it but the owner (`openHeadshot` in the worker, for example for an age
+   check, only when the owner chooses to).
 
-Service identity: `bbn_auth::Role::VERIFICATION` (a SERVICE role with its own Ed25519 key, like `Role::LOCATION`;
-template: `location-service`, which accepts guests). Rate limits live in the gateway.
+Service identity: `bbn_auth::Role::VERIFICATION` (a SERVICE role; `FromGateway` needs the gateway's service token AND
+its assertion made for this service; no database access through the auth layer). Rate limit: `verify_rate_*` admin
+settings (per IP, a check is two requests).
+
+### Known limits (say them in the privacy text)
+- The service must see the frames to check them: "only the verifier process sees the footage, in memory, never
+  stored", not "nobody can see it". A malicious operator or a compromised service process can.
+- The pinned key that authenticates the session key is delivered by the same origin as the page code.
+- A virtual camera or a real-time avatar can pass the check: this raises the cost of a fake account, it is no wall.
+- The stored headshot is not yet provably the verified one: the attestation should carry the SHA-256 of the headshot
+  frame (planned with the `Attestation` kind), so a later age check can compare.
+- Nothing here was reviewed by a human; the libraries (hmmly-keys, hmmly-auth) are AI-reviewed only.
+
+### Open
+- Attestation kind (hmmly-auth v0.4.0, with the jti revocation hook): then the service signer, the pinned public key in
+  the page (`openChannel` verifies `keyProof`), the authority's one-time consumption, and the gate (step 4).
+- Accuracy of the detector on real webcams (tune `src/detect/thresholds.rs`).
+- The Mongo store is not integration-tested (no MongoDB in the development sandbox).
 
 ## Pose detection on the server (research result, 2026-12-02)
 
