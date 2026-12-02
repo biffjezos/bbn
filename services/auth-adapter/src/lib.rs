@@ -21,7 +21,7 @@ use axum::{
 };
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Assertion, Claims, Denied, Forwarded, Policy, ServiceKeys, Signer, TokenVersionStore, User, UserKeys, Verifier, Service,
+    App, Assertion, Claims, Denied, Forwarded, Policy, Signer, TokenVersionStore, User, Verifier, Service,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,7 @@ pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 mod config;
 mod limiter;
 mod opaque;
-pub use config::{AuthConfig, TokenDecoder};
+pub use config::{AuthConfig, KeyVars, Role, TokenDecoder};
 pub use limiter::{IpLimiter, STORE_FAILURE_WAIT_SECS};
 pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_b64};
 
@@ -162,43 +162,28 @@ impl Policy<Bbn> for Admin {
 /// `FromRef<AppState> for AuthContext`; the extractors below read it from there.
 #[derive(Clone)]
 pub struct AuthContext {
-    /// Legacy HS256 keys: used to sign only while no Ed25519 signing key is configured.
-    user_keys: Arc<UserKeys>,
-    /// Ed25519 signer: present only on the service that issues tokens.
+    /// Ed25519 signer: present only on the service that issues tokens (the authority).
     user_signer: Option<Arc<Signer<User>>>,
-    /// May this service still sign with the legacy HS256 secret (only while that secret is accepted)?
-    legacy_signing: bool,
     /// Verify-only views: the extractors never see a key that can sign.
     user_verifier: Arc<Verifier<User>>,
     service_verifier: Arc<Verifier<Service>>,
-    /// The gateway's public keys; `None` until `GATEWAY_ASSERTION_PUBLIC_KEYS` is set.
-    assertion_verifier: Option<Arc<Verifier<Forwarded>>>,
-    /// Believe the plain `X-Auth-*` headers (GATEWAY_IDENTITY_HEADERS, default on).
-    identity_headers: bool,
+    /// The gateway's public keys; this service's own name is the only accepted audience.
+    assertion_verifier: Arc<Verifier<Forwarded>>,
     versions: Arc<MongoVersions>,
 }
 
 impl AuthContext {
-    /// HS256 only (what every service did before the Ed25519 variables existed).
-    pub fn new(jwt_secret: &str, service_secret: &str, db: Database) -> Self {
-        let cfg = AuthConfig::from_values(jwt_secret, service_secret, None, None, None, None).expect("defaults are valid");
-        Self::with_config(&cfg, db).expect("HS256 defaults are valid")
-    }
-
-    /// What a service calls at start: the two secrets from its own config plus the optional
-    /// `USER_TOKEN_*` variables (see `config.rs`). A bad value stops the service with a clear message.
-    /// `audience` is the service's own name (see [`audience`]): gateway assertions are only accepted for it.
-    pub fn configure(audience: &str, jwt_secret: &str, service_secret: &str, db: Database) -> Result<Self, String> {
-        let cfg = AuthConfig::from_env(jwt_secret, service_secret)?;
-        Self::with_config_for(&cfg, audience, db)
+    /// What a backend service calls at start: the key variables (see `config.rs`) checked against its [`Role`].
+    /// A missing or bad key stops the service with a clear message.
+    pub fn configure(role: Role, db: Database) -> Result<Self, String> {
+        let cfg = AuthConfig::from_env(role)?;
+        Self::with_config(&cfg, db)
     }
 
     pub fn with_config(cfg: &AuthConfig, db: Database) -> Result<Self, String> {
-        Self::with_config_for(cfg, "", db)
-    }
-
-    pub fn with_config_for(cfg: &AuthConfig, audience: &str, db: Database) -> Result<Self, String> {
-        let user_keys = UserKeys::hs256(cfg.jwt_secret.as_bytes());
+        if !(cfg.role.verifies_service_tokens && cfg.role.verifies_assertions) {
+            return Err(format!("the {} service does not use an AuthContext", cfg.role.audience));
+        }
         let service_verifier = cfg.service_verifier()?;
         cfg.check_service_signing_key()?;
         let verifier = cfg.user_verifier().map_err(|e| format!("user token keys: {e}"))?;
@@ -209,11 +194,8 @@ impl AuthContext {
         Ok(Self {
             user_verifier: Arc::new(verifier),
             service_verifier: Arc::new(service_verifier),
-            assertion_verifier: cfg.assertion_verifier(audience)?.map(Arc::new),
-            identity_headers: cfg.identity_headers,
+            assertion_verifier: Arc::new(cfg.assertion_verifier(cfg.role.audience)?),
             user_signer: signer.map(Arc::new),
-            legacy_signing: cfg.legacy_hs256,
-            user_keys: Arc::new(user_keys),
             versions: Arc::new(MongoVersions { db }),
         })
     }
@@ -224,11 +206,10 @@ impl AuthContext {
     }
 
     fn sign(&self, claims: &Claims<BbnExt>) -> Result<String, AuthError> {
-        match (&self.user_signer, self.legacy_signing) {
-            (Some(signer), _) => signer.issue(claims),
-            (None, true) => self.user_keys.issue(claims),
-            // A verify-only service must never be able to mint a token.
-            (None, false) => Err(AuthError::internal("this service has no token signing key")),
+        // A verify-only service must never be able to mint a token.
+        match &self.user_signer {
+            Some(signer) => signer.issue(claims),
+            None => Err(AuthError::internal("this service has no token signing key")),
         }
     }
 
@@ -487,14 +468,13 @@ pub struct GatewayAssertions {
 }
 
 impl GatewayAssertions {
-    /// From the environment (`GATEWAY_ASSERTION_*`); `None` while no signing key is set (plain headers only).
-    pub fn from_env(jwt_secret: &str) -> Result<Option<Self>, String> {
-        let cfg = AuthConfig::from_env(jwt_secret, "")?;
-        Self::from_config(&cfg)
+    /// From the environment (`GATEWAY_ASSERTION_*`); the gateway cannot start without them.
+    pub fn from_env() -> Result<Self, String> {
+        Self::from_config(&AuthConfig::from_env(Role::GATEWAY)?)
     }
 
-    pub fn from_config(cfg: &AuthConfig) -> Result<Option<Self>, String> {
-        Ok(cfg.assertion_signer()?.map(|s| Self { signer: Arc::new(s) }))
+    pub fn from_config(cfg: &AuthConfig) -> Result<Self, String> {
+        Ok(Self { signer: Arc::new(cfg.assertion_signer()?) })
     }
 
     /// The assertion for `audience` (the service the request goes to) naming `identity`.
@@ -520,9 +500,8 @@ impl GatewayAssertions {
 /// 1. With an assertion header (`x-hmmly-assertion`): the signed assertion decides, for this service only, and
 ///    the plain headers are not even read. A bad, expired or misaddressed assertion is refused, never replaced by
 ///    the headers (no downgrade).
-/// 2. Without one, `X-Auth-*` headers are believed from a caller with a valid service token, unless
-///    `GATEWAY_IDENTITY_HEADERS=off`.
-/// 3. With neither, the user's own token is verified here (as WebSocket-originated calls always do).
+/// 2. Without one, the user's own token is verified here (as WebSocket-originated calls always do). Plain `X-Auth-*`
+///    headers are never believed: they name nobody.
 pub struct AuthedByGateway(pub GatewayIdentity);
 
 impl<S> FromRequestParts<S> for AuthedByGateway
@@ -537,8 +516,7 @@ where
         if let Some(token) = header(parts, ASSERTION_HEADER).map(String::from) {
             // Only a bbn service may bring one; the assertion itself proves the gateway vouched for the user.
             let ServiceAuth(_) = ServiceAuth::from_request_parts(parts, &ctx).await?;
-            let verifier = ctx.assertion_verifier.as_ref().ok_or(ApiRejection(AuthError::AssertionInvalid))?;
-            let claims = verifier.verify_assertion::<AssertionExt>(&token).map_err(ApiRejection)?;
+            let claims = ctx.assertion_verifier.verify_assertion::<AssertionExt>(&token).map_err(ApiRejection)?;
             return Ok(Self(GatewayIdentity {
                 tv: claims.tv.unwrap_or(0),
                 sub: claims.sub,
@@ -548,32 +526,6 @@ where
                 features: claims.ext.features,
                 radii: claims.ext.radii,
             }));
-        }
-        if let Some(sub) = header(parts, "x-auth-sub").map(String::from) {
-            // With the headers switched off a plain header names nobody.
-            if !ctx.identity_headers {
-                return Err(ApiRejection(AuthError::NoAssertion));
-            }
-            // The headers are only believed from a caller that proves it is a bbn service: without
-            // this, anyone who can reach a service port could claim any identity (admin included).
-            // Handlers also take `ServiceToken`, but the check lives here so a new handler cannot forget it.
-            let ServiceAuth(_) = ServiceAuth::from_request_parts(parts, &ctx).await?;
-            // The gateway has already verified this identity — trust the headers.
-            let identity = GatewayIdentity {
-                sub,
-                role: header(parts, "x-auth-role").unwrap_or("user").to_string(),
-                account_type: header(parts, "x-auth-account-type").unwrap_or("user").to_string(),
-                tier: header(parts, "x-auth-tier").unwrap_or("regular").to_string(),
-                tv: header(parts, "x-auth-tv").and_then(|s| s.parse().ok()).unwrap_or(0),
-                features: header(parts, "x-auth-features")
-                    .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
-                    .unwrap_or_default(),
-                // 0 signals "not resolved yet" — location-service falls back to tier lookup.
-                radii: header(parts, "x-auth-radii")
-                    .and_then(|s| serde_json::from_str::<GatewayRadii>(s).ok())
-                    .unwrap_or(GatewayRadii { nearby_m: 0, message_m: None }),
-            };
-            return Ok(Self(identity));
         }
         // Fallback: gateway did not inject an identity — verify the token and the token version.
         let AuthToken(claims) = AuthToken::from_request_parts(parts, state).await?;
@@ -611,31 +563,28 @@ where
 // ── Cached service-to-service token ───────────────────────────────────────────
 
 /// Thread-safe cache of service-to-service tokens, one per service name. Reuses a token until 5 seconds before
-/// expiry. With `SERVICE_TOKEN_SIGNING_KEY` set (this service's own Ed25519 key, key id = service name) tokens are
-/// signed with it; otherwise with the shared secret passed to `get`, as before.
+/// expiry. Tokens are signed with this service's own Ed25519 key (`SERVICE_TOKEN_SIGNING_KEY`, key id = service name).
 pub struct ServiceTokenCache {
     inner: Mutex<std::collections::HashMap<String, (String, u64)>>, // name -> (token, expiry_unix_secs)
-    signing_key: Option<Vec<u8>>,
+    signing_key: Vec<u8>,
 }
 
 impl ServiceTokenCache {
-    /// Reads `SERVICE_TOKEN_SIGNING_KEY` (validated at start by `AuthContext::configure`).
-    pub fn new() -> Self {
-        let key = std::env::var("SERVICE_TOKEN_SIGNING_KEY")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .and_then(|v| hmmly_auth_opaque::wire::decode(&v).ok());
-        Self::with_signing_key(key)
+    /// Reads `SERVICE_TOKEN_SIGNING_KEY`; the service stops here if it is missing or unusable.
+    pub fn from_env(role: Role) -> Result<Self, String> {
+        let cfg = AuthConfig::from_env(role)?;
+        cfg.check_service_signing_key()?;
+        let key = cfg.service_signing_key.ok_or("this service has no service token signing key")?;
+        Ok(Self::with_signing_key(key))
     }
 
-    pub fn with_signing_key(signing_key: Option<Vec<u8>>) -> Self {
+    pub fn with_signing_key(signing_key: Vec<u8>) -> Self {
         Self { inner: Mutex::new(std::collections::HashMap::new()), signing_key }
     }
 
     /// A valid service token for `service_name`; a new 60-second token is made only when the cached one is
-    /// nearly stale. `secret` is the legacy shared secret, used only when no signing key is configured.
-    pub async fn get(&self, service_name: &str, secret: &str) -> Result<String, AuthError> {
+    /// nearly stale.
+    pub async fn get(&self, service_name: &str) -> Result<String, AuthError> {
         let mut guard = self.inner.lock().await;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -647,21 +596,15 @@ impl ServiceTokenCache {
             }
         }
         let claims = ServiceClaims::new(service_name, Duration::from_secs(60));
-        let token = match &self.signing_key {
-            Some(key) => Signer::<Service>::ed25519(key, service_name)?.issue(&claims)?,
-            None => ServiceKeys::hs256(secret.as_bytes()).issue(&claims)?,
-        };
+        let token = Signer::<Service>::ed25519(&self.signing_key, service_name)?.issue(&claims)?;
         guard.insert(service_name.to_string(), (token.clone(), claims.exp));
         Ok(token)
     }
 }
 
-impl Default for ServiceTokenCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
+#[cfg(test)]
+mod tests_support;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

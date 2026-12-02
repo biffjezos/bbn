@@ -5,11 +5,14 @@ const http = require('http'), crypto = require('crypto'), path = require('path')
 const { spawn } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..');
 const BIN = process.env.SERVER_BIN || '/tmp/claude-0/target-c/debug/server';
-const SECRET = 'x', GW = 9101, SRV = 8098;
+const GW = 9101, SRV = 8098;
+// a fresh Ed25519 pair per run: the server gets the public key, the stub gateway signs with the private one
+const KP = crypto.generateKeyPairSync('ed25519');
+const PUB = KP.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 function jwt(claims) {
-  const now = Math.floor(Date.now() / 1000), h = b64({ alg: 'HS256', typ: 'JWT' }), p = b64({ iat: now, exp: now + 600, tv: 1, ...claims });
-  return `${h}.${p}.${crypto.createHmac('sha256', SECRET).update(`${h}.${p}`).digest('base64url')}`;
+  const now = Math.floor(Date.now() / 1000), h = b64({ alg: 'EdDSA', typ: 'JWT', kid: 'k1' }), p = b64({ iat: now, exp: now + 600, tv: 1, ...claims });
+  return `${h}.${p}.${crypto.sign(null, Buffer.from(`${h}.${p}`), KP.privateKey).toString('base64url')}`;
 }
 const seen = []; // what the gateway received
 const gw = http.createServer((q, r) => {
@@ -23,7 +26,7 @@ const gw = http.createServer((q, r) => {
 }).listen(GW);
 
 (async () => {
-  const srv = spawn(BIN, [], { env: { ...process.env, JWT_SECRET: SECRET, GATEWAY_URL: `http://127.0.0.1:${GW}`, GATEWAY_ALLOWED_HOST: '127.0.0.1', PORT: String(SRV), CSP_MODE: 'enforce',
+  const srv = spawn(BIN, [], { env: { ...process.env, USER_TOKEN_PUBLIC_KEYS: `k1:${PUB}`, GATEWAY_URL: `http://127.0.0.1:${GW}`, GATEWAY_ALLOWED_HOST: '127.0.0.1', PORT: String(SRV), CSP_MODE: 'enforce',
     STATIC_DIR: `${ROOT}/ui`, TEMPLATES_DIR: `${ROOT}/services/server/templates`, I18N_DIR: `${ROOT}/i18n` }, stdio: 'ignore' });
   await new Promise(r => setTimeout(r, 2500));
   const base = `http://127.0.0.1:${SRV}`;

@@ -7,7 +7,7 @@
 // Required env vars:
 //   GATEWAY_URL            — full URL of the gateway service
 //   GATEWAY_ALLOWED_HOST   — hostname validation for GATEWAY_URL
-//   JWT_SECRET             — legacy HS256 key (optional once USER_TOKEN_LEGACY_HS256=off; see auth-adapter/src/config.rs)
+//   USER_TOKEN_PUBLIC_KEYS — Ed25519 public keys of the login tokens (see auth-adapter/src/config.rs)
 //
 // Optional env vars:
 //   PORT          — listen port (default 8080)
@@ -366,9 +366,7 @@ async fn main() {
     let gateway_url = env::var("GATEWAY_URL").expect("GATEWAY_URL is required");
     let gateway_host =
         env::var("GATEWAY_ALLOWED_HOST").expect("GATEWAY_ALLOWED_HOST is required");
-    // JWT_SECRET is the legacy HS256 secret: optional once USER_TOKEN_LEGACY_HS256=off (see bbn-auth config).
-    let jwt_secret = env::var("JWT_SECRET").unwrap_or_default();
-    let decoder = bbn_auth::TokenDecoder::from_env(&jwt_secret)
+    let decoder = bbn_auth::TokenDecoder::from_env(bbn_auth::Role::SERVER)
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let port: u16 = env::var("PORT")
         .unwrap_or_else(|_| "8080".into())

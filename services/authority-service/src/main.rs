@@ -5,8 +5,8 @@
 // Adds POST /authority/verify — the gateway's single identity-resolution call.
 //
 // Required env vars (same as auth-service + tiers-service):
-//   JWT_SECRET           — HS256 signing key
-//   SERVICE_SECRET       — inter-service token key
+//   USER_TOKEN_SIGNING_KEY / USER_TOKEN_PUBLIC_KEYS / SERVICE_PUBLIC_KEYS / GATEWAY_ASSERTION_PUBLIC_KEYS
+//                        — Ed25519 keys, see auth-adapter/src/config.rs
 //   MONGO_URI            — MongoDB connection string
 //   EMAIL_PEPPER         — hex string ≥32 bytes (HMAC key for email hashing)
 //   OPAQUE_SERVER_SETUP  — base64-encoded ServerSetup
@@ -46,8 +46,6 @@ use tiers::{FeaturesCache, TiersCache};
 
 struct Config {
     port:                    u16,
-    jwt_secret:              String,
-    service_secret:          String,
     mongo_uri:               String,
     db_name:                 String,
     email_pepper:            String,
@@ -57,7 +55,7 @@ struct Config {
 
 impl Config {
     fn from_env() -> Result<Self, String> {
-        let required = ["JWT_SECRET", "SERVICE_SECRET", "MONGO_URI", "EMAIL_PEPPER"];
+        let required = ["MONGO_URI", "EMAIL_PEPPER"];
         let missing: Vec<&str> = required.iter().filter(|k| env::var(k).is_err()).copied().collect();
         if !missing.is_empty() {
             return Err(format!("FATAL: missing env vars: {}", missing.join(", ")));
@@ -75,8 +73,6 @@ impl Config {
         };
         Ok(Self {
             port:                    env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
-            jwt_secret:              env::var("JWT_SECRET").unwrap(),
-            service_secret:          env::var("SERVICE_SECRET").unwrap(),
             mongo_uri:               env::var("MONGO_URI").unwrap(),
             db_name:                 env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
             email_pepper:            env::var("EMAIL_PEPPER").unwrap(),
@@ -202,7 +198,7 @@ async fn main() {
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
 
     let state = AppState {
-        auth:              AuthContext::configure(bbn_auth::audience::AUTHORITY, &cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth:              AuthContext::configure(bbn_auth::Role::AUTHORITY, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         opaque:            Arc::new(opaque),

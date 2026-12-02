@@ -1,5 +1,4 @@
-//! Service-to-service tokens: per-service Ed25519 keys (key id = service name), the legacy shared secret and the
-//! start-up checks of that configuration.
+//! Service-to-service tokens: per-service Ed25519 keys (key id = service name) and the start-up checks.
 
 use axum::{
     body::Body,
@@ -8,14 +7,12 @@ use axum::{
     routing::get,
     Router,
 };
-use hmmly_auth_core::{generate_ed25519, Service, ServiceClaims, Signer};
+use hmmly_auth_core::{Service, ServiceClaims, Signer};
 use hmmly_auth_opaque::wire;
 use tower::ServiceExt;
 
+use super::tests_support::*;
 use super::*;
-
-const JWT: &str = "legacy-jwt-secret-for-tests-only";
-const SVC: &str = "service-secret-for-tests-only";
 
 #[derive(Clone)]
 struct State {
@@ -27,21 +24,8 @@ impl FromRef<State> for AuthContext {
     }
 }
 
-async fn db() -> Database {
-    mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200").await.unwrap().database("unused")
-}
-
-fn keypair() -> (Vec<u8>, String) {
-    let (private, public) = generate_ed25519().unwrap();
-    (private.to_vec(), wire::encode(public))
-}
-
-fn cfg(signing: Option<&str>, public: Option<&str>, legacy: Option<&str>) -> Result<AuthConfig, String> {
-    AuthConfig::from_values(JWT, SVC, None, None, None, None)?.with_service_values(signing, public, legacy)
-}
-
-async fn router(cfg: &AuthConfig) -> Router {
-    let auth = AuthContext::with_config(cfg, db().await).expect("valid config");
+async fn router(keys: &Keys) -> Router {
+    let auth = keys.ctx(Role::USERS).await;
     Router::new()
         .route("/svc", get(|ServiceToken(c): ServiceToken| async move { c.sub }))
         .route(
@@ -62,111 +46,68 @@ async fn call(r: &Router, path: &str, token: &str) -> StatusCode {
     r.clone().oneshot(req).await.unwrap().status()
 }
 
-async fn token_for(name: &str, private: &[u8]) -> String {
-    ServiceTokenCache::with_signing_key(Some(private.to_vec())).get(name, "").await.unwrap()
-}
-
-async fn legacy_token_for(name: &str) -> String {
-    ServiceTokenCache::with_signing_key(None).get(name, SVC).await.unwrap()
+fn token(private: &[u8], kid: &str, sub: &str) -> String {
+    Signer::<Service>::ed25519(private, kid).unwrap().issue(&ServiceClaims::new(sub, std::time::Duration::from_secs(60))).unwrap()
 }
 
 #[tokio::test]
-async fn each_service_signs_with_its_own_key_and_only_names_itself() {
-    let (loc_priv, loc_pub) = keypair();
-    let (gw_priv, gw_pub) = keypair();
-    let keys = format!("location:{loc_pub},gateway:{gw_pub}");
-    let r = router(&cfg(None, Some(&keys), Some("off")).unwrap()).await;
-
-    let loc = token_for("location", &loc_priv).await;
-    let gw = token_for("gateway", &gw_priv).await;
-    assert_eq!(call(&r, "/svc", &loc).await, StatusCode::OK);
-    assert_eq!(call(&r, "/svc", &gw).await, StatusCode::OK);
-    // the endpoint that names `location` accepts only that service, however valid the other token is
-    assert_eq!(call(&r, "/only-location", &loc).await, StatusCode::OK);
-    assert_eq!(call(&r, "/only-location", &gw).await, StatusCode::FORBIDDEN);
-
-    // the library refuses to issue a token for another name with a key whose id is a different service ...
-    let as_gateway_with_location_key = Signer::<Service>::ed25519(&loc_priv, "gateway").unwrap();
-    let forged = as_gateway_with_location_key.issue(&ServiceClaims::new("gateway", Duration::from_secs(60))).unwrap();
-    // ... and a token the location key signs while calling itself `gateway` does not verify against gateway's public key
-    assert_eq!(call(&r, "/svc", &forged).await, StatusCode::UNAUTHORIZED, "location's key must not pass as gateway");
-
-    // an unknown key id and a key nobody listed are refused
-    let (stranger_priv, _) = keypair();
-    assert_eq!(call(&r, "/svc", &token_for("evil", &stranger_priv).await).await, StatusCode::UNAUTHORIZED);
-    assert_eq!(call(&r, "/svc", &token_for("location", &stranger_priv).await).await, StatusCode::UNAUTHORIZED);
+async fn every_service_signs_with_its_own_key_and_the_receiver_accepts_it() {
+    let keys = Keys::new();
+    let r = router(&keys).await;
+    for name in ["gateway", "location", "messages", "favourites"] {
+        assert_eq!(call(&r, "/svc", &keys.service_token(name)).await, StatusCode::OK, "{name}");
+    }
+    // the cache signs the same way, one token per name
+    let cache = ServiceTokenCache::with_signing_key(keys.location.private.clone());
+    assert_eq!(call(&r, "/only-location", &cache.get("location").await.unwrap()).await, StatusCode::OK);
 }
 
 #[tokio::test]
-async fn the_shared_secret_is_accepted_until_it_is_switched_off() {
-    let (loc_priv, loc_pub) = keypair();
-    let keys = format!("location:{loc_pub}");
-    let legacy = legacy_token_for("gateway").await;
-
-    // default (on): both kinds verify
-    let r_on = router(&cfg(None, Some(&keys), None).unwrap()).await;
-    assert_eq!(call(&r_on, "/svc", &legacy).await, StatusCode::OK);
-    assert_eq!(call(&r_on, "/svc", &token_for("location", &loc_priv).await).await, StatusCode::OK);
-
-    // off: only the per-service keys
-    let r_off = router(&cfg(None, Some(&keys), Some("off")).unwrap()).await;
-    assert_eq!(call(&r_off, "/svc", &legacy).await, StatusCode::UNAUTHORIZED);
-    assert_eq!(call(&r_off, "/svc", &token_for("location", &loc_priv).await).await, StatusCode::OK);
-
-    // nothing configured at all: exactly the old behaviour
-    let r_old = router(&cfg(None, None, None).unwrap()).await;
-    assert_eq!(call(&r_old, "/svc", &legacy).await, StatusCode::OK);
+async fn a_service_cannot_pose_as_another_one() {
+    let keys = Keys::new();
+    let r = router(&keys).await;
+    // the key of `location` under the key id `gateway`: the signature does not match that key
+    assert_eq!(call(&r, "/svc", &token(&keys.location.private, "gateway", "gateway")).await, StatusCode::UNAUTHORIZED);
+    // its own key id but a different name in the token: the library's signer refuses to make it at all
+    assert!(Signer::<Service>::ed25519(&keys.location.private, "location").unwrap().issue(&ServiceClaims::new("gateway", std::time::Duration::from_secs(60))).is_err());
+    // a stranger's key, and a name nobody configured
+    let stranger = pair();
+    assert_eq!(call(&r, "/svc", &token(&stranger.private, "location", "location")).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&r, "/svc", &token(&stranger.private, "evil", "evil")).await, StatusCode::UNAUTHORIZED);
+    // endpoints name who may call them
+    assert_eq!(call(&r, "/only-location", &keys.service_token("location")).await, StatusCode::OK);
+    assert_eq!(call(&r, "/only-location", &keys.service_token("messages")).await, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
-async fn the_cache_keeps_one_token_per_service_name() {
-    let (private, _) = keypair();
-    let cache = ServiceTokenCache::with_signing_key(Some(private));
-    let a1 = cache.get("messages", "").await.unwrap();
-    let a2 = cache.get("messages", "").await.unwrap();
-    let b = cache.get("favourites", "").await.unwrap();
-    assert_eq!(a1, a2, "same name: the cached token is reused");
-    assert_ne!(a1, b, "another name must not get the first name's token");
-    let kid = |t: &str| -> String {
-        let h: serde_json::Value = serde_json::from_slice(&super::tests::b64url_decode(t.split('.').next().unwrap())).unwrap();
-        format!("{}/{}", h["alg"].as_str().unwrap(), h["kid"].as_str().unwrap())
+async fn an_hs256_service_token_is_refused() {
+    let keys = Keys::new();
+    let r = router(&keys).await;
+    for secret in ["shared-secret", ""] {
+        let t = hs256_sign(secret, &serde_json::json!({ "sub": "gateway", "role": "service", "exp": now() + 60, "iat": now() }));
+        assert_eq!(call(&r, "/svc", &t).await, StatusCode::UNAUTHORIZED, "secret '{secret}'");
+    }
+}
+
+#[tokio::test]
+async fn service_key_configuration_is_checked_at_start() {
+    let keys = Keys::new();
+    let build = |role: Role, f: &dyn Fn(&mut KeyVars)| {
+        let mut v = keys.vars(role);
+        f(&mut v);
+        AuthConfig::from_vars(role, &v)
     };
-    assert_eq!(kid(&a1), "EdDSA/messages");
-    assert_eq!(kid(&b), "EdDSA/favourites");
-    // without a signing key it still issues the legacy HS256 token (no key id)
-    let legacy = ServiceTokenCache::with_signing_key(None).get("gateway", SVC).await.unwrap();
-    let h: serde_json::Value = serde_json::from_slice(&super::tests::b64url_decode(legacy.split('.').next().unwrap())).unwrap();
-    assert_eq!(h["alg"], "HS256");
-}
-
-#[tokio::test]
-async fn bad_service_key_configuration_stops_the_service_at_start() {
-    let (private, public) = keypair();
-    let ok_keys = format!("location:{public}");
-    // switching the shared secret off needs the public keys
-    assert!(cfg(None, None, Some("off")).unwrap_err().contains("SERVICE_PUBLIC_KEYS"));
-    assert!(cfg(None, None, Some("maybe")).unwrap_err().contains("on or off"));
-    // malformed lists
-    assert!(cfg(None, Some("location"), None).unwrap_err().contains("kid:base64"));
-    assert!(cfg(None, Some("bad name:AAAA"), None).unwrap_err().contains("bad key id"));
-    assert!(cfg(None, Some("location:AAAA"), None).unwrap_err().contains("32 bytes"));
-    assert!(cfg(None, Some(&format!("location:{public},location:{public}")), None).unwrap_err().contains("twice"));
-    assert!(cfg(Some("%%%"), None, None).unwrap_err().contains("not valid base64"));
-    // a signing key that is not an Ed25519 key refuses to start
-    let junk = cfg(Some(&wire::encode(b"not a pkcs8 key")), Some(&ok_keys), None).unwrap();
-    match AuthContext::with_config(&junk, db().await) {
-        Err(e) => assert!(e.contains("SERVICE_TOKEN_SIGNING_KEY"), "{e}"),
-        Ok(_) => panic!("a junk signing key must stop the service"),
-    }
-    // a good one starts
-    assert!(AuthContext::with_config(&cfg(Some(&wire::encode(&private)), Some(&ok_keys), None).unwrap(), db().await).is_ok());
-    // an empty shared secret would let anyone forge service tokens while it is accepted
-    let empty = AuthConfig::from_values(JWT, "", None, None, None, None).unwrap().with_service_values(None, None, None).unwrap();
-    match AuthContext::with_config(&empty, db().await) {
-        Err(e) => assert!(e.contains("SERVICE_SECRET"), "{e}"),
-        Ok(_) => panic!("an empty SERVICE_SECRET must stop the service"),
-    }
-    // ... but it is fine once the shared secret is switched off
-    let empty_off = AuthConfig::from_values(JWT, "", None, None, None, None).unwrap().with_service_values(None, Some(&ok_keys), Some("off")).unwrap();
-    assert!(AuthContext::with_config(&empty_off, db().await).is_ok());
+    // receivers need the public keys, signers need their own key
+    assert!(build(Role::USERS, &|v| v.service_public = None).err().unwrap().contains("SERVICE_PUBLIC_KEYS"));
+    assert!(build(Role::USERS, &|v| v.service_public = Some(String::new())).err().unwrap().contains("empty"));
+    assert!(build(Role::LOCATION, &|v| v.service_signing = None).err().unwrap().contains("SERVICE_TOKEN_SIGNING_KEY"));
+    // a service that calls nobody must not hold a signing key
+    assert!(build(Role::USERS, &|v| v.service_signing = Some(wire::encode(&keys.location.private))).err().unwrap().contains("must not be set"));
+    assert!(build(Role::LOCATION, &|v| v.service_signing = Some("%%%".into())).err().unwrap().contains("not valid base64"));
+    assert!(build(Role::USERS, &|v| v.service_public = Some("gateway:%%%".into())).err().unwrap().contains("base64"));
+    // junk as a signing key stops the service at start
+    let junk = build(Role::LOCATION, &|v| v.service_signing = Some(wire::encode(b"not a pkcs8 key"))).unwrap();
+    assert!(junk.check_service_signing_key().unwrap_err().contains("SERVICE_TOKEN_SIGNING_KEY"));
+    assert!(keys.config(Role::LOCATION).check_service_signing_key().is_ok());
+    assert!(ServiceTokenCache::from_env(Role::USERS).is_err(), "a service without a signing key has no cache");
 }

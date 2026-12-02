@@ -64,8 +64,6 @@ struct Config {
     port:               u16,
     mongo_uri:          String,
     db_name:            String,
-    jwt_secret:         String,
-    service_secret:     String,
     fav_service_url:    String,
     authority_service_url:  String,
     shard_m:            f64,
@@ -80,7 +78,7 @@ struct Config {
 impl Config {
     fn from_env() -> Result<Self, String> {
         let required = [
-            "JWT_SECRET", "SERVICE_SECRET", "MONGO_URI",
+            "MONGO_URI",
             "FAV_SERVICE_URL",       "FAV_SERVICE_ALLOWED_HOST",
             "AUTHORITY_SERVICE_URL", "AUTHORITY_SERVICE_ALLOWED_HOST",
         ];
@@ -95,8 +93,6 @@ impl Config {
             port:              env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
             mongo_uri:         env::var("MONGO_URI").unwrap(),
             db_name:           env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
-            jwt_secret:        env::var("JWT_SECRET").unwrap(),
-            service_secret:    env::var("SERVICE_SECRET").unwrap(),
             fav_service_url:   parse_service_url(
                 &env::var("FAV_SERVICE_URL").unwrap(),
                 "FAV_SERVICE_URL",
@@ -169,7 +165,6 @@ struct AppState {
     store:               Arc<Store>,
     nearby_limit:        usize,
     auth: AuthContext,
-    service_secret:      String,
     fav_service_url:     String,
     authority_service_url:   String,
     http:                reqwest::Client,
@@ -274,7 +269,7 @@ async fn get_nearby_radius_m(state: &AppState, tier: &str) -> f64 {
         return fallback;
     }
 
-    let svc_token = match state.svc_token_cache.get("location", &state.service_secret).await {
+    let svc_token = match state.svc_token_cache.get("location").await {
         Ok(t)  => t,
         Err(e) => { eprintln!("[location] tier radius: token error: {e}"); return fallback; }
     };
@@ -306,7 +301,7 @@ async fn get_nearby_radius_m(state: &AppState, tier: &str) -> f64 {
 /// Fire-and-forget range-sync notification to favourites-service.
 fn notify_range_sync(state: AppState, user_id: String, lat: f64, lon: f64) {
     tokio::spawn(async move {
-        let svc_token = match state.svc_token_cache.get("location", &state.service_secret).await {
+        let svc_token = match state.svc_token_cache.get("location").await {
             Ok(t)  => t,
             Err(e) => { eprintln!("[location] range-sync: token error: {e}"); return; }
         };
@@ -557,7 +552,7 @@ async fn fetch_favourite_ids(state: &AppState, sub: &str, role: &str) -> HashSet
     if !matches!(role, "user" | "admin") {
         return HashSet::new();
     }
-    let svc_token = match state.svc_token_cache.get("location", &state.service_secret).await {
+    let svc_token = match state.svc_token_cache.get("location").await {
         Ok(t)  => t,
         Err(e) => { eprintln!("[location] fav ids: token error: {e}"); return HashSet::new(); }
     };
@@ -773,16 +768,15 @@ async fn main() {
     };
 
     let state = AppState {
-        auth: AuthContext::configure(bbn_auth::audience::LOCATION, &cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::Role::LOCATION, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         store,
         nearby_limit:        cfg.nearby_limit,
-        service_secret:      cfg.service_secret,
         fav_service_url:     cfg.fav_service_url,
         authority_service_url:   cfg.authority_service_url,
         http:                reqwest::Client::new(),
-        svc_token_cache:     Arc::new(ServiceTokenCache::new()),
+        svc_token_cache:     Arc::new(ServiceTokenCache::from_env(bbn_auth::Role::LOCATION).unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); })),
         nearby_cache:        Arc::new(RwLock::new(HashMap::new())),
         block_cache:         Arc::new(RwLock::new(HashMap::new())),
         tier_radius_cache:   Arc::new(RwLock::new(HashMap::new())),

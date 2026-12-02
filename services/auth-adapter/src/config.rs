@@ -1,36 +1,27 @@
-//! Where the keys come from: environment variables, validated at start.
+//! Where the keys come from: environment variables, validated at start. Every key is mandatory for the services
+//! that need it; there is no shared secret and no fallback (see [`Role`] for who needs what).
 //!
-//! USER TOKENS (the login token the browser holds)
-//!   JWT_SECRET                 shared HS256 secret: the legacy entry. Tokens issued before the move to
-//!                              Ed25519 verify with it until they expire.
+//! USER TOKENS (the login token, kept by the browser only in an HttpOnly cookie)
 //!   USER_TOKEN_PUBLIC_KEYS     `kid:base64,kid:base64`: Ed25519 public keys that are accepted (32 bytes each).
-//!   USER_TOKEN_SIGNING_KEY     base64 PKCS#8 Ed25519 private key. Set ONLY on the service that issues tokens
-//!                              (the authority). Without it, tokens are signed with JWT_SECRET (HS256) as before.
+//!                              Needed by every service.
+//!   USER_TOKEN_SIGNING_KEY     base64 PKCS#8 Ed25519 private key. ONLY on the service that issues tokens (the
+//!                              authority); a service that does not issue tokens refuses to start with it set.
 //!   USER_TOKEN_KEY_ID          key id of the signing key (default `k1`); its public key must be listed in
 //!                              USER_TOKEN_PUBLIC_KEYS (checked at start with a probe token).
-//!   USER_TOKEN_LEGACY_HS256    `off` stops accepting HS256 tokens (set it once every old token has expired).
 //!
 //! SERVICE TOKENS (service-to-service calls, header `X-Service-Token`)
-//!   SERVICE_SECRET             shared HS256 secret: the legacy entry. While it is accepted, any service that
-//!                              holds it can sign a token that names ANY service.
 //!   SERVICE_PUBLIC_KEYS        `name:base64,name:base64`: the Ed25519 public key of each service that may call
 //!                              this one (the key id IS the service name: `gateway`, `location`, `messages`,
 //!                              `favourites`). A token signed with the key of `location` can only name `location`.
-//!   SERVICE_TOKEN_SIGNING_KEY  base64 PKCS#8 Ed25519 private key of THIS service (each service its own). Without
-//!                              it the service signs with SERVICE_SECRET (HS256) as before.
-//!   SERVICE_TOKEN_LEGACY_HS256 `off` stops accepting SERVICE_SECRET tokens (once every service signs with its own key).
+//!   SERVICE_TOKEN_SIGNING_KEY  base64 PKCS#8 Ed25519 private key of THIS service (each service its own), only on
+//!                              the services that call others.
 //!
 //! GATEWAY IDENTITY (who the user is, as the gateway tells the services)
-//!   GATEWAY_ASSERTION_SIGNING_KEY  base64 PKCS#8 Ed25519 private key. Set ONLY on the gateway. With it the gateway
-//!                                  sends a short-lived signed assertion (header `x-hmmly-assertion`, valid for ONE
-//!                                  service, 30 s) next to the old `X-Auth-*` headers.
+//!   GATEWAY_ASSERTION_SIGNING_KEY  base64 PKCS#8 Ed25519 private key, ONLY on the gateway: a short-lived signed
+//!                                  assertion (header `x-hmmly-assertion`, valid for ONE service, 30 s).
 //!   GATEWAY_ASSERTION_KEY_ID       key id of that key (default `gw1`).
 //!   GATEWAY_ASSERTION_PUBLIC_KEYS  `kid:base64,...`: the gateway's public key(s), on every service that receives
-//!                                  identities. A request WITH an assertion is judged by it alone.
-//!   GATEWAY_IDENTITY_HEADERS       `off` stops believing the plain `X-Auth-*` headers (set it once every service
-//!                                  verifies assertions); then only a signed assertion can name a user.
-//!
-//! Nothing set = exactly the behaviour from before these variables existed.
+//!                                  identities and on the gateway itself (start-up self-check).
 
 use std::sync::Arc;
 
@@ -41,37 +32,95 @@ use crate::{AuthError, BbnExt, UserClaims};
 
 const MAX_KEYS: usize = 8;
 
+/// What a service does with the keys. A key a service needs is mandatory; a signing key on a service that must not
+/// sign is refused (a verify-only service must never be able to mint anything).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Role {
+    /// Name under which the service receives assertions (see `audience`).
+    pub audience: &'static str,
+    pub issues_user_tokens: bool,
+    pub signs_service_tokens: bool,
+    pub signs_assertions: bool,
+    pub verifies_service_tokens: bool,
+    pub verifies_assertions: bool,
+}
+
+impl Role {
+    const fn backend(audience: &'static str, signs_service_tokens: bool) -> Self {
+        Self { audience, issues_user_tokens: false, signs_service_tokens, signs_assertions: false, verifies_service_tokens: true, verifies_assertions: true }
+    }
+    pub const AUTHORITY: Self = Self { issues_user_tokens: true, ..Self::backend("authority", false) };
+    pub const USERS: Self = Self::backend("users", false);
+    pub const BLOCKS: Self = Self::backend("blocks", false);
+    pub const LOCATION: Self = Self::backend("location", true);
+    pub const MESSAGES: Self = Self::backend("messages", true);
+    pub const FAVOURITES: Self = Self::backend("favourites", true);
+    /// The gateway signs service tokens and assertions and only verifies user tokens (cookie token, WebSocket).
+    pub const GATEWAY: Self = Self {
+        audience: "gateway", issues_user_tokens: false, signs_service_tokens: true, signs_assertions: true,
+        verifies_service_tokens: false, verifies_assertions: false,
+    };
+    /// The public server only verifies user tokens (page guards, `/api/session`).
+    pub const SERVER: Self = Self {
+        audience: "server", issues_user_tokens: false, signs_service_tokens: false, signs_assertions: false,
+        verifies_service_tokens: false, verifies_assertions: false,
+    };
+}
+
+/// The key variables as text, before validation (so tests need no process environment).
+#[derive(Clone, Default)]
+pub struct KeyVars {
+    pub user_signing: Option<String>,
+    pub user_kid: Option<String>,
+    pub user_public: Option<String>,
+    pub service_signing: Option<String>,
+    pub service_public: Option<String>,
+    pub assertion_signing: Option<String>,
+    pub assertion_kid: Option<String>,
+    pub assertion_public: Option<String>,
+}
+
+impl KeyVars {
+    pub fn from_env() -> Self {
+        let var = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        Self {
+            user_signing: var("USER_TOKEN_SIGNING_KEY"),
+            user_kid: var("USER_TOKEN_KEY_ID"),
+            user_public: var("USER_TOKEN_PUBLIC_KEYS"),
+            service_signing: var("SERVICE_TOKEN_SIGNING_KEY"),
+            service_public: var("SERVICE_PUBLIC_KEYS"),
+            assertion_signing: var("GATEWAY_ASSERTION_SIGNING_KEY"),
+            assertion_kid: var("GATEWAY_ASSERTION_KEY_ID"),
+            assertion_public: var("GATEWAY_ASSERTION_PUBLIC_KEYS"),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AuthConfig {
-    pub(crate) jwt_secret: String,
-    pub(crate) service_secret: String,
+    pub(crate) role: Role,
     /// (PKCS#8 private key, key id)
     pub(crate) user_signing_key: Option<(Vec<u8>, String)>,
     pub(crate) user_public_keys: Vec<(String, Vec<u8>)>,
-    pub(crate) legacy_hs256: bool,
     pub(crate) service_public_keys: Vec<(String, Vec<u8>)>,
-    pub(crate) service_legacy_hs256: bool,
     /// PKCS#8 private key of this service for its service tokens.
     pub(crate) service_signing_key: Option<Vec<u8>>,
     /// (PKCS#8 private key, key id): only on the gateway.
     pub(crate) assertion_signing_key: Option<(Vec<u8>, String)>,
     pub(crate) assertion_public_keys: Vec<(String, Vec<u8>)>,
-    pub(crate) identity_headers: bool,
 }
 
 impl std::fmt::Debug for AuthConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never print secrets.
         f.debug_struct("AuthConfig")
+            .field("audience", &self.role.audience)
             .field("signing", &self.user_signing_key.as_ref().map(|(_, kid)| kid))
             .field("public_keys", &self.user_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
-            .field("legacy_hs256", &self.legacy_hs256)
             .field("service_public_keys", &self.service_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
-            .field("service_legacy_hs256", &self.service_legacy_hs256)
             .field("service_signing_key", &self.service_signing_key.is_some())
             .field("assertion_signing", &self.assertion_signing_key.as_ref().map(|(_, kid)| kid))
             .field("assertion_public_keys", &self.assertion_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
-            .field("identity_headers", &self.identity_headers)
             .finish_non_exhaustive()
     }
 }
@@ -103,124 +152,96 @@ pub(crate) fn parse_public_keys(raw: &str, var: &str) -> Result<Vec<(String, Vec
     Ok(out)
 }
 
+fn required<'a>(v: &'a Option<String>, var: &str, why: &str) -> Result<&'a str, String> {
+    v.as_deref().ok_or_else(|| format!("{var} is required ({why})"))
+}
+
+fn forbidden(v: &Option<String>, var: &str, why: &str) -> Result<(), String> {
+    match v {
+        Some(_) => Err(format!("{var} must not be set on this service ({why})")),
+        None => Ok(()),
+    }
+}
+
 impl AuthConfig {
-    /// Secrets come from the service's own config; the optional key variables are read here.
-    pub fn from_env(jwt_secret: &str, service_secret: &str) -> Result<Self, String> {
-        let var = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        Self::from_values(
-            jwt_secret,
-            service_secret,
-            var("USER_TOKEN_SIGNING_KEY").as_deref(),
-            var("USER_TOKEN_KEY_ID").as_deref(),
-            var("USER_TOKEN_PUBLIC_KEYS").as_deref(),
-            var("USER_TOKEN_LEGACY_HS256").as_deref(),
-        )?
-        .with_service_values(
-            var("SERVICE_TOKEN_SIGNING_KEY").as_deref(),
-            var("SERVICE_PUBLIC_KEYS").as_deref(),
-            var("SERVICE_TOKEN_LEGACY_HS256").as_deref(),
-        )?
-        .with_gateway_values(
-            var("GATEWAY_ASSERTION_SIGNING_KEY").as_deref(),
-            var("GATEWAY_ASSERTION_KEY_ID").as_deref(),
-            var("GATEWAY_ASSERTION_PUBLIC_KEYS").as_deref(),
-            var("GATEWAY_IDENTITY_HEADERS").as_deref(),
-        )
+    /// What a service calls at start: reads the key variables, checks them against what the service does.
+    pub fn from_env(role: Role) -> Result<Self, String> {
+        Self::from_vars(role, &KeyVars::from_env())
     }
 
-    pub(crate) fn from_values(
-        jwt_secret: &str,
-        service_secret: &str,
-        signing_key_b64: Option<&str>,
-        kid: Option<&str>,
-        public_keys: Option<&str>,
-        legacy: Option<&str>,
-    ) -> Result<Self, String> {
-        let legacy_hs256 = match legacy.map(str::to_ascii_lowercase).as_deref() {
-            None | Some("on") => true,
-            Some("off") => false,
-            Some(other) => return Err(format!("USER_TOKEN_LEGACY_HS256 must be on or off, got '{other}'")),
-        };
-        let user_public_keys = parse_public_keys(public_keys.unwrap_or(""), "USER_TOKEN_PUBLIC_KEYS")?;
-        let user_signing_key = match signing_key_b64 {
-            None => None,
-            Some(b64) => {
-                let kid = kid.unwrap_or("k1");
-                if !valid_kid(kid) {
-                    return Err(format!("USER_TOKEN_KEY_ID: bad key id '{kid}'"));
-                }
-                let key = wire::decode(b64).map_err(|_| "USER_TOKEN_SIGNING_KEY is not valid base64".to_string())?;
-                Some((key, kid.to_string()))
+    pub fn from_vars(role: Role, v: &KeyVars) -> Result<Self, String> {
+        let user_public_keys = parse_public_keys(required(&v.user_public, "USER_TOKEN_PUBLIC_KEYS", "every service verifies login tokens")?, "USER_TOKEN_PUBLIC_KEYS")?;
+        if user_public_keys.is_empty() {
+            return Err("USER_TOKEN_PUBLIC_KEYS is empty (no token could ever verify)".into());
+        }
+        let user_signing_key = if role.issues_user_tokens {
+            let b64 = required(&v.user_signing, "USER_TOKEN_SIGNING_KEY", "this service issues login tokens")?;
+            let kid = v.user_kid.as_deref().unwrap_or("k1");
+            if !valid_kid(kid) {
+                return Err(format!("USER_TOKEN_KEY_ID: bad key id '{kid}'"));
             }
+            let key = wire::decode(b64).map_err(|_| "USER_TOKEN_SIGNING_KEY is not valid base64".to_string())?;
+            Some((key, kid.to_string()))
+        } else {
+            forbidden(&v.user_signing, "USER_TOKEN_SIGNING_KEY", "only the authority issues tokens")?;
+            None
         };
-        if legacy_hs256 && jwt_secret.is_empty() {
-            return Err("JWT_SECRET is empty: an empty HS256 secret would let anyone forge tokens (set it, or set USER_TOKEN_LEGACY_HS256=off with USER_TOKEN_PUBLIC_KEYS)".into());
-        }
-        if !legacy_hs256 && user_public_keys.is_empty() {
-            return Err("USER_TOKEN_LEGACY_HS256=off needs USER_TOKEN_PUBLIC_KEYS (otherwise no token could ever verify)".into());
-        }
-        Ok(Self {
-            jwt_secret: jwt_secret.to_string(),
-            service_secret: service_secret.to_string(),
-            user_signing_key,
-            user_public_keys,
-            legacy_hs256,
-            service_public_keys: Vec::new(),
-            service_legacy_hs256: true,
-            service_signing_key: None,
-            assertion_signing_key: None,
-            assertion_public_keys: Vec::new(),
-            identity_headers: true,
-        })
-    }
 
-    /// The gateway-identity variables (see the header). Nothing set keeps the plain-header behaviour.
-    pub(crate) fn with_gateway_values(
-        mut self,
-        signing_key_b64: Option<&str>,
-        kid: Option<&str>,
-        public_keys: Option<&str>,
-        headers: Option<&str>,
-    ) -> Result<Self, String> {
-        self.identity_headers = match headers.map(str::to_ascii_lowercase).as_deref() {
-            None | Some("on") => true,
-            Some("off") => false,
-            Some(other) => return Err(format!("GATEWAY_IDENTITY_HEADERS must be on or off, got '{other}'")),
-        };
-        self.assertion_public_keys = parse_public_keys(public_keys.unwrap_or(""), "GATEWAY_ASSERTION_PUBLIC_KEYS")?;
-        if !self.identity_headers && self.assertion_public_keys.is_empty() {
-            return Err("GATEWAY_IDENTITY_HEADERS=off needs GATEWAY_ASSERTION_PUBLIC_KEYS (otherwise no user could ever be identified)".into());
-        }
-        self.assertion_signing_key = match signing_key_b64 {
-            None => None,
-            Some(b64) => {
-                let kid = kid.unwrap_or("gw1");
-                if !valid_kid(kid) {
-                    return Err(format!("GATEWAY_ASSERTION_KEY_ID: bad key id '{kid}'"));
-                }
-                let key = wire::decode(b64).map_err(|_| "GATEWAY_ASSERTION_SIGNING_KEY is not valid base64".to_string())?;
-                Some((key, kid.to_string()))
+        let service_public_keys = if role.verifies_service_tokens {
+            let keys = parse_public_keys(required(&v.service_public, "SERVICE_PUBLIC_KEYS", "this service receives service calls")?, "SERVICE_PUBLIC_KEYS")?;
+            if keys.is_empty() {
+                return Err("SERVICE_PUBLIC_KEYS is empty (no service call could ever verify)".into());
             }
+            keys
+        } else {
+            Vec::new()
         };
-        Ok(self)
+        let service_signing_key = if role.signs_service_tokens {
+            let b64 = required(&v.service_signing, "SERVICE_TOKEN_SIGNING_KEY", "this service calls other services")?;
+            Some(wire::decode(b64).map_err(|_| "SERVICE_TOKEN_SIGNING_KEY is not valid base64".to_string())?)
+        } else {
+            forbidden(&v.service_signing, "SERVICE_TOKEN_SIGNING_KEY", "this service calls no other service")?;
+            None
+        };
+
+        let assertion_public_keys = if role.verifies_assertions || role.signs_assertions {
+            let keys = parse_public_keys(required(&v.assertion_public, "GATEWAY_ASSERTION_PUBLIC_KEYS", "identities come as signed assertions")?, "GATEWAY_ASSERTION_PUBLIC_KEYS")?;
+            if keys.is_empty() {
+                return Err("GATEWAY_ASSERTION_PUBLIC_KEYS is empty (no user could ever be identified)".into());
+            }
+            keys
+        } else {
+            Vec::new()
+        };
+        let assertion_signing_key = if role.signs_assertions {
+            let b64 = required(&v.assertion_signing, "GATEWAY_ASSERTION_SIGNING_KEY", "the gateway vouches for users")?;
+            let kid = v.assertion_kid.as_deref().unwrap_or("gw1");
+            if !valid_kid(kid) {
+                return Err(format!("GATEWAY_ASSERTION_KEY_ID: bad key id '{kid}'"));
+            }
+            let key = wire::decode(b64).map_err(|_| "GATEWAY_ASSERTION_SIGNING_KEY is not valid base64".to_string())?;
+            Some((key, kid.to_string()))
+        } else {
+            forbidden(&v.assertion_signing, "GATEWAY_ASSERTION_SIGNING_KEY", "only the gateway signs assertions")?;
+            None
+        };
+
+        Ok(Self { role, user_signing_key, user_public_keys, service_public_keys, service_signing_key, assertion_signing_key, assertion_public_keys })
     }
 
     /// The verifier a service uses for assertions: the gateway's public keys, issuer `gateway`, and the service's own
-    /// name as the only accepted audience. `None` while no public key is configured.
-    pub(crate) fn assertion_verifier(&self, audience: &str) -> Result<Option<Verifier<Forwarded>>, String> {
-        if self.assertion_public_keys.is_empty() {
-            return Ok(None);
-        }
+    /// name as the only accepted audience.
+    pub(crate) fn assertion_verifier(&self, audience: &str) -> Result<Verifier<Forwarded>, String> {
         let mut v = Verifier::<Forwarded>::new();
         for (kid, key) in &self.assertion_public_keys {
             v = v.with_ed25519(kid, key).map_err(|e| format!("GATEWAY_ASSERTION_PUBLIC_KEYS: {e}"))?;
         }
-        Ok(Some(v.expect_issuer("gateway").expect_audience(audience)))
+        Ok(v.expect_issuer("gateway").expect_audience(audience))
     }
 
     /// The gateway's signer, with a start-up check that an assertion it makes verifies with the configured public keys.
-    pub(crate) fn assertion_signer(&self) -> Result<Option<Signer<Forwarded>>, String> {
-        let Some((key, kid)) = &self.assertion_signing_key else { return Ok(None) };
+    pub(crate) fn assertion_signer(&self) -> Result<Signer<Forwarded>, String> {
+        let (key, kid) = self.assertion_signing_key.as_ref().ok_or("this service has no assertion signing key")?;
         let signer = Signer::<Forwarded>::ed25519(key, kid)
             .map_err(|e| format!("GATEWAY_ASSERTION_SIGNING_KEY is not a usable Ed25519 key: {e}"))?
             .issuer("gateway");
@@ -230,50 +251,18 @@ impl AuthConfig {
             std::time::Duration::from_secs(30),
         );
         let token = signer.issue(&probe).map_err(|e| format!("GATEWAY_ASSERTION_SIGNING_KEY cannot sign: {e}"))?;
-        let verifier = self
-            .assertion_verifier("probe")?
-            .ok_or("GATEWAY_ASSERTION_SIGNING_KEY needs GATEWAY_ASSERTION_PUBLIC_KEYS with its public key")?;
-        verifier
+        self.assertion_verifier("probe")?
             .verify_assertion::<crate::AssertionExt>(&token)
             .map_err(|_| "GATEWAY_ASSERTION_PUBLIC_KEYS must contain the public key of GATEWAY_ASSERTION_SIGNING_KEY (under GATEWAY_ASSERTION_KEY_ID)".to_string())?;
-        Ok(Some(signer))
-    }
-
-    /// The service-token variables (see the header). Nothing set keeps the shared-secret behaviour.
-    pub(crate) fn with_service_values(
-        mut self,
-        signing_key_b64: Option<&str>,
-        public_keys: Option<&str>,
-        legacy: Option<&str>,
-    ) -> Result<Self, String> {
-        self.service_legacy_hs256 = match legacy.map(str::to_ascii_lowercase).as_deref() {
-            None | Some("on") => true,
-            Some("off") => false,
-            Some(other) => return Err(format!("SERVICE_TOKEN_LEGACY_HS256 must be on or off, got '{other}'")),
-        };
-        self.service_public_keys = parse_public_keys(public_keys.unwrap_or(""), "SERVICE_PUBLIC_KEYS")?;
-        if !self.service_legacy_hs256 && self.service_public_keys.is_empty() {
-            return Err("SERVICE_TOKEN_LEGACY_HS256=off needs SERVICE_PUBLIC_KEYS (otherwise no service call could ever verify)".into());
-        }
-        self.service_signing_key = match signing_key_b64 {
-            None => None,
-            Some(b64) => Some(wire::decode(b64).map_err(|_| "SERVICE_TOKEN_SIGNING_KEY is not valid base64".to_string())?),
-        };
-        Ok(self)
+        Ok(signer)
     }
 
     /// Verifier of service tokens: the public keys of the allowed callers (key id = service name; the library
-    /// refuses a token whose `sub` differs from its key id) and, while it is accepted, the legacy shared secret.
+    /// refuses a token whose `sub` differs from its key id).
     pub(crate) fn service_verifier(&self) -> Result<Verifier<Service>, String> {
         let mut v = Verifier::<Service>::new();
         for (name, key) in &self.service_public_keys {
             v = v.with_ed25519(name, key).map_err(|e| format!("SERVICE_PUBLIC_KEYS: {e}"))?;
-        }
-        if self.service_legacy_hs256 {
-            if self.service_secret.is_empty() {
-                return Err("SERVICE_SECRET is empty: an empty HS256 secret would let anyone forge service tokens (set it, or set SERVICE_TOKEN_LEGACY_HS256=off with SERVICE_PUBLIC_KEYS)".into());
-            }
-            v = v.with_hs256(self.service_secret.as_bytes()).map_err(|e| format!("SERVICE_SECRET: {e}"))?;
         }
         Ok(v)
     }
@@ -294,19 +283,16 @@ impl AuthConfig {
             .map_err(|_| "SERVICE_TOKEN_SIGNING_KEY: its own token does not verify".to_string())
     }
 
-    /// The verify-only side: public keys (and the legacy HS256 secret while it is accepted).
+    /// The verify-only side: the public keys.
     pub(crate) fn user_verifier(&self) -> Result<Verifier<User>, AuthError> {
         let mut v = Verifier::<User>::new();
         for (kid, key) in &self.user_public_keys {
             v = v.with_ed25519(kid, key)?;
         }
-        if self.legacy_hs256 {
-            v = v.with_hs256(self.jwt_secret.as_bytes())?;
-        }
         Ok(v)
     }
 
-    /// The signer, if this service issues tokens with Ed25519.
+    /// The signer, on the service that issues tokens.
     pub(crate) fn user_signer(&self) -> Result<Option<Signer<User>>, AuthError> {
         self.user_signing_key.as_ref().map(|(key, kid)| Signer::<User>::ed25519(key, kid)).transpose()
     }
@@ -332,11 +318,9 @@ pub struct TokenDecoder {
 }
 
 impl TokenDecoder {
-    /// From the environment: `jwt_secret` is the legacy HS256 secret (may be empty once
-    /// USER_TOKEN_LEGACY_HS256=off), the public keys come from USER_TOKEN_PUBLIC_KEYS.
-    pub fn from_env(jwt_secret: &str) -> Result<Self, String> {
-        let cfg = AuthConfig::from_env(jwt_secret, "")?;
-        // The gateway signs its service tokens with SERVICE_TOKEN_SIGNING_KEY: a bad key stops it here, not at the first call.
+    /// From the environment: `USER_TOKEN_PUBLIC_KEYS` (and, for the gateway, the checks of its signing keys).
+    pub fn from_env(role: Role) -> Result<Self, String> {
+        let cfg = AuthConfig::from_env(role)?;
         cfg.check_service_signing_key()?;
         Self::from_config(&cfg).map_err(|e| format!("user token keys: {e}"))
     }

@@ -1,104 +1,68 @@
-//! Ed25519 user tokens, the legacy HS256 entry and the start-up checks of the key configuration.
+//! Ed25519 user tokens and the start-up checks of the key configuration.
 
-use hmmly_auth_core::generate_ed25519;
 use hmmly_auth_opaque::wire;
 use serde_json::{Value, json};
 
-use super::tests::{b64url_decode, now, old_sign};
+use super::tests_support::*;
 use super::*;
 
-const JWT: &str = "legacy-jwt-secret-for-tests-only";
-const SVC: &str = "service-secret-for-tests-only";
-
-async fn db() -> Database {
-    mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200").await.unwrap().database("unused")
-}
-
-fn keypair() -> (String, String) {
-    let (private, public) = generate_ed25519().unwrap();
-    (wire::encode(private), wire::encode(public))
-}
-
-fn cfg(signing: Option<&str>, kid: Option<&str>, public: Option<&str>, legacy: Option<&str>) -> Result<AuthConfig, String> {
-    AuthConfig::from_values(JWT, SVC, signing, kid, public, legacy)
-}
-
-fn start_error(cfg: &AuthConfig, db: Database) -> String {
-    match AuthContext::with_config(cfg, db) {
-        Err(e) => e,
-        Ok(_) => panic!("the service should have refused to start"),
-    }
+fn header(token: &str) -> Value {
+    serde_json::from_slice(&b64url_decode(token.split('.').next().unwrap())).unwrap()
 }
 
 fn params() -> UserTokenParams<'static> {
     UserTokenParams { sub: "65f000000000000000000001", role: "user", tier: "regular", tv: 2, account_type: "user", ttl_secs: 600 }
 }
 
-fn header(token: &str) -> Value {
-    serde_json::from_slice(&b64url_decode(token.split('.').next().unwrap())).unwrap()
-}
-
-fn old_hs256_user_token() -> String {
-    old_sign(JWT, &json!({ "sub": "65f000000000000000000001", "role": "user", "tier": "regular", "tv": 2, "exp": now() + 600, "iat": now(), "account_type": "user" }))
+fn build(keys: &Keys, role: Role, f: &dyn Fn(&mut KeyVars)) -> Result<AuthConfig, String> {
+    let mut v = keys.vars(role);
+    f(&mut v);
+    AuthConfig::from_vars(role, &v)
 }
 
 #[tokio::test]
 async fn the_issuer_signs_with_ed25519_and_every_verifier_accepts_it() {
-    let (private, public) = keypair();
-    let keys = format!("k1:{public}");
-    let issuer = AuthContext::with_config(&cfg(Some(&private), None, Some(&keys), None).unwrap(), db().await).unwrap();
+    let keys = Keys::new();
+    let issuer = keys.issuer().await;
     let token = issuer.issue_user_token(params()).unwrap();
     let h = header(&token);
     assert_eq!((h["alg"].as_str(), h["kid"].as_str()), (Some("EdDSA"), Some("k1")), "{h}");
     assert_eq!(issuer.decode_user_token(&token).unwrap().tv, Some(2));
 
-    // a verify-only service: public key (no signing key) and still the legacy secret
-    let verifier = AuthContext::with_config(&cfg(None, None, Some(&keys), None).unwrap(), db().await).unwrap();
-    let claims = verifier.decode_user_token(&token).unwrap();
+    // a verify-only service, and the standalone decoder used by the gateway and the server
+    let claims = keys.ctx(Role::USERS).await.decode_user_token(&token).unwrap();
     assert_eq!((claims.sub.as_str(), claims.role.as_str(), claims.account_type.as_str()), ("65f000000000000000000001", "user", "user"));
-    // ... and the standalone decoder used by the gateway and the server
-    let decoder = TokenDecoder::from_config(&cfg(None, None, Some(&keys), None).unwrap()).unwrap();
-    assert_eq!(decoder.decode(&token).unwrap().sub, "65f000000000000000000001");
-    // guest tokens are signed the same way
+    for role in [Role::SERVER, Role::GATEWAY] {
+        assert_eq!(TokenDecoder::from_config(&keys.config(role)).unwrap().decode(&token).unwrap().sub, "65f000000000000000000001");
+    }
     assert_eq!(header(&issuer.issue_guest_token("g1").unwrap())["alg"], "EdDSA");
 }
 
 #[tokio::test]
-async fn old_hs256_tokens_keep_working_until_the_legacy_entry_is_switched_off() {
-    let (_, public) = keypair();
-    let keys = format!("k1:{public}");
-    let old = old_hs256_user_token();
-    let during = TokenDecoder::from_config(&cfg(None, None, Some(&keys), None).unwrap()).unwrap();
-    assert_eq!(during.decode(&old).unwrap().tv, Some(2), "nobody is logged out by the switch");
-    let after = TokenDecoder::from_config(&cfg(None, None, Some(&keys), Some("off")).unwrap()).unwrap();
-    assert!(after.decode(&old).is_err(), "with the legacy entry off an HS256 token is refused");
-}
-
-#[tokio::test]
 async fn a_service_without_the_signing_key_cannot_mint_tokens() {
-    let (_, public) = keypair();
-    let keys = format!("k1:{public}");
-    // legacy off + no signing key: nothing can be issued at all
-    let only_verifies = AuthContext::with_config(&cfg(None, None, Some(&keys), Some("off")).unwrap(), db().await).unwrap();
+    let keys = Keys::new();
+    let only_verifies = keys.ctx(Role::USERS).await;
     assert!(only_verifies.issue_user_token(params()).is_err());
     assert!(only_verifies.issue_guest_token("g").is_err());
 }
 
 #[tokio::test]
 async fn forged_and_confused_tokens_are_refused() {
-    let (private, public) = keypair();
-    let (other_private, other_public) = keypair();
-    let keys = format!("k1:{public}");
-    let decoder = TokenDecoder::from_config(&cfg(None, None, Some(&keys), Some("off")).unwrap()).unwrap();
+    let keys = Keys::new();
+    let decoder = TokenDecoder::from_config(&keys.config(Role::SERVER)).unwrap();
+    let other = Keys::new();
 
     // signed by a different key but claiming kid k1
-    let impostor = AuthContext::with_config(&cfg(Some(&other_private), Some("k1"), Some(&format!("k1:{other_public}")), None).unwrap(), db().await).unwrap();
+    let impostor = other.issuer().await;
     assert!(decoder.decode(&impostor.issue_user_token(params()).unwrap()).is_err(), "wrong key under the right kid");
     // a key id nobody configured
-    let unknown = AuthContext::with_config(&cfg(Some(&private), Some("k9"), Some(&format!("k9:{public}")), None).unwrap(), db().await).unwrap();
+    let mut v = other.vars(Role::AUTHORITY);
+    v.user_kid = Some("k9".into());
+    v.user_public = Some(format!("k9:{}", other.user.public));
+    let unknown = AuthContext::with_config(&AuthConfig::from_vars(Role::AUTHORITY, &v).unwrap(), db().await).unwrap();
     assert!(decoder.decode(&unknown.issue_user_token(params()).unwrap()).is_err(), "unknown kid");
     // HS256 token whose secret is the PUBLIC key (the classic confusion attack)
-    let confused = old_sign(&public, &json!({ "sub": "x", "role": "admin", "account_type": "user", "tv": 0, "exp": now() + 600, "iat": now() }));
+    let confused = hs256_sign(&keys.user.public, &json!({ "sub": "x", "role": "admin", "account_type": "user", "tv": 0, "exp": now() + 600, "iat": now() }));
     assert!(decoder.decode(&confused).is_err());
     // alg none
     let none = format!("{}.{}.", "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0", "eyJzdWIiOiJ4Iiwicm9sZSI6ImFkbWluIn0");
@@ -106,37 +70,58 @@ async fn forged_and_confused_tokens_are_refused() {
 }
 
 #[tokio::test]
-async fn misconfiguration_stops_the_service_with_a_clear_message() {
-    let (private, public) = keypair();
-    let (_, other_public) = keypair();
-    let d = db().await;
-    // signing key whose public key is not in the list (or a mismatched pair)
-    let missing = cfg(Some(&private), None, None, None).unwrap();
-    assert!(start_error(&missing, d.clone()).contains("USER_TOKEN_PUBLIC_KEYS"));
-    let mismatch = cfg(Some(&private), None, Some(&format!("k1:{other_public}")), None).unwrap();
-    assert!(start_error(&mismatch, d.clone()).contains("USER_TOKEN_PUBLIC_KEYS"));
-    // not a key at all
-    let junk = cfg(Some(&wire::encode(b"not a pkcs8 key")), None, Some(&format!("k1:{public}")), None).unwrap();
-    let _ = start_error(&junk, d.clone());
+async fn every_role_needs_exactly_its_keys() {
+    let keys = Keys::new();
+    for role in [Role::AUTHORITY, Role::USERS, Role::BLOCKS, Role::LOCATION, Role::MESSAGES, Role::FAVOURITES, Role::GATEWAY, Role::SERVER] {
+        AuthConfig::from_vars(role, &keys.vars(role)).unwrap_or_else(|e| panic!("{}: {e}", role.audience));
+    }
+    // the public user keys are needed everywhere
+    for role in [Role::AUTHORITY, Role::USERS, Role::GATEWAY, Role::SERVER] {
+        assert!(build(&keys, role, &|v| v.user_public = None).err().unwrap().contains("USER_TOKEN_PUBLIC_KEYS"), "{}", role.audience);
+    }
+    // only the authority has the signing key, and it must have it
+    assert!(build(&keys, Role::AUTHORITY, &|v| v.user_signing = None).err().unwrap().contains("USER_TOKEN_SIGNING_KEY"));
+    for role in [Role::USERS, Role::GATEWAY, Role::SERVER, Role::LOCATION] {
+        let e = build(&keys, role, &|v| v.user_signing = Some(wire::encode(&keys.user.private))).err().unwrap();
+        assert!(e.contains("must not be set"), "{}: {e}", role.audience);
+    }
+    // gateway assertions are needed by receivers and the gateway, not by the server
+    assert!(build(&keys, Role::MESSAGES, &|v| v.assertion_public = None).err().unwrap().contains("GATEWAY_ASSERTION_PUBLIC_KEYS"));
+    assert!(build(&keys, Role::SERVER, &|v| v.assertion_public = None).is_ok());
+}
 
-    assert!(cfg(None, None, Some("k1:%%%"), None).unwrap_err().contains("base64"));
-    assert!(cfg(None, None, Some(&format!("k1:{}", wire::encode(b"short"))), None).unwrap_err().contains("32 bytes"));
-    assert!(cfg(None, None, Some(&format!("bad kid:{public}")), None).unwrap_err().contains("key id"));
-    assert!(cfg(None, None, Some(&format!("k1:{public},k1:{public}")), None).unwrap_err().contains("twice"));
-    assert!(cfg(None, None, Some("nocolon"), None).is_err());
-    assert!(cfg(None, Some("bad kid"), None, None).is_ok(), "the kid only matters together with a signing key");
-    assert!(cfg(Some(&private), Some("bad kid"), Some(&format!("k1:{public}")), None).is_err());
-    assert!(cfg(None, None, None, Some("maybe")).unwrap_err().contains("on or off"));
-    assert!(cfg(None, None, None, Some("off")).unwrap_err().contains("USER_TOKEN_PUBLIC_KEYS"), "legacy off with no keys would accept nothing");
-    // an empty HS256 secret would let anyone forge tokens
-    assert!(AuthConfig::from_values("", SVC, None, None, None, None).unwrap_err().contains("empty"));
-    assert!(AuthConfig::from_values("", SVC, None, None, Some(&format!("k1:{public}")), Some("off")).is_ok(), "no secret needed once the legacy entry is off");
+#[tokio::test]
+async fn misconfiguration_stops_the_service_with_a_clear_message() {
+    let keys = Keys::new();
+    let d = db().await;
+    let start = |f: &dyn Fn(&mut KeyVars)| match AuthContext::with_config(&build(&keys, Role::AUTHORITY, f).unwrap(), d.clone()) {
+        Err(e) => e,
+        Ok(_) => panic!("the service should have refused to start"),
+    };
+    // a mismatched pair: the public key of another signer
+    let other = pair();
+    assert!(start(&|v| v.user_public = Some(format!("k1:{}", other.public))).contains("USER_TOKEN_PUBLIC_KEYS"));
+    // the public key listed under another key id
+    assert!(start(&|v| v.user_public = Some(format!("k2:{}", keys.user.public))).contains("USER_TOKEN_PUBLIC_KEYS"));
+    // not a key at all
+    let _ = start(&|v| v.user_signing = Some(wire::encode(b"not a pkcs8 key")));
+
+    let public = |s: &str| build(&keys, Role::SERVER, &|v| v.user_public = Some(s.into()));
+    assert!(public("k1:%%%").err().unwrap().contains("base64"));
+    assert!(public(&format!("k1:{}", wire::encode(b"short"))).err().unwrap().contains("32 bytes"));
+    assert!(public(&format!("bad kid:{}", keys.user.public)).err().unwrap().contains("key id"));
+    assert!(public(&format!("k1:{0},k1:{0}", keys.user.public)).err().unwrap().contains("twice"));
+    assert!(public("nocolon").is_err());
+    assert!(public("").is_err(), "no key at all would accept nothing");
+    assert!(build(&keys, Role::AUTHORITY, &|v| v.user_kid = Some("bad kid".into())).is_err());
 }
 
 #[test]
 fn the_debug_output_never_contains_a_secret() {
-    let (private, public) = keypair();
-    let c = cfg(Some(&private), None, Some(&format!("k1:{public}")), None).unwrap();
+    let keys = Keys::new();
+    let c = keys.config(Role::AUTHORITY);
     let shown = format!("{c:?}");
-    assert!(!shown.contains(JWT) && !shown.contains(SVC) && !shown.contains(&private), "{shown}");
+    assert!(!shown.contains(&wire::encode(&keys.user.private)), "{shown}");
+    let g = format!("{:?}", keys.config(Role::GATEWAY));
+    assert!(!g.contains(&wire::encode(&keys.gateway_assertion.private)) && !g.contains(&wire::encode(&keys.gateway.private)), "{g}");
 }

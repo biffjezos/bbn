@@ -33,13 +33,11 @@ struct Config {
     port:           u16,
     mongo_uri:      String,
     db_name:        String,
-    jwt_secret:     String,
-    service_secret: String,
 }
 
 impl Config {
     fn from_env() -> Result<Self, String> {
-        let missing: Vec<_> = ["JWT_SECRET", "SERVICE_SECRET", "MONGO_URI"]
+        let missing: Vec<_> = ["MONGO_URI"]
             .iter()
             .filter(|k| env::var(k).is_err())
             .collect();
@@ -53,8 +51,6 @@ impl Config {
             port:           env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
             mongo_uri:      env::var("MONGO_URI").unwrap(),
             db_name:        env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
-            jwt_secret:     env::var("JWT_SECRET").unwrap(),
-            service_secret: env::var("SERVICE_SECRET").unwrap(),
         })
     }
 }
@@ -280,7 +276,7 @@ async fn main() {
     }
 
     let state = AppState {
-        auth: AuthContext::configure(bbn_auth::audience::BLOCKS, &cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::Role::BLOCKS, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
     };

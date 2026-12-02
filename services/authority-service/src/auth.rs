@@ -3,7 +3,7 @@
 // The OPAQUE protocol itself (messages, one-time login state, identifier derivation) is the
 // `hmmly-auth` library, reached only through `bbn_auth::BbnOpaque`. What stays here is bbn's:
 // input validation, the first-account registration gate, guest-to-account merge and the
-// account document. JWT_SECRET / EMAIL_PEPPER / OPAQUE_SERVER_SETUP are unchanged env vars.
+// account document. EMAIL_PEPPER / OPAQUE_SERVER_SETUP are unchanged env vars.
 
 use axum::{
     extract::State,

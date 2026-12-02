@@ -1,7 +1,7 @@
 const { chromium } = require('playwright'); const crypto = require('crypto');
 const ORIGIN = 'http://127.0.0.1:8099';
 const b64 = o => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
-function jwt(claims) { const h = b64({alg:'HS256',typ:'JWT'}), p = b64(claims); const sig = crypto.createHmac('sha256','x').update(h+'.'+p).digest('base64url'); return `${h}.${p}.${sig}`; }
+const jwt = require('./local-keys.js').sign;
 const now = Math.floor(Date.now()/1000);
 const user  = jwt({ sub:'65f000000000000000000001', role:'user',  tier:'regular', account_type:'user', tv:0, iat:now, exp:now+3600 });
 const admin = jwt({ sub:'65f000000000000000000002', role:'admin', tier:'regular', account_type:'user', tv:0, iat:now, exp:now+3600 });

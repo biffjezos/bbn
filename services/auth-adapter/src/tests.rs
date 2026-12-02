@@ -1,6 +1,5 @@
-//! Compatibility tests: tokens signed the way the OLD bbn code signed them must still verify, and
-//! the extractors must answer with the old status codes and `{ error, code }` bodies.
-//! (MongoDB is not needed: the client connects lazily and none of these paths reads from it.)
+//! The extractors: statuses and `{ error, code }` bodies, and what is refused (HS256 tokens, forged tokens,
+//! plain identity headers). (MongoDB is not needed: the client connects lazily and none of these paths reads from it.)
 
 use axum::{
     Router,
@@ -9,14 +8,11 @@ use axum::{
     http::{Request, StatusCode},
     routing::get,
 };
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use super::tests_support::*;
 use super::*;
-
-const JWT: &str = "test-jwt-secret-not-used-anywhere-else";
-const SVC: &str = "test-service-secret-not-used-anywhere";
 
 #[derive(Clone)]
 struct State {
@@ -28,11 +24,8 @@ impl FromRef<State> for AuthContext {
     }
 }
 
-async fn app() -> Router {
-    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200")
-        .await
-        .expect("client builds without connecting");
-    let auth = AuthContext::new(JWT, SVC, client.database("unused"));
+async fn app(keys: &Keys) -> Router {
+    let auth = keys.ctx(Role::LOCATION).await;
     Router::new()
         .route("/any", get(|AuthToken(c): AuthToken| async move { c.sub }))
         .route("/registered", get(|RequireRegistered(c): RequireRegistered| async move { c.sub }))
@@ -56,37 +49,6 @@ async fn app() -> Router {
         .with_state(State { auth })
 }
 
-pub(crate) fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
-}
-
-/// Sign arbitrary claims the way the old code did (HS256, plain `jsonwebtoken`).
-pub(crate) fn old_sign(secret: &str, claims: &Value) -> String {
-    encode(&Header::new(Algorithm::HS256), claims, &EncodingKey::from_secret(secret.as_bytes())).unwrap()
-}
-
-/// The exact JSON shape of the old `issue_guest_token`.
-fn old_guest_token(id: &str, exp_offset: i64) -> String {
-    old_sign(JWT, &json!({
-        "sub": id, "role": "guest", "tier": "guest", "account_type": "guest",
-        "exp": now() as i64 + exp_offset, "iat": now(),
-    }))
-}
-
-/// The exact JSON shape of the old `issue_user_token`.
-fn old_user_token(role: &str) -> String {
-    old_sign(JWT, &json!({
-        "sub": "65f000000000000000000001", "nickname": "Biff", "sex": "m", "age": 30,
-        "role": role, "tier": "regular", "tv": 3, "exp": now() + 600, "iat": now(),
-        "account_type": "user",
-    }))
-}
-
-/// The exact JSON shape of the old service token (`ServiceTokenCache`).
-fn old_service_token(role: &str, secret: &str) -> String {
-    old_sign(secret, &json!({ "sub": "gateway", "role": role, "exp": now() + 60, "iat": now() }))
-}
-
 async fn call(router: &Router, path: &str, headers: &[(&str, String)]) -> (StatusCode, String) {
     let mut req = Request::builder().uri(path);
     for (k, v) in headers {
@@ -107,34 +69,29 @@ fn body(s: &str) -> Value {
 }
 
 #[tokio::test]
-async fn old_guest_token_is_accepted() {
-    let r = app().await;
-    let (st, b) = call(&r, "/any", &bearer_header(&old_guest_token("guest-1", 600))).await;
+async fn a_guest_token_is_accepted() {
+    let keys = Keys::new();
+    let r = app(&keys).await;
+    let (st, b) = call(&r, "/any", &bearer_header(&keys.guest_token("guest-1").await)).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "guest-1"));
 }
 
 #[tokio::test]
-async fn old_user_token_decodes_with_all_fields() {
-    let decoder = TokenDecoder::from_config(&AuthConfig::from_values(JWT, SVC, None, None, None, None).unwrap()).unwrap();
-    let c = decoder.decode(&old_user_token("user")).unwrap();
+async fn a_user_token_decodes_with_all_fields() {
+    let keys = Keys::new();
+    let decoder = TokenDecoder::from_config(&keys.config(Role::SERVER)).unwrap();
+    let c = decoder.decode(&keys.user_token("user").await).unwrap();
     assert_eq!(c.sub, "65f000000000000000000001");
     assert_eq!((c.role.as_str(), c.tv), ("user", Some(3)));
-    // tokens issued before the change still carry nickname/sex/age: they decode and are ignored
     assert_eq!((c.tier.as_deref(), c.account_type.as_str()), (Some("regular"), "user"));
 }
 
 #[tokio::test]
-async fn issued_tokens_keep_the_old_json_shape() {
-    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
-    let ctx = AuthContext::new(JWT, SVC, client.database("unused"));
-    let t = ctx
-        .issue_user_token(UserTokenParams {
-            sub: "65f000000000000000000001", role: "user",
-            tier: "regular", tv: 3, account_type: "user", ttl_secs: 600,
-        })
-        .unwrap();
-    let payload = t.split('.').nth(1).unwrap();
-    let json: Value = serde_json::from_slice(&b64url_decode(payload)).unwrap();
+async fn issued_tokens_carry_no_personal_data() {
+    let keys = Keys::new();
+    let ctx = keys.issuer().await;
+    let t = keys.user_token("user").await;
+    let json: Value = serde_json::from_slice(&b64url_decode(t.split('.').nth(1).unwrap())).unwrap();
     for k in ["sub", "role", "tv", "iat", "exp", "tier", "account_type"] {
         assert!(json.get(k).is_some(), "missing claim {k}: {json}");
     }
@@ -142,38 +99,19 @@ async fn issued_tokens_keep_the_old_json_shape() {
         assert!(json.get(k).is_none(), "personal data {k} must not be in the token: {json}");
     }
     assert_eq!(json["tv"], 3);
-    // and the old decoder accepted this shape, so the new decoder must too:
     assert_eq!(ctx.decode_user_token(&t).unwrap().tv, Some(3));
 
     let g = ctx.issue_guest_token("g-1").unwrap();
     let gj: Value = serde_json::from_slice(&b64url_decode(g.split('.').nth(1).unwrap())).unwrap();
-    assert_eq!(gj["role"], "guest");
-    assert_eq!(gj["tier"], "guest");
-    assert_eq!(gj["account_type"], "guest");
+    assert_eq!((gj["role"].as_str(), gj["tier"].as_str(), gj["account_type"].as_str()), (Some("guest"), Some("guest"), Some("guest")));
     assert!(gj.get("tv").is_none(), "guest tokens carry no token version");
     assert_eq!(gj["exp"].as_u64().unwrap() - gj["iat"].as_u64().unwrap(), 15 * 60);
 }
 
-pub(crate) fn b64url_decode(s: &str) -> Vec<u8> {
-    // tiny base64url decoder (tests only, avoids another dependency)
-    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let (mut out, mut buf, mut bits) = (Vec::new(), 0u32, 0u32);
-    for c in s.bytes() {
-        let v = alphabet.iter().position(|&a| a == c).expect("base64url") as u32;
-        buf = (buf << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
-    }
-    out
-}
-
 #[tokio::test]
-async fn failures_keep_old_status_and_body() {
-    let r = app().await;
+async fn failures_have_the_expected_status_and_body() {
+    let keys = Keys::new();
+    let r = app(&keys).await;
 
     let (st, b) = call(&r, "/any", &[]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
@@ -183,17 +121,8 @@ async fn failures_keep_old_status_and_body() {
     assert_eq!(st, StatusCode::UNAUTHORIZED);
     assert_eq!(body(&b), json!({ "error": "Token invalid or expired.", "code": "TOKEN_INVALID" }));
 
-    // expired beyond the validation leeway
-    let (st, b) = call(&r, "/any", &bearer_header(&old_guest_token("g", -3600))).await;
-    assert_eq!((st, body(&b)["code"].clone()), (StatusCode::UNAUTHORIZED, json!("TOKEN_INVALID")));
-
-    // signed with another secret
-    let forged = old_sign("some-other-secret", &json!({ "sub": "x", "role": "admin", "account_type": "user", "tv": 0, "exp": now() + 600, "iat": now() }));
-    let (st, _) = call(&r, "/admin", &bearer_header(&forged)).await;
-    assert_eq!(st, StatusCode::UNAUTHORIZED);
-
     // a guest is not registered and not an admin
-    let g = old_guest_token("g", 600);
+    let g = keys.guest_token("g").await;
     let (st, b) = call(&r, "/registered", &bearer_header(&g)).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     assert_eq!(body(&b), json!({ "error": "Registered account required.", "code": "REGISTERED_REQUIRED" }));
@@ -202,97 +131,104 @@ async fn failures_keep_old_status_and_body() {
     assert_eq!(body(&b), json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }));
 
     // a regular user is not an admin (rejected before any database lookup)
-    let (st, b) = call(&r, "/admin", &bearer_header(&old_user_token("user"))).await;
+    let (st, b) = call(&r, "/admin", &bearer_header(&keys.user_token("user").await)).await;
     assert_eq!((st, body(&b)["code"].clone()), (StatusCode::FORBIDDEN, json!("ADMIN_REQUIRED")));
 }
 
 #[tokio::test]
-async fn algorithm_none_and_wrong_algorithm_are_rejected() {
-    let r = app().await;
-    // HS512 with the right secret must not be accepted by an HS256-pinned verifier.
-    let hs512 = encode(
-        &Header::new(Algorithm::HS512),
-        &json!({ "sub": "g", "role": "guest", "tier": "guest", "account_type": "guest", "exp": now() + 600, "iat": now() }),
-        &EncodingKey::from_secret(JWT.as_bytes()),
-    )
-    .unwrap();
-    let (st, _) = call(&r, "/any", &bearer_header(&hs512)).await;
+async fn an_expired_token_is_refused() {
+    let keys = Keys::new();
+    let r = app(&keys).await;
+    let signer = Signer::<User>::ed25519(&keys.user.private, "k1").unwrap();
+    let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
+    let mut claims = Claims::new("g", "guest", None, Duration::from_secs(60), ext);
+    claims.iat = now() - 7200;
+    claims.exp = now() - 3600;
+    let (st, b) = call(&r, "/any", &bearer_header(&signer.issue(&claims).unwrap())).await;
+    assert_eq!((st, body(&b)["code"].clone()), (StatusCode::UNAUTHORIZED, json!("TOKEN_INVALID")));
+}
+
+/// The legacy HS256 path is gone: whatever secret signed it, such a token verifies nowhere.
+#[tokio::test]
+async fn hs256_tokens_are_refused_whatever_the_secret() {
+    let keys = Keys::new();
+    let r = app(&keys).await;
+    let claims = json!({ "sub": "x", "role": "admin", "tier": "regular", "account_type": "user", "tv": 0, "exp": now() + 600, "iat": now() });
+    for secret in ["some-secret", "", &keys.user.public] {
+        let forged = hs256_sign(secret, &claims);
+        let (st, _) = call(&r, "/admin", &bearer_header(&forged)).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "HS256 token with secret '{secret}'");
+    }
+    // HS256 as a service token and as an identity header carrier
+    let svc = hs256_sign("some-secret", &json!({ "sub": "gateway", "role": "service", "exp": now() + 60, "iat": now() }));
+    let (st, _) = call(&r, "/service", &[("x-service-token", svc)]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
-    // `alg: none`
-    let none = format!(
-        "{}.{}.",
-        "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0", // {"alg":"none","typ":"JWT"}
-        "eyJzdWIiOiJ4Iiwicm9sZSI6ImFkbWluIn0"  // {"sub":"x","role":"admin"}
-    );
+}
+
+#[tokio::test]
+async fn alg_none_and_foreign_keys_are_refused() {
+    let keys = Keys::new();
+    let r = app(&keys).await;
+    let none = format!("{}.{}.", "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0", "eyJzdWIiOiJ4Iiwicm9sZSI6ImFkbWluIn0");
     let (st, _) = call(&r, "/admin", &bearer_header(&none)).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    // signed with another Ed25519 key under the right key id
+    let other = pair();
+    let signer = Signer::<User>::ed25519(&other.private, "k1").unwrap();
+    let ext = BbnExt { tier: Some("regular".into()), account_type: "user".into() };
+    let claims = Claims::new("x", "admin", Some(0), Duration::from_secs(600), ext);
+    let (st, _) = call(&r, "/admin", &bearer_header(&signer.issue(&claims).unwrap())).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
 async fn service_tokens() {
-    let r = app().await;
-    let ok = old_service_token("service", SVC);
+    let keys = Keys::new();
+    let r = app(&keys).await;
+    let ok = keys.service_token("gateway");
     let (st, b) = call(&r, "/service", &[("x-service-token", ok.clone())]).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "gateway"));
-    // optional "Bearer " prefix is still accepted
     let (st, _) = call(&r, "/service", &[("x-service-token", format!("Bearer {ok}"))]).await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::OK, "the optional Bearer prefix is accepted");
 
     let (st, b) = call(&r, "/service", &[]).await;
     assert_eq!((st, body(&b)["error"].clone()), (StatusCode::UNAUTHORIZED, json!("No service token.")));
     let (st, b) = call(&r, "/service", &[("x-service-token", "nope".into())]).await;
     assert_eq!((st, body(&b)["error"].clone()), (StatusCode::UNAUTHORIZED, json!("Service token invalid or expired.")));
-    // valid signature, wrong role
-    let (st, b) = call(&r, "/service", &[("x-service-token", old_service_token("user", SVC))]).await;
-    assert_eq!((st, body(&b)["error"].clone()), (StatusCode::FORBIDDEN, json!("Not a service token.")));
-    // a user token (JWT secret) is not a service token, and a service token is not a user token
-    let (st, _) = call(&r, "/service", &[("x-service-token", old_guest_token("g", 600))]).await;
+    // a user token is not a service token, and a service token is not a user token
+    let (st, _) = call(&r, "/service", &[("x-service-token", keys.guest_token("g").await)]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
-    let (st, _) = call(&r, "/any", &bearer_header(&old_service_token("service", SVC))).await;
+    let (st, _) = call(&r, "/any", &bearer_header(&keys.service_token("gateway"))).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
-async fn service_token_cache_issues_tokens_the_service_check_accepts() {
-    let r = app().await;
-    let cache = ServiceTokenCache::new();
-    let t1 = cache.get("gateway", SVC).await.unwrap();
-    let t2 = cache.get("gateway", SVC).await.unwrap();
-    assert_eq!(t1, t2, "the cached token is reused");
+async fn the_service_token_cache_issues_tokens_the_service_check_accepts() {
+    let keys = Keys::new();
+    let r = app(&keys).await;
+    let cache = ServiceTokenCache::with_signing_key(keys.gateway.private.clone());
+    let t1 = cache.get("gateway").await.unwrap();
+    assert_eq!(t1, cache.get("gateway").await.unwrap(), "the cached token is reused");
     let (st, b) = call(&r, "/service", &[("x-service-token", t1)]).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "gateway"));
 }
 
+/// Plain `X-Auth-*` headers name nobody, not even from a caller with a valid service token.
 #[tokio::test]
-async fn gateway_identity_headers_are_read_as_before() {
-    let r = app().await;
-    let svc = ("x-service-token", old_service_token("service", SVC));
-    let h = [
-        svc.clone(),
-        ("x-auth-sub", "u1".to_string()),
+async fn plain_identity_headers_are_never_believed() {
+    let keys = Keys::new();
+    let r = app(&keys).await;
+    let spoof = [
+        ("x-service-token", keys.service_token("gateway")),
+        ("x-auth-sub", "admin-1".to_string()),
         ("x-auth-role", "admin".to_string()),
-        ("x-auth-tier", "premium".to_string()),
-        ("x-auth-features", r#"["x"]"#.to_string()),
-        ("x-auth-radii", r#"{"nearby_m":1000,"message_m":500}"#.to_string()),
     ];
+    let (st, _) = call(&r, "/gateway", &spoof).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "headers without a token or assertion identify nobody");
+    // with a token the TOKEN decides, whatever the headers claim
+    let mut h = spoof.to_vec();
+    h.push(("authorization", format!("Bearer {}", keys.guest_token("g9").await)));
     let (st, b) = call(&r, "/gateway", &h).await;
-    assert_eq!((st, b.as_str()), (StatusCode::OK, "u1|admin|premium|1000|Some(500)|true"));
-    // missing optional headers use the old defaults
-    let (st, b) = call(&r, "/gateway", &[svc.clone(), ("x-auth-sub", "u2".to_string())]).await;
-    assert_eq!((st, b.as_str()), (StatusCode::OK, "u2|user|regular|0|None|false"));
-    // identity headers WITHOUT a valid service token are refused (nobody else may claim an identity)
-    let spoof = [("x-auth-sub", "admin-1".to_string()), ("x-auth-role", "admin".to_string())];
-    let (st, b) = call(&r, "/gateway", &spoof).await;
-    assert_eq!((st, body(&b)["code"].clone()), (StatusCode::UNAUTHORIZED, json!("NO_SERVICE_TOKEN")));
-    let bad = [("x-service-token", "nope".to_string()), ("x-auth-sub", "admin-1".to_string()), ("x-auth-role", "admin".to_string())];
-    let (st, b) = call(&r, "/gateway", &bad).await;
-    assert_eq!((st, body(&b)["code"].clone()), (StatusCode::UNAUTHORIZED, json!("SERVICE_TOKEN_INVALID")));
-    // a user token is not a service token either
-    let user_as_service = [("x-service-token", old_guest_token("g", 600)), ("x-auth-sub", "admin-1".to_string())];
-    let (st, _) = call(&r, "/gateway", &user_as_service).await;
-    assert_eq!(st, StatusCode::UNAUTHORIZED);
-    // without headers it falls back to the token (guest tokens need no database)
-    let (st, b) = call(&r, "/gateway", &bearer_header(&old_guest_token("g9", 600))).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "g9|guest|guest|0|None|false"));
     let (st, _) = call(&r, "/gateway", &[]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
@@ -330,10 +266,11 @@ fn stored_token_version_defaults_like_before() {
 
 #[tokio::test]
 async fn internal_endpoints_accept_only_the_named_service() {
-    let r = app().await;
+    let keys = Keys::new();
+    let r = app(&keys).await;
     // one cache per service, as in the real services (a cache keeps the first token it issued)
-    let location = ServiceTokenCache::new().get("location", SVC).await.unwrap();
-    let gateway = ServiceTokenCache::new().get("gateway", SVC).await.unwrap();
+    let location = ServiceTokenCache::with_signing_key(keys.location.private.clone()).get("location").await.unwrap();
+    let gateway = ServiceTokenCache::with_signing_key(keys.gateway.private.clone()).get("gateway").await.unwrap();
     let (st, b) = call(&r, "/only-location", &[("x-service-token", location)]).await;
     assert_eq!((st, b.as_str()), (StatusCode::OK, "ok"));
     // a perfectly valid service token from another service (the gateway adds its own to every call it forwards)

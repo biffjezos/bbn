@@ -3,7 +3,7 @@
 const { chromium } = require('playwright'); const crypto = require('crypto'); const fs = require('fs');
 const ORIGIN = 'http://127.0.0.1:8099', OUT = process.env.OUT; fs.mkdirSync(OUT, { recursive: true });
 const b64 = o => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
-function jwt(c) { const h = b64({alg:'HS256',typ:'JWT'}), p = b64(c); return `${h}.${p}.${crypto.createHmac('sha256','x').update(h+'.'+p).digest('base64url')}`; }
+const jwt = require('./local-keys.js').sign;
 const now = Math.floor(Date.now()/1000);
 const user  = jwt({ sub:'65f000000000000000000001', role:'user',  tier:'regular', account_type:'user', tv:0, iat:now, exp:now+3600 });
 const admin = jwt({ sub:'65f000000000000000000002', role:'admin', tier:'regular', account_type:'user', tv:0, iat:now, exp:now+3600 });
