@@ -4,7 +4,7 @@
 
 ## Waiting on the owner / not verified live
 - Owner deploys, then checks with fresh accounts: register, login, unlock (first unlock re-wraps the key at 128 MiB), send/read both ways (messages from before the deploy show "decryption failed"), password change, Security key panel, `KEY_FINGERPRINT=off`, admin setting "IP-based location fallback".
-- **iPhone/iOS Safari test of 128 MiB Argon2 in a worker.** If it fails: ask the hmmly-keys agent for 96 MiB or t=4 at 64 MiB.
+- iOS Safari with 128 MiB Argon2 is UNTESTED and postponed by the owner (2026-12-02: "Consider it postponed ... not critical"; a Redmi 25028RN03L with 4 GB passed registration and login, so the 128 MiB / t=3 setting stays). Say "iOS Safari untested" in docs, never "passed". Fallback if it ever fails: 96 MiB or t=4 at 64 MiB (ask the hmmly-keys agent).
 - Native-speaker review of de/th/vi/yue texts (password.*, lock.needs_login, thread.key*, messages.key_blocked).
 
 ## Open work (priority order)
