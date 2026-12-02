@@ -218,7 +218,8 @@ async fn main() {
                 let get_u64 = |k: &str, d: u64| json[k].as_i64().unwrap_or(d as i64) as u64;
                 macro_rules! refresh {
                     ($lim:expr, $max_k:expr, $win_k:expr, $dm:expr, $dw:expr) => {
-                        *$lim.write().unwrap() = rate::FixedWindow::new(
+                        rate::retune(
+                            &$lim,
                             get_u32($max_k, $dm),
                             Duration::from_secs(get_u64($win_k, $dw)),
                         );

@@ -30,8 +30,10 @@ use tokio::sync::Mutex;
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
 mod config;
+mod limiter;
 mod opaque;
 pub use config::{AuthConfig, TokenDecoder};
+pub use limiter::IpLimiter;
 pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_b64};
 
 // ── Claims ────────────────────────────────────────────────────────────────────
@@ -672,3 +674,5 @@ mod tests_service;
 mod tests_gateway;
 #[cfg(test)]
 mod tests_issuers;
+#[cfg(test)]
+mod tests_limiter;
