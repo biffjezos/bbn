@@ -26,4 +26,4 @@ The session model is the **orchestrator**: it plans, briefs, delegates, reviews,
 ## Owner and repository
 - Report outcomes in a few sentences; explain process only when asked. Ask before destructive or outward actions (Railway deletes, database data, posting anywhere).
 - PRs target `dev`, never `main`, and only when the owner asks. The owner merges. Merge the base into the branch without rewriting history.
-- The two libraries (hmmly-auth, hmmly-keys) are not edited from here: send requests to their agents and pin release tags.
+- `hmmly-auth` and `hmmly-keys` are our own libraries (same owner), each developed by its own dedicated agent (sessions and versions in SESSION.md). bbn is only the consumer: never edit, fork or patch them from here; send a request to the library's agent, then pin the released tag and cross-check the result independently.
