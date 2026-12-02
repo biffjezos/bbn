@@ -6,7 +6,7 @@ import { Api } from './api.js';
 import { adoptSavedLanguage, currentLanguageForAccount } from './i18n.js';
 import { validateNewPassword } from './password-policy.js';
 
-const STORAGE_TOKEN_KEY = 'bbn_token';
+const LEGACY_TOKEN_KEY  = 'bbn_token'; // the token used to live here; it now exists only in an HttpOnly cookie
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
 const STORAGE_NICK_KEY  = 'bbn_nickname';
 const STORAGE_SEX_KEY   = 'bbn_sex';
@@ -14,17 +14,10 @@ const STORAGE_GUEST_EXP = 'bbn_guest_exp';
 const GUEST_TTL_MS      = 15 * 60 * 1000;
 const GUEST_CLEANUP_MS  = 60 * 60 * 1000; // 1 hour
 
-function parseJwt(token) {
-    try {
-        return JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
-    } catch { return null; }
-}
-
 // Gives the OPAQUE export key of this login/registration and the account id (the token's sub) to the crypto
 // worker. Resolves to false (and logs nothing sensitive) when that is not possible.
-async function handOverSession(exportKey, token) {
+async function handOverSession(exportKey, account) {
     try {
-        const account = parseJwt(token)?.sub;
         if (!window.BBNCrypto || !exportKey || !account) return false;
         await window.BBNCrypto.setSession(exportKey, account);
         return true;
@@ -32,12 +25,6 @@ async function handOverSession(exportKey, token) {
         console.warn('[Auth] Crypto session failed:', e.message);
         return false;
     }
-}
-
-function isTokenExpired(token) {
-    const p = parseJwt(token);
-    if (!p?.exp) return true;
-    return Date.now() / 1000 >= p.exp;
 }
 
 function getOrCreateGuestId() {
@@ -58,33 +45,33 @@ function getOrCreateGuestId() {
 }
 
 export const Auth = (() => {
-    let _token = null;
+    // The login token is never visible to this code (HttpOnly cookie). What the page may know are the claims the
+    // server reports for it (GET /api/session): userId, role, tier, accountType.
+    let _claims = null;
     let _guestId = null;
     let _nickname = null;
     let _sex = null;
     let _isUser = false;
     let _countdownInterval = null;
 
+    async function loadClaims() {
+        try {
+            const s = await Api.session();
+            _claims = s?.authenticated ? { userId: s.userId, role: s.role, tier: s.tier || 'guest', accountType: s.accountType } : null;
+        } catch { _claims = null; }
+        return _claims;
+    }
+
     function saveToStorage() {
-        if (_token)    sessionStorage.setItem(STORAGE_TOKEN_KEY, _token);
         if (_nickname) sessionStorage.setItem(STORAGE_NICK_KEY, _nickname);
         if (_sex)      sessionStorage.setItem(STORAGE_SEX_KEY, _sex);
     }
 
-    function setBbnCookie(token) {
-        document.cookie = `bbn_tok=${token}; SameSite=Strict; Secure; Path=/`;
-    }
-
-    function clearBbnCookie() {
-        document.cookie = 'bbn_tok=; Max-Age=0; Path=/';
-    }
-
     function clearUserStorage() {
-        sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+        sessionStorage.removeItem(LEGACY_TOKEN_KEY);
         sessionStorage.removeItem(STORAGE_NICK_KEY);
         sessionStorage.removeItem(STORAGE_SEX_KEY);
         localStorage.removeItem('bbn_meet');
-        clearBbnCookie();
     }
 
     function startCountdown(expiryMs) {
@@ -115,19 +102,17 @@ export const Auth = (() => {
 
     return {
         async init() {
-            const stored = sessionStorage.getItem(STORAGE_TOKEN_KEY);
-            if (stored && !isTokenExpired(stored)) {
-                _token = stored;
+            sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+            const claims = await loadClaims();
+            if (claims && ['user', 'admin', 'venue_manager'].includes(claims.role)) {
                 _nickname = sessionStorage.getItem(STORAGE_NICK_KEY);
-                // The token carries no personal data; sex is kept next to the nickname.
-                _sex = sessionStorage.getItem(STORAGE_SEX_KEY) ?? parseJwt(stored)?.sex ?? null; // old tokens (before this change) still carry it
+                _sex = sessionStorage.getItem(STORAGE_SEX_KEY);
                 _isUser = true;
-                setBbnCookie(stored);
                 Auth.onLogin?.({ nickname: _nickname, sex: _sex });
                 await Auth.onNeedsUnlock?.();
                 return;
             }
-            if (stored) clearUserStorage();
+            clearUserStorage();
             await Auth.initGuest();
         },
 
@@ -139,7 +124,7 @@ export const Auth = (() => {
             const storedExp = parseInt(localStorage.getItem(STORAGE_GUEST_EXP) || '0', 10);
 
             if (storedExp && storedExp <= now && (now - storedExp) < GUEST_CLEANUP_MS) {
-                _token = null;
+                _claims = null;
                 _isUser = false;
                 Auth.onGuestExpired?.();
                 return;
@@ -150,8 +135,8 @@ export const Auth = (() => {
             }
 
             try {
-                const data = await Api.guestAuth(_guestId);
-                _token = data.token;
+                await Api.guestAuth(_guestId); // the server answers with the cookie, not with a token
+                await loadClaims();
                 _isUser = false;
 
                 if (storedExp && storedExp > now) {
@@ -176,13 +161,12 @@ export const Auth = (() => {
         async login({ email, password }) {
             const { exportKey, ...data } = await Api.login({ email, password, guestId: _guestId });
             // The export key goes to the crypto worker (the key unwrap needs it) and nowhere else.
-            await handOverSession(exportKey, data.token);
-            _token = data.token;
+            await handOverSession(exportKey, data.userId);
+            await loadClaims();
             _nickname = data.nickname;
             _sex = data.sex;
             _isUser = true;
             saveToStorage();
-            setBbnCookie(_token);
             stopCountdown();
             localStorage.removeItem(STORAGE_GUEST_EXP);
             Auth.onLogin?.({ nickname: _nickname, sex: _sex });
@@ -201,19 +185,18 @@ export const Auth = (() => {
             const { exportKey, ...data } = await Api.register({ ...fields, guestId: _guestId });
             // The account id is only known now; the key pair is wrapped with this registration's export key.
             let publicKeyB64 = null, encBlob = null;
-            if (window.BBNCrypto && await handOverSession(exportKey, data.token)) {
+            if (window.BBNCrypto && await handOverSession(exportKey, data.userId)) {
                 try {
                     ({ publicKeyB64, encBlob } = await window.BBNCrypto.setup(fields.password));
                 } catch (e) {
                     console.warn('[Auth] Crypto setup failed:', e.message);
                 }
             }
-            _token = data.token;
+            await loadClaims();
             _nickname = data.nickname;
             _sex = data.sex;
             _isUser = true;
             saveToStorage();
-            setBbnCookie(_token);
             stopCountdown();
             localStorage.removeItem(STORAGE_GUEST_EXP);
 
@@ -233,16 +216,15 @@ export const Auth = (() => {
             if (fields.nickname !== undefined) { _nickname = fields.nickname; sessionStorage.setItem(STORAGE_NICK_KEY, _nickname); }
         },
 
-        refreshToken(token) { if (token) { _token = token; sessionStorage.setItem(STORAGE_TOKEN_KEY, token); setBbnCookie(token); } },
-
-        logout() {
+        async logout() {
             Auth.onLogout?.();
             window.BBNCrypto?.endSession();
             window.BBNCrypto?.lock();
             clearUserStorage();
-            _token = _nickname = _sex = null;
+            _claims = _nickname = _sex = null;
             _isUser = false;
-            Auth.initGuest();
+            try { await Api.logout(); } catch { /* the cookie ends with the browser session anyway */ }
+            await Auth.initGuest();
         },
 
         async deleteAccount() {
@@ -251,13 +233,18 @@ export const Auth = (() => {
             window.BBNCrypto?.endSession();
             window.BBNCrypto?.lock();
             clearUserStorage();
-            _token = _nickname = _sex = null;
+            _claims = _nickname = _sex = null;
             _isUser = false;
-            Auth.initGuest();
+            try { await Api.logout(); } catch { /* see logout() */ }
+            await Auth.initGuest();
         },
 
-        getTier: () => parseJwt(_token)?.tier || 'guest',
-        getToken: () => _token,
+        getTier: () => _claims?.tier || 'guest',
+        getRole: () => _claims?.role ?? null,
+        getMyId: () => _claims?.userId ?? null,
+        getAccountType: () => _claims?.accountType ?? null,
+        // A session exists (guest or registered); the token itself is not available to scripts.
+        hasSession: () => !!_claims,
         getNickname: () => _nickname,
         getSex: () => _sex,
         isRegistered: () => _isUser,

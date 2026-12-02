@@ -10,6 +10,7 @@ Not part of CI: they need Chromium (`require('playwright')` works in the Claude 
 | `pins_wiring_test.js` | `messages.js` goes through the pin check (fetch stubbed) | nothing |
 | `geo_fallback_test.js` | IP location fallback only when the admin setting allows it | nothing |
 | `retry_after_test.js` | `Retry-After` on 429: parsing, guest retry wait (3 s, default 2 s, max 10 s) | nothing |
+| `cookie_session_test.js` | Step 10: token only in an HttpOnly cookie, `/api/session`, CSRF refusals, logout (real server binary + stub gateway) | `cargo build -p server` |
 | `keys030_test.js` | hmmly-keys v0.3.0 vectors W1/W7, re-wrap flags, timing | a clone of hmmly-keys: `HMMLY_KEYS_DESIGN_B1=<clone>/docs/design-b1.md` |
 | `reg_key_test.js` | `register_finish_with_key` export key equals the login export key | `HARNESS=<path of the built bbn-auth example opaque_harness>` |
 | `style_shots.js` | screenshots of every page and modal (before/after comparison) and `style-src` violations; `OUT=dir node style_shots.js` | the local server (below) |

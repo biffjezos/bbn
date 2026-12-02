@@ -14,11 +14,11 @@ Review status wording stays everywhere: the crypto code was reviewed by AI agent
 | 3 | Signed 30 s gateway identity per service (`GATEWAY_ASSERTION_*`, `GATEWAY_IDENTITY_HEADERS`) | code in PR #130, **Railway rollout not started** |
 | 4 | Only the authority issues tokens (users service no longer does); Ed25519 user tokens (`USER_TOKEN_*`) | code in PR #130, **Railway rollout not started** |
 | 5 | Gateway limits on the library throttle (`bbn_auth::IpLimiter`), fix: settings refresh reset all counts each minute | code in PR #130 |
-| 6 | HttpOnly `bbn_tok` | moved to step 10 |
+| 6 | HttpOnly `bbn_tok` | done in step 10 |
 | 7 | No inline styles (`style-src 'self'`, `ui/styles/utilities.css`) | code in PR #130 |
 | 8 | `SELF_PROMOTION_GUARD` on by default, strict parsing, last admin cannot delete the account | code in PR #130 |
 | 9 | `Retry-After` on the gateway's 429 answers | code in PR #130 |
-| 10 | Cookie-only session (token only in an HttpOnly cookie) | **open, go given 2026-12-02, section 4** |
+| 10 | Cookie-only session (token only in an HttpOnly cookie) | code in PR #130 (design: owner 2026-12-02, section 4) |
 
 ## 2. Railway rollout of steps 2-4 (after PR #130 is merged AND deployed; owner said: rollout when steps 1-8 are done)
 

@@ -266,6 +266,26 @@ mod tests {
     /// The policy has no 'unsafe-inline' for styles, so the browser drops every style attribute and <style> element.
     /// This keeps them out of the templates and out of the HTML the scripts build, and checks that every `u-*` class
     /// used there is defined (a typo would silently lose its styling).
+    /// The login token lives only in the HttpOnly cookie: no script may read, store or send it.
+    #[test]
+    fn scripts_never_touch_the_login_token() {
+        let mut scripts = Vec::new();
+        walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
+        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
+        assert!(scripts.len() > 5, "found no scripts: this check would pass without checking anything");
+        let mut problems = Vec::new();
+        for f in &scripts {
+            let text = std::fs::read_to_string(f).unwrap();
+            let name = f.display().to_string();
+            for bad in ["getToken", "refreshToken", "bbn_tok=", "Authorization", ".split('.')[1]", "token: window.Auth"] {
+                if text.contains(bad) {
+                    problems.push(format!("{name}: {bad}"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "scripts must not handle the token: {problems:#?}");
+    }
+
     #[test]
     fn no_inline_styles_and_every_utility_class_exists() {
         let mut files = Vec::new();

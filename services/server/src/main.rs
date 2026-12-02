@@ -32,6 +32,7 @@ mod guards;
 mod i18n;
 mod proxy;
 mod security;
+mod session;
 
 use std::{collections::HashMap, env, path::Path as FsPath, sync::Arc, time::Duration};
 
@@ -424,6 +425,8 @@ async fn main() {
         .route("/health", get(health))
         .route("/i18n/{file}", get(i18n_json))
         // API proxy — all methods
+        .route("/api/session", get(session::session))
+        .route("/api/auth/logout", post(session::logout))
         .route("/api/{*rest}", any(proxy::proxy_api))
         // WebSocket proxy
         .route("/ws/{*rest}", get(proxy::proxy_ws))

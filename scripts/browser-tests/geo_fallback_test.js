@@ -26,7 +26,7 @@ async function run(b, name, cfgBody, cfgStatus) {
   await p.goto('http://127.0.0.1:8770/scripts/keys-client/VERSION');
   await p.evaluate(async () => {
     window.__authReady = Promise.resolve();
-    window.Auth = { getToken: () => null, isRegistered: () => false };
+    window.Auth = { hasSession: () => false, getMyId: () => null, isRegistered: () => false };
     Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition: (ok, err) => err({ code: 1, message: 'denied' }), watchPosition() {} }, configurable: true });
     const G = await import('/scripts/lib/geo.js');
     G.initGeo();

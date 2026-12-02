@@ -39,12 +39,7 @@ const PROTECTED_PATHS = [
 
 // ------------------ Helpers ------------------
 function getRole() {
-  try {
-    const t = Auth.getToken();
-    return t ? JSON.parse(atob(t.split('.')[1])).role : null;
-  } catch {
-    return null;
-  }
+  return Auth.getRole();
 }
 
 function showRateLimitBanner(retryAfter) {

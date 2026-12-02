@@ -16,10 +16,11 @@ export function retryAfterSeconds(header) {
 }
 
 async function apiFetch(path, options = {}, _retries = 1) {
-    const token = window.Auth?.getToken?.();
+    // The login token is an HttpOnly cookie the browser sends by itself; this header is the CSRF marker the
+    // server requires on every request that changes something.
     const headers = {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'X-Requested-With': 'bbn',
         ...(options.headers || {}),
     };
 
@@ -133,9 +134,8 @@ export const Api = {
         const body = { stateToken: startRes.stateToken, credentialFinalization: proof.finalization, registrationUpload };
         const keys = window.BBNCrypto ? await apiFetch('/users/me/keys') : null;
         if (keys?.encryptedPrivateKey && keys.publicKey) {
-            let account;
-            try { account = JSON.parse(atob(window.Auth.getToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; }
-            catch { throw new Error(t('profile.password_failed.error')); }
+            const account = window.Auth?.getMyId?.();
+            if (!account) throw new Error(t('profile.password_failed.error'));
             try {
                 body.encryptedPrivateKey = await window.BBNCrypto.rewrap({
                     encBlob: keys.encryptedPrivateKey,
@@ -155,7 +155,9 @@ export const Api = {
     updateMe: (fields) => apiFetch('/users/me', { method: 'PUT', body: JSON.stringify(fields) }),
     deleteMe: () => apiFetch('/users/me', { method: 'DELETE' }),
     getProfile: (userId) => apiFetch(`/users/${encodeURIComponent(userId)}/profile`),
-    saveKeys: (publicKey, encryptedPrivateKey, token) => apiFetch('/users/me/keys', { method: 'PUT', body: JSON.stringify({ publicKey, encryptedPrivateKey }), ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) }),
+    saveKeys: (publicKey, encryptedPrivateKey) => apiFetch('/users/me/keys', { method: 'PUT', body: JSON.stringify({ publicKey, encryptedPrivateKey }) }),
+    session: () => apiFetch('/session'),
+    logout: () => apiFetch('/auth/logout', { method: 'POST', body: '{}' }),
     getMyKeys: () => apiFetch('/users/me/keys'),
     getPreferences: () => apiFetch('/users/me/preferences'),
     updatePreferences: (prefs) => apiFetch('/users/me/preferences', { method: 'PUT', body: JSON.stringify(prefs) }),

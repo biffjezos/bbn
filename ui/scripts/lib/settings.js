@@ -13,12 +13,6 @@ function escHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function parseJwt(token) {
-  try {
-    return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-  } catch { return null; }
-}
-
 function formatRadius(m) {
   if (m == null) return '—';
   return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : m + ' m';
@@ -33,12 +27,12 @@ export async function initAccountInfo() {
   const wrap = document.getElementById('accountInfoWrap');
   if (!wrap) return;
 
-  // Immediate fallback from JWT — no loading state
-  const jwt = parseJwt(Auth.getToken());
-  if (jwt) {
+  // Immediate fallback from the session claims — no loading state
+  if (Auth.hasSession()) {
     const rows = [];
-    if (jwt.tier)                        rows.push(infoRow(t('settings.account_tier.label'), jwt.tier));
-    if (jwt.role && jwt.role !== 'user') rows.push(infoRow(t('settings.account_role.label'), jwt.role));
+    const tier = Auth.getTier(), role = Auth.getRole();
+    if (tier)                      rows.push(infoRow(t('settings.account_tier.label'), tier));
+    if (role && role !== 'user')   rows.push(infoRow(t('settings.account_role.label'), role));
     if (rows.length) wrap.innerHTML = rows.join('');
   }
 
@@ -59,7 +53,7 @@ export async function initAppLimits() {
   const fields = document.getElementById('appLimitsFields');
   if (!wrap || !fields) return;
 
-  const tier = parseJwt(Auth.getToken())?.tier || 'guest';
+  const tier = Auth.getTier();
   try {
     const info = await Api.getTierInfo(tier);
     const rows = [];

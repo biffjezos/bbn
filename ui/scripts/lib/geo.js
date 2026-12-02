@@ -27,8 +27,7 @@ function sendLocWS(lat, lon, accuracy) {
 }
 
 export function connectLocWS() {
-  const token = window.Auth?.getToken?.();
-  if (!token) return;
+  if (!window.Auth?.hasSession?.()) return;
   if (_locWs && (_locWs.readyState === WebSocket.OPEN || _locWs.readyState === WebSocket.CONNECTING)) return;
 
   _locWs = new WebSocket(locWsUrl());
@@ -36,7 +35,7 @@ export function connectLocWS() {
   _locWs.onopen = () => {
     _locWsRetry = 1000;
     console.log('[Geo] WS connected');
-    _locWs.send(JSON.stringify({ type: 'auth', token: window.Auth?.getToken?.() || '' }));
+    _locWs.send(JSON.stringify({ type: 'auth' })); // the server adds the cookie's token
     const pos = GeoState.pos;
     if (pos) sendLocWS(pos.lat, pos.lng, GeoState.accuracy);
   };
@@ -53,7 +52,7 @@ export function connectLocWS() {
 
   _locWs.onclose = () => {
     _locWs = null;
-    if (!window.Auth?.getToken?.()) return;
+    if (!window.Auth?.hasSession?.()) return;
     if (_locWsTimer) clearTimeout(_locWsTimer);
     _locWsTimer = setTimeout(connectLocWS, _locWsRetry);
     _locWsRetry = Math.min(_locWsRetry * 2, 30000);
@@ -67,7 +66,7 @@ export function closeLocWS() {
 }
 
 export async function pushLocation(lat, lng, accuracy) {
-  if (!window.Auth?.getToken()) return;
+  if (!window.Auth?.hasSession?.()) return;
   if (isVenueAccount()) return;
   if (sendLocWS(lat, lng, accuracy)) {
     console.log('[Geo] WS → position sent:', lat, lng, accuracy);
@@ -196,11 +195,7 @@ function startWatch() {
 }
 
 function isVenueAccount() {
-  try {
-    const t = window.Auth?.getToken?.();
-    if (!t) return false;
-    return JSON.parse(atob(t.split('.')[1])).account_type === 'venue';
-  } catch { return false; }
+  return window.Auth?.getAccountType?.() === 'venue';
 }
 
 export function initGeo() {

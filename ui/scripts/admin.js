@@ -9,17 +9,11 @@ function escHtml(s) {
 }
 
 function getAdminRole() {
-  try {
-    var p = JSON.parse(atob(window.Auth.getToken().split('.')[1]));
-    return p.role;
-  } catch (e) { return null; }
+  return window.Auth.getRole();
 }
 
 function getAdminSub() {
-  try {
-    var p = JSON.parse(atob(window.Auth.getToken().split('.')[1]));
-    return p.sub || null;
-  } catch (e) { return null; }
+  return window.Auth.getMyId();
 }
 
 // ── Server config cache ───────────────────────────────────────
@@ -378,14 +372,9 @@ async function saveUserChanges(userId) {
     // Single atomic call — avoids token-version race when changing both tier and role.
     var result = await window.Api.adminPatchUser(userId, changes);
 
-    // If the admin patched their own account the server returns a fresh JWT.
-    if (result.token && window.Auth) {
-      window.Auth.refreshToken(result.token);
-    }
-
     statusEl.className = 'text-success';
     statusEl.textContent = changes.role !== undefined
-      ? (result.token ? bbnT('admin.saved_session_refreshed.status') : bbnT('admin.saved_token_invalidated.status'))
+      ? bbnT('admin.saved_token_invalidated.status')
       : bbnT('admin.tier_saved.status');
   } catch (err) {
     statusEl.className = 'text-danger';

@@ -54,12 +54,7 @@ export function sexEmoji(sex) {
 }
 
 export function getMyId() {
-  try {
-    // JWT payloads are base64url; atob() only reads the standard alphabet.
-    return JSON.parse(atob(window.Auth.getToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub || null;
-  } catch {
-    return null;
-  }
+  return window.Auth?.getMyId?.() || null;
 }
 
 export function isRegistered() {
@@ -219,7 +214,7 @@ function connectMsgWS() {
 
   ws.onopen = () => {
     _wsRetry = 1000;
-    ws.send(JSON.stringify({ type: 'auth', token: window.Auth.getToken() }));
+    ws.send(JSON.stringify({ type: 'auth' })); // the server adds the cookie's token
     // The gateway only pushes a thread after it is told which one is open.
     if (_viewUid) ws.send(JSON.stringify({ type: 'view', userId: _viewUid }));
   };

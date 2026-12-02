@@ -107,17 +107,11 @@ function makeLeafIcon(sex, isSelf, accountType){
 }
 
 function getSelfId() {
-  try{
-    const t = window.Auth?.getToken?.();
-    return t?JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).sub:null;
-  } catch { return null; }
+  return window.Auth?.getMyId?.() ?? null;
 }
 
 function getSelfAccountType() {
-  try{
-    const t = window.Auth?.getToken?.();
-    return t?JSON.parse(atob(t.split('.')[1])).account_type:null;
-  } catch { return null; }
+  return window.Auth?.getAccountType?.() ?? null;
 }
 
 function initMap(lat,lng){

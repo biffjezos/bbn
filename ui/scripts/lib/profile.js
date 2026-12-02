@@ -14,12 +14,7 @@ function escHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function getJwtField(field) {
-  try { return JSON.parse(atob(Auth.getToken().split('.')[1]))[field] ?? null; }
-  catch { return null; }
-}
-
-function getJwtRole() { return getJwtField('role') || 'user'; }
+function getJwtRole() { return Auth.getRole() || 'user'; }
 
 const ROLE_BADGE = {
   admin:         { cls: 'bg-danger', icon: 'bi-shield-lock-fill', label: () => t('profile.role_admin.label') },

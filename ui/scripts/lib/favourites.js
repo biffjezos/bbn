@@ -23,9 +23,7 @@ function escHtml(str) {
 
 function isRegistered() {
   try {
-    if (typeof Auth?.isRegistered === 'function') return Auth.isRegistered();
-    const payload = JSON.parse(atob(Auth.getToken().split('.')[1]));
-    return ['user','admin','venue_manager'].includes(payload.role);
+    return typeof Auth?.isRegistered === 'function' ? Auth.isRegistered() : ['user','admin','venue_manager'].includes(Auth.getRole());
   } catch { return false; }
 }
 
@@ -39,7 +37,7 @@ function loadingHtml(text = t('favourites.loading.text')) {
 // ── Meeting mode ───────────────────────────────────────────
 
 function getMyId() {
-  try { return JSON.parse(atob(Auth.getToken().split('.')[1])).sub; } catch { return null; }
+  return Auth.getMyId();
 }
 
 

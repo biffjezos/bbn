@@ -22,7 +22,7 @@ const srv = http.createServer((q, r) => {
     // token whose payload needs base64url characters ('-' / '_'): sub is read correctly
     const b64u = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     let payload; for (let i = 0; i < 400; i++) { payload = { sub: 'me-' + i, pad: '>>>???~~~' + i }; if (/[-_]/.test(b64u(payload))) break; }
-    window.Auth = { getToken: () => 'h.' + b64u(payload) + '.s', isRegistered: () => true };
+    window.Auth = { getMyId: () => payload.sub, hasSession: () => true, isRegistered: () => true };
     let profileKey = k1;
     const realFetch = window.fetch;
     window.fetch = async (url, o) => String(url).includes('/api/users/') && String(url).includes('/profile')
