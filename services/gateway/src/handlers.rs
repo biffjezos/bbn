@@ -51,6 +51,7 @@ pub async fn health_api(State(state): State<AppState>) -> impl IntoResponse {
         ("messages",  format!("{}/health", state.msg_url)),
         ("favourites",format!("{}/health", state.fav_url)),
         ("blocks",    format!("{}/health", state.blocks_url)),
+        ("verification", format!("{}/health", state.verify_url)),
     ];
     let futs: Vec<_> = services.iter().map(|(name, url)| {
         let http = state.http.clone();
@@ -190,6 +191,17 @@ pub async fn loc_nearby(State(s): State<AppState>, headers: HeaderMap, RawQuery(
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
     let qs = q.unwrap_or_default();
     verified_proxy(&s, &headers, Method::GET, format!("{}/location/nearby?{}", s.loc_url, qs), None, None).await
+}
+
+// ── Live human check (guests allowed) ────────────────────────────────────────
+
+pub async fn verify_session(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_verify, real_ip(&headers)).await { return rate_limited(wait); }
+    verified_proxy(&s, &headers, Method::POST, format!("{}/verify/session", s.verify_url), None, None).await
+}
+pub async fn verify_frames(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_verify, real_ip(&headers)).await { return rate_limited(wait); }
+    verified_proxy(&s, &headers, Method::POST, format!("{}/verify/frames", s.verify_url), Some(body), None).await
 }
 
 // ── Messages (tier-gated: message_online) ────────────────────────────────────
