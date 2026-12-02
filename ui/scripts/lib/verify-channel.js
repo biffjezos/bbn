@@ -9,7 +9,9 @@
 //
 // The key the service hands out must itself be authenticated, otherwise whoever sits between us and the service
 // (an internal hop) could substitute its own key and read the frames. That is the job of openChannel(): it refuses
-// unless the service's signature over (session, challenge, key) verifies against the pinned public key.
+// unless the service's signature over (session, challenge, key) verifies against the public key the page pins
+// (shown by the server in <meta name="verification-keys">; the pin comes from the same origin as this code, which the
+// privacy text says).
 //
 // Review status: written by AI agents; the library (hmmly-keys) has had no independent human review.
 // ============================================================
@@ -40,6 +42,74 @@ export function b64encode(bytes) {
   return btoa(s);
 }
 
+// ── The key proof ──────────────────────────────────────────────────────────
+
+const PROOF_TYP = 'hmmly-attestation+jwt';
+const PROOF_ISSUER = 'verification';
+const PROOF_AUDIENCE = 'browser';
+const LEEWAY_S = 5;
+const MAX_PROOF_LIFETIME_S = 30 * 60;
+
+/** Base64 or base64url text to bytes (the pinned keys are standard base64, the token parts are base64url). */
+function b64any(text) {
+  const std = String(text).replace(/-/g, '+').replace(/_/g, '/');
+  return b64decode(std + '='.repeat((4 - (std.length % 4)) % 4));
+}
+
+/** The public keys the page pins: `<meta name="verification-keys" content="kid:base64,...">`, shown by the server. */
+function pinnedKeys() {
+  const content = document.querySelector('meta[name="verification-keys"]')?.getAttribute('content') || '';
+  const keys = new Map();
+  for (const item of content.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const [kid, b64] = item.split(':');
+    if (kid && b64) keys.set(kid, b64any(b64));
+  }
+  return keys;
+}
+
+const text = (bytes) => new TextDecoder().decode(bytes);
+const fail = () => { throw new Error('BAD_KEY_PROOF'); };
+
+/**
+ * The service signed "this key belongs to this session": check the signature against the PINNED public key and that
+ * the proof names exactly this session, this challenge and this key text, for the browser, and has not expired.
+ */
+async function verifyKeyProof(answer) {
+  const keys = pinnedKeys();
+  if (!keys.size || !crypto?.subtle) throw new Error('KEY_PROOF_UNAVAILABLE');
+
+  const parts = String(answer.keyProof || '').split('.');
+  if (parts.length !== 3 || parts.some((p) => !p)) fail();
+  let header, claims, signature;
+  try {
+    header = JSON.parse(text(b64any(parts[0])));
+    claims = JSON.parse(text(b64any(parts[1])));
+    signature = b64any(parts[2]);
+  } catch { fail(); }
+  if (header.alg !== 'EdDSA' || header.typ !== PROOF_TYP || header.kid !== PROOF_ISSUER) fail();
+  const key = keys.get(header.kid);
+  if (!key || key.length !== 32 || signature.length !== 64) fail();
+
+  let valid = false;
+  try {
+    const publicKey = await crypto.subtle.importKey('raw', key, { name: 'Ed25519' }, false, ['verify']);
+    valid = await crypto.subtle.verify({ name: 'Ed25519' }, publicKey, signature, new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  } catch {
+    // A browser without Ed25519 in WebCrypto cannot check anything: refuse, never skip the check.
+    throw new Error('KEY_PROOF_UNAVAILABLE');
+  }
+  if (!valid) fail();
+
+  const now = Math.floor(Date.now() / 1000);
+  const ok =
+    claims.iss === PROOF_ISSUER && claims.aud === PROOF_AUDIENCE &&
+    claims.sub === answer.sessionId && claims.challenge === answer.challenge && claims.pk === answer.publicKey &&
+    typeof claims.jti === 'string' && /^[0-9a-f]{32,64}$/.test(claims.jti) &&
+    Number.isInteger(claims.iat) && Number.isInteger(claims.exp) &&
+    claims.iat <= now + LEEWAY_S && claims.exp > now - LEEWAY_S && claims.exp > claims.iat && claims.exp - claims.iat <= MAX_PROOF_LIFETIME_S;
+  if (!ok) fail();
+}
+
 /**
  * Turn the service's answer to "open a session" into a channel the frames can be sealed to.
  * Throws if the answer is malformed or if the key is not authenticated.
@@ -53,11 +123,9 @@ export async function openChannel(answer) {
   const publicKey = b64decode(answer.publicKey);
   if (publicKey.length !== 65 || publicKey[0] !== 0x04) throw new Error('BAD_SESSION');
 
-  // TODO(attestation): verify answer.keyProof (a token signed by the service's long-lived Ed25519 key, pinned in
-  // the page) and check that it names this session, this challenge and exactly this public key. Until that
-  // exists no channel is opened: a key nobody vouched for must never receive the camera frames.
-  throw new Error('KEY_PROOF_UNAVAILABLE');
-  // return { sessionId, challenge: answer.challenge, publicKey };
+  // No unauthenticated key may ever receive the camera frames: this either returns or throws.
+  await verifyKeyProof(answer);
+  return { sessionId, challenge: answer.challenge, publicKey };
 }
 
 /**

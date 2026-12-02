@@ -20,6 +20,7 @@ tract-onnx         = "0.23"
 zune-jpeg          = "0.4"
 # Sealed box (HPKE, P-256) from the owner's key library; pin the TAG, never a branch.
 base64             = { workspace = true }
+sha2               = { workspace = true }
 rand               = { workspace = true }
 # Wipes the private key and the decrypted frames when they are dropped.
 zeroize            = "1"

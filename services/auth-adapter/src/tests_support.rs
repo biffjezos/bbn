@@ -39,11 +39,13 @@ pub(crate) struct Keys {
     pub location: Pair,
     pub messages: Pair,
     pub favourites: Pair,
+    /// The verification service's attestation key (key id `verification`).
+    pub attestation: Pair,
 }
 
 impl Keys {
     pub fn new() -> Self {
-        Self { user: pair(), gateway_assertion: pair(), gateway: pair(), location: pair(), messages: pair(), favourites: pair() }
+        Self { user: pair(), gateway_assertion: pair(), gateway: pair(), location: pair(), messages: pair(), favourites: pair(), attestation: pair() }
     }
 
     pub fn service_public_list(&self) -> String {
@@ -66,6 +68,8 @@ impl Keys {
             service_signing: if role.signs_service_tokens { own_service_key.map(|k| wire::encode(&k.private)) } else { None },
             assertion_public: (role.verifies_assertions || role.signs_assertions).then(|| format!("gw1:{}", self.gateway_assertion.public)),
             assertion_signing: role.signs_assertions.then(|| wire::encode(&self.gateway_assertion.private)),
+            attestation_signing: role.signs_attestations.then(|| wire::encode(&self.attestation.private)),
+            attestation_public: (role.signs_attestations || role.serves_attestation_key).then(|| format!("verification:{}", self.attestation.public)),
             ..KeyVars::default()
         }
     }

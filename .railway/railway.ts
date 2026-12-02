@@ -53,6 +53,11 @@ export default defineRailway(() => {
   const USER_TOKEN_PUBLIC_KEYS = preserve();
   const SERVICE_PUBLIC_KEYS = preserve();
   const GATEWAY_ASSERTION_PUBLIC_KEYS = preserve();
+  // The live human check's attestation key pair (key id `verification`, one purpose only): the private key on the
+  // verification service alone, the public key on it and on the public server (the page pins it). Set by
+  // scripts/create-attestation-key.sh; never write a value here (an apply would replace the real key with it).
+  const ATTESTATION_SIGNING_KEY = preserve();
+  const ATTESTATION_PUBLIC_KEYS = preserve();
   const verifyKeys = { USER_TOKEN_PUBLIC_KEYS, SERVICE_PUBLIC_KEYS, GATEWAY_ASSERTION_PUBLIC_KEYS };
 
   const svc = <E extends Record<string, any>>(n: Name, env: E) =>
@@ -99,6 +104,8 @@ export default defineRailway(() => {
     ...verifyKeys,
     VERIFICATION_MONGO_URI: db.env.MONGO_URL,
     VERIFICATION_DB_NAME: "verification",
+    ATTESTATION_SIGNING_KEY,
+    ATTESTATION_PUBLIC_KEYS,
     RUST_LOG: "info",
   });
 
@@ -172,6 +179,7 @@ export default defineRailway(() => {
   // the server falls back to the git commit SHA (an empty value would NOT).
   const server = svc("server", {
     USER_TOKEN_PUBLIC_KEYS,
+    ATTESTATION_PUBLIC_KEYS, // optional: without it the live human check cannot start (the page refuses an unpinned key)
     GATEWAY_URL: internal("gateway"),
     GATEWAY_ALLOWED_HOST: host("gateway"),
     // Map tiles (optional; values shown are the code defaults, https only)

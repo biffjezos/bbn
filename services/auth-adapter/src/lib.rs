@@ -29,6 +29,7 @@ use tokio::sync::Mutex;
 
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
+mod attest;
 mod callee;
 mod config;
 pub mod roles;
@@ -51,18 +52,8 @@ pub struct BbnExt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<String>,
     pub account_type: String,
-    /// Unique id of this token, so that one token can be revoked (logout). Tokens without one (older ones) can only
-    /// be revoked through the token version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub jti: Option<String>,
-}
-
-/// 128 random bits as hex: the id of one token.
-fn new_jti() -> String {
-    use rand::RngCore;
-    let mut b = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    // The token id (`jti`, for revoking one token at logout) is a REGISTERED claim of the library now (`Claims::jti`,
+    // same JSON name as before): a field called `jti` here would be refused when issuing.
 }
 
 /// The claims as the services have always seen them (flat).
@@ -91,7 +82,7 @@ impl From<Claims<BbnExt>> for UserClaims {
             tier: c.ext.tier,
             tv: c.tv,
             account_type: c.ext.account_type,
-            jti: c.ext.jti,
+            jti: c.jti,
             exp: c.exp,
             iat: c.iat,
         }
@@ -121,7 +112,23 @@ fn version_from(d: &mongodb::bson::Document) -> Option<i64> {
     }
 }
 
+/// Is this token id on the deny list? A database error is an error, never "not revoked": the check fails closed.
+async fn jti_is_revoked(db: &Database, jti: &str) -> Result<bool, AuthError> {
+    db.collection::<mongodb::bson::Document>(Revocations::COLLECTION)
+        .find_one(doc! { "_id": jti })
+        .projection(doc! { "_id": 1 })
+        .await
+        .map(|d| d.is_some())
+        .map_err(AuthError::internal)
+}
+
 impl TokenVersionStore for MongoVersions {
+    /// The library calls this for every token that carries an id (registered accounts' tokens; guests have none).
+    /// Without this method the library refuses such tokens (fail closed), so it must exist.
+    async fn token_revoked(&self, jti: &str) -> Result<bool, AuthError> {
+        jti_is_revoked(&self.db, jti).await
+    }
+
     async fn token_version(&self, account: &str) -> Result<Option<u32>, AuthError> {
         // An account id that is not an ObjectId cannot exist: the token is revoked.
         let Ok(oid) = mongodb::bson::oid::ObjectId::parse_str(account) else { return Ok(None) };
@@ -176,13 +183,7 @@ impl Revocations {
     }
 
     pub async fn is_revoked(&self, jti: &str) -> Result<bool, AuthError> {
-        self.db
-            .collection::<mongodb::bson::Document>(Self::COLLECTION)
-            .find_one(doc! { "_id": jti })
-            .projection(doc! { "_id": 1 })
-            .await
-            .map(|d| d.is_some())
-            .map_err(AuthError::internal)
+        jti_is_revoked(&self.db, jti).await
     }
 }
 
@@ -320,14 +321,17 @@ impl AuthContext {
 
     /// Sign a user token. The lifetime is the admin-configured one.
     pub fn issue_user_token(&self, p: UserTokenParams<'_>) -> Result<String, AuthError> {
-        let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string(), jti: Some(new_jti()) };
-        let claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs), ext);
+        let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string() };
+        let mut claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs), ext);
+        // A registered account's token has an id, so one token can be revoked (logout) without signing out everywhere.
+        claims.jti = Some(hmmly_auth_core::new_jti()?);
         self.sign(&claims)
     }
 
-    /// Sign a guest token (15 minutes, no token version).
+    /// Sign a guest token (15 minutes, no token version, NO token id: a guest has nothing to revoke, and a token with
+    /// an id costs a revocation lookup on every request that verifies it).
     pub fn issue_guest_token(&self, guest_id: &str) -> Result<String, AuthError> {
-        let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into(), jti: Some(new_jti()) };
+        let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
         let claims = Claims::new(guest_id, "guest", None, GUEST_TOKEN_TTL, ext);
         self.sign(&claims)
     }
@@ -719,12 +723,15 @@ impl ServiceTokenCache {
 }
 
 
+pub use attest::{page_keys_from_env, AttestationIssuer, KeyProofExt, PassExt, AUDIENCE_AUTHORITY, AUDIENCE_BROWSER, ISSUER as ATTESTATION_ISSUER};
 pub use callee::{CalleeContext, FromGateway};
 
 #[cfg(test)]
 mod tests_support;
 #[cfg(test)]
 mod tests_callee;
+#[cfg(test)]
+mod tests_attest;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

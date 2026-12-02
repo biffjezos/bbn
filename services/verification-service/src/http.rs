@@ -113,7 +113,8 @@ pub fn start_session(s: &Core, owner: &str) -> Reply {
         }
     };
     let name = session::wire_name(challenge);
-    let Ok(proof) = s.attester.key_proof(&session_id, name, &public_key) else {
+    let public_key_b64 = B64.encode(public_key);
+    let Ok(proof) = s.attester.key_proof(&session_id, name, &public_key_b64) else {
         return fail(StatusCode::INTERNAL_SERVER_ERROR, "SIGNING_FAILED", "Could not start the check.");
     };
     (
@@ -121,7 +122,7 @@ pub fn start_session(s: &Core, owner: &str) -> Reply {
         json!({
             "sessionId": session_id,
             "challenge": name,
-            "publicKey": B64.encode(public_key),
+            "publicKey": public_key_b64,
             "keyProof": proof,
             "expiresIn": session::TTL.as_secs(),
         }),
@@ -141,6 +142,11 @@ pub struct FramesBody {
 
 async fn check_frames(State(s): State<AppState>, FromGateway(identity): FromGateway, Json(body): Json<FramesBody>) -> Response {
     respond(run_check(&s.core, &identity.sub, body).await)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn reason_code(r: Reason) -> &'static str {
@@ -195,11 +201,14 @@ pub async fn run_check(s: &Core, owner: &str, body: FramesBody) -> Reply {
         let _permit = permit;
         let frames = channel::open_frames(&session.private_key, &task_session_id, &sealed)?;
         let refs: Vec<&[u8]> = frames.iter().map(|f| f.as_slice()).collect();
-        Ok::<Verdict, ChannelError>(pose.check(&refs, challenge))
+        // The last frame is the headshot the browser keeps: its digest goes into the pass, so a later check can
+        // compare the stored headshot with the frame that was verified.
+        let headshot_sha256 = sha256_hex(refs.last().copied().unwrap_or_default());
+        Ok::<(Verdict, String), ChannelError>((pose.check(&refs, challenge), headshot_sha256))
     })
     .await;
 
-    let verdict = match outcome {
+    let (verdict, headshot_sha256) = match outcome {
         Ok(Ok(v)) => v,
         Ok(Err(ChannelError::Shape | ChannelError::Open)) => {
             return fail(StatusCode::BAD_REQUEST, "FRAMES_REJECTED", "The frames could not be read. Start again.");
@@ -212,7 +221,7 @@ pub async fn run_check(s: &Core, owner: &str, body: FramesBody) -> Reply {
         return (StatusCode::OK, json!({ "passed": false, "reason": reason_code(verdict.reason) }));
     }
     let name = session::wire_name(challenge);
-    match s.attester.pass(&session_id, name) {
+    match s.attester.pass(&session_id, name, &headshot_sha256) {
         Ok(attestation) => (StatusCode::OK, json!({ "passed": true, "reason": "passed", "challenge": name, "attestation": attestation })),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "SIGNING_FAILED", "The check failed. Start again."),
     }
@@ -306,11 +315,11 @@ mod tests {
 
     struct FakeAttester;
     impl Attester for FakeAttester {
-        fn key_proof(&self, session_id: &str, challenge: &str, public_key: &[u8]) -> Result<String, String> {
-            Ok(format!("proof:{session_id}:{challenge}:{}", public_key.len()))
+        fn key_proof(&self, session_id: &str, challenge: &str, public_key_b64: &str) -> Result<String, String> {
+            Ok(format!("proof:{session_id}:{challenge}:{public_key_b64}"))
         }
-        fn pass(&self, session_id: &str, challenge: &str) -> Result<String, String> {
-            Ok(format!("pass:{session_id}:{challenge}"))
+        fn pass(&self, session_id: &str, challenge: &str, headshot_sha256: &str) -> Result<String, String> {
+            Ok(format!("pass:{session_id}:{challenge}:{headshot_sha256}"))
         }
     }
 
@@ -343,7 +352,11 @@ mod tests {
         let (st, out) = run_check(&c, "guest-1", body).await;
         assert_eq!(st, StatusCode::OK, "{out}");
         assert_eq!(out["passed"], true);
-        assert!(out["attestation"].as_str().unwrap().starts_with(&format!("pass:{}", reply["sessionId"].as_str().unwrap())));
+        // the pass names the session and carries the digest of the LAST frame (the headshot): "jpeg 5" is what browser_frames made
+        let sid = reply["sessionId"].as_str().unwrap();
+        assert_eq!(out["attestation"], json!(format!("pass:{sid}:{}:{}", out["challenge"].as_str().unwrap(), sha256_hex(b"jpeg 5"))));
+        // the key proof names exactly the public key text the browser got
+        assert_eq!(reply["keyProof"], json!(format!("proof:{sid}:{}:{}", reply["challenge"].as_str().unwrap(), reply["publicKey"].as_str().unwrap())));
         let seen = pose.1.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0, 6, "the detector got all six frames, opened");

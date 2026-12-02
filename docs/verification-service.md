@@ -8,9 +8,11 @@ A guest proves a live person is present before registration. Footage is never st
 
 1. **Session.** `POST /api/verify/session` (guest allowed; server -> gateway -> service). The service creates an ephemeral
    P-256 key pair in RAM, picks the challenge with the operating system's random source, and returns the public key,
-   the challenge name, a session id and a signed proof that the key belongs to the session (the proof needs the
-   hmmly-auth `Attestation` kind, in progress; until it exists the browser refuses to open a channel). One open
-   session per account or guest; two minutes; one attempt.
+   the challenge name, a session id and a signed key proof (an hmmly-auth `Attested` token, issuer and key id
+   `verification`, audience `browser`, 150 s, naming session, challenge and exactly this key text). The page checks it
+   with WebCrypto Ed25519 against the public key the server shows in `<meta name="verification-keys">`
+   (`ATTESTATION_PUBLIC_KEYS`) and refuses to seal anything otherwise. One open session per account or guest; two
+   minutes; one attempt.
 2. **Capture.** The browser asks for the camera only after the user clicks Start, counts down, captures 22 JPEG frames
    at about 10 per second (not mirrored, at most 640 px wide) and one more frame for the headshot ("look straight at
    the camera"), switches the camera off, and only then seals and uploads.
@@ -18,8 +20,9 @@ A guest proves a live person is present before registration. Footage is never st
    binds session id, frame count and position, so frames cannot be moved, repeated, dropped or reordered. The server
    and the gateway carry ciphertext only. `POST /api/verify/frames` (at most 3 MB, 5-24 frames).
 4. **Check.** The service opens the frames in memory (wiped when dropped), runs the detector, drops the private key,
-   and answers pass/fail with a coarse reason. A pass carries an Ed25519-signed attestation (audience: the authority,
-   with a `jti`, accepted once, valid for minutes). Registration (and, in step 4, the gate) will require it.
+   and answers pass/fail with a coarse reason. A pass carries an Ed25519-signed attestation (`Attested` token, audience
+   `authority`, 15 minutes, a `jti`, the challenge and the SHA-256 of the headshot frame). The page holds it for 15
+   minutes at most. Registration and, in step 4, the gate will require it; the authority will accept it once.
 5. **Headshot.** After registration, in the same sequence as the key setup, the browser seals the headshot frame to a
    sealing key DERIVED from the account key (`derive_sealing_keypair`, label `headshot/v1`; one-way, never stored,
    recomputed in the crypto worker at setup and unlock, wiped on lock/logout) and stores the ciphertext with
@@ -38,13 +41,13 @@ settings (per IP, a check is two requests).
   stored", not "nobody can see it". A malicious operator or a compromised service process can.
 - The pinned key that authenticates the session key is delivered by the same origin as the page code.
 - A virtual camera or a real-time avatar can pass the check: this raises the cost of a fake account, it is no wall.
-- The stored headshot is not yet provably the verified one: the attestation should carry the SHA-256 of the headshot
-  frame (planned with the `Attestation` kind), so a later age check can compare.
+- The stored headshot is provably the verified one only through the digest in the pass: a later age check compares
+  the SHA-256 of the decrypted headshot with it (the comparison itself is not built yet).
 - Nothing here was reviewed by a human; the libraries (hmmly-keys, hmmly-auth) are AI-reviewed only.
 
 ### Open
-- Attestation kind (hmmly-auth v0.4.0, with the jti revocation hook): then the service signer, the pinned public key in
-  the page (`openChannel` verifies `keyProof`), the authority's one-time consumption, and the gate (step 4).
+- Step 4: the authority consumes a pass once (`UsedTokens::first_use` as ONE atomic insert, e.g. a Mongo unique `_id` with a
+  TTL) and the gate requires it for register, login and the API; existing accounts: decision pending.
 - Accuracy of the detector on real webcams (tune `src/detect/thresholds.rs`).
 - The Mongo store is not integration-tested (no MongoDB in the development sandbox).
 

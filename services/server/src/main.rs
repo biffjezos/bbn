@@ -98,6 +98,9 @@ pub struct AppState {
     pub password_min_length: usize,
     /// KEY_FINGERPRINT: show the optional fingerprint panel (safety number) in message threads.
     pub key_fingerprint: bool,
+    /// ATTESTATION_PUBLIC_KEYS (`kid:base64`): the public key the page pins to check that the key it seals the camera
+    /// frames to really came from the verification service. `None`: the page cannot open a verification channel.
+    pub verification_keys: Option<String>,
 }
 
 /// Map tile settings exposed to the browser via <meta> tags in base.html.
@@ -145,6 +148,7 @@ fn render(state: &AppState, headers: &HeaderMap, template: &str, mut ctx: Contex
     ctx.insert("asset_version",  &state.asset_version);
     ctx.insert("password_min",   &state.password_min_length);
     ctx.insert("key_fingerprint", &state.key_fingerprint);
+    ctx.insert("verification_keys", &state.verification_keys);
     ctx.insert("map_tile_url",   &state.map.tile_url);
     ctx.insert("map_tile_attr",  &state.map.attribution);
     ctx.insert("map_max_zoom",   &state.map.max_zoom);
@@ -384,6 +388,8 @@ async fn main() {
     };
     let password_min_length = parse_password_min_length(env::var("PASSWORD_MIN_LENGTH").ok().as_deref())
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    // Optional: without it the check cannot start (the page refuses an unauthenticated key), the server still does.
+    let verification_keys = bbn_auth::page_keys_from_env().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1); });
     let key_fingerprint = parse_key_fingerprint(env::var("KEY_FINGERPRINT").ok().as_deref())
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let asset_version = env::var("ASSET_VERSION")
@@ -416,6 +422,7 @@ async fn main() {
         map,
         password_min_length,
         key_fingerprint,
+        verification_keys,
     });
 
     // ── Routes ───────────────────────────────────────────
@@ -503,3 +510,6 @@ mod key_fingerprint_tests {
 
 #[cfg(test)]
 mod dockerfile_tests;
+
+#[cfg(test)]
+mod verification_meta_tests;

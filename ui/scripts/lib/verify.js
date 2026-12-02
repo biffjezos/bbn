@@ -195,7 +195,7 @@ function initCameraFlow(verifyEl) {
   function failFromError(err, myRun) {
     if (myRun !== runId || err?.name === 'AbortError') return;
     if ((err?.status === 429 || err?.status === 503) && err.retryAfter) return waitThenRetry(err.retryAfter, myRun);
-    if (err?.status === 429 || err?.status === 503 || err?.message === 'KEY_PROOF_UNAVAILABLE') return fail(t('verify.unavailable.error'));
+    if (err?.status === 429 || err?.status === 503 || err?.message === 'KEY_PROOF_UNAVAILABLE' || err?.message === 'BAD_KEY_PROOF') return fail(t('verify.unavailable.error'));
     if (err?.data?.code === 'SESSION_GONE') return fail(t('verify.expired.error'));
     fail(t('verify.failed.error'));
   }

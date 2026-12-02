@@ -16,6 +16,14 @@
 //!   SERVICE_TOKEN_SIGNING_KEY  base64 PKCS#8 Ed25519 private key of THIS service (each service its own), only on
 //!                              the services that call others.
 //!
+//! ATTESTATIONS (the live human check's signed statements, `hmmly-auth` `Attested` tokens)
+//!   ATTESTATION_SIGNING_KEY    base64 PKCS#8 Ed25519 private key, ONLY on the verification service; its key id is
+//!                              always `verification` (the issuer: the library refuses a token whose issuer differs
+//!                              from the key id). One key for this purpose only.
+//!   ATTESTATION_PUBLIC_KEYS    `verification:base64`: its public key. Required on the verification service (start-up
+//!                              self-check); optional on the public server, which shows it to the page so the browser
+//!                              can check that the key it seals the camera frames to really came from that service.
+//!
 //! GATEWAY IDENTITY (who the user is, as the gateway tells the services)
 //!   GATEWAY_ASSERTION_SIGNING_KEY  base64 PKCS#8 Ed25519 private key, ONLY on the gateway: a short-lived signed
 //!                                  assertion (header `x-hmmly-assertion`, valid for ONE service, 30 s).
@@ -43,11 +51,15 @@ pub struct Role {
     pub signs_assertions: bool,
     pub verifies_service_tokens: bool,
     pub verifies_assertions: bool,
+    /// Signs the live human check's attestations (the verification service).
+    pub signs_attestations: bool,
+    /// Shows the attestation public key to the page (the public server); optional there.
+    pub serves_attestation_key: bool,
 }
 
 impl Role {
     const fn backend(audience: &'static str, signs_service_tokens: bool) -> Self {
-        Self { audience, issues_user_tokens: false, signs_service_tokens, signs_assertions: false, verifies_service_tokens: true, verifies_assertions: true }
+        Self { audience, issues_user_tokens: false, signs_service_tokens, signs_assertions: false, verifies_service_tokens: true, verifies_assertions: true, signs_attestations: false, serves_attestation_key: false }
     }
     pub const AUTHORITY: Self = Self { issues_user_tokens: true, ..Self::backend("authority", false) };
     pub const USERS: Self = Self::backend("users", false);
@@ -56,16 +68,16 @@ impl Role {
     pub const MESSAGES: Self = Self::backend("messages", true);
     pub const FAVOURITES: Self = Self::backend("favourites", true);
     /// The live human check: only receives (gateway token + assertion), calls nobody, keeps nothing on disk.
-    pub const VERIFICATION: Self = Self::backend("verification", false);
+    pub const VERIFICATION: Self = Self { signs_attestations: true, ..Self::backend("verification", false) };
     /// The gateway signs service tokens and assertions and only verifies user tokens (cookie token, WebSocket).
     pub const GATEWAY: Self = Self {
         audience: "gateway", issues_user_tokens: false, signs_service_tokens: true, signs_assertions: true,
-        verifies_service_tokens: false, verifies_assertions: false,
+        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: false,
     };
     /// The public server only verifies user tokens (page guards, `/api/session`).
     pub const SERVER: Self = Self {
         audience: "server", issues_user_tokens: false, signs_service_tokens: false, signs_assertions: false,
-        verifies_service_tokens: false, verifies_assertions: false,
+        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: true,
     };
 }
 
@@ -80,6 +92,8 @@ pub struct KeyVars {
     pub assertion_signing: Option<String>,
     pub assertion_kid: Option<String>,
     pub assertion_public: Option<String>,
+    pub attestation_signing: Option<String>,
+    pub attestation_public: Option<String>,
 }
 
 impl KeyVars {
@@ -94,6 +108,8 @@ impl KeyVars {
             assertion_signing: var("GATEWAY_ASSERTION_SIGNING_KEY"),
             assertion_kid: var("GATEWAY_ASSERTION_KEY_ID"),
             assertion_public: var("GATEWAY_ASSERTION_PUBLIC_KEYS"),
+            attestation_signing: var("ATTESTATION_SIGNING_KEY"),
+            attestation_public: var("ATTESTATION_PUBLIC_KEYS"),
         }
     }
 }
@@ -110,6 +126,9 @@ pub struct AuthConfig {
     /// (PKCS#8 private key, key id): only on the gateway.
     pub(crate) assertion_signing_key: Option<(Vec<u8>, String)>,
     pub(crate) assertion_public_keys: Vec<(String, Vec<u8>)>,
+    /// PKCS#8 private key of the attestation issuer (key id `verification`): only on the verification service.
+    pub(crate) attestation_signing_key: Option<Vec<u8>>,
+    pub(crate) attestation_public_keys: Vec<(String, Vec<u8>)>,
 }
 
 impl std::fmt::Debug for AuthConfig {
@@ -123,6 +142,7 @@ impl std::fmt::Debug for AuthConfig {
             .field("service_signing_key", &self.service_signing_key.is_some())
             .field("assertion_signing", &self.assertion_signing_key.as_ref().map(|(_, kid)| kid))
             .field("assertion_public_keys", &self.assertion_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("attestation_signing_key", &self.attestation_signing_key.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -228,7 +248,20 @@ impl AuthConfig {
             None
         };
 
-        Ok(Self { role, user_signing_key, user_public_keys, service_public_keys, service_signing_key, assertion_signing_key, assertion_public_keys })
+        let attestation_signing_key = if role.signs_attestations {
+            let b64 = required(&v.attestation_signing, "ATTESTATION_SIGNING_KEY", "this service signs the live human check's attestations")?;
+            Some(wire::decode(b64).map_err(|_| "ATTESTATION_SIGNING_KEY is not valid base64".to_string())?)
+        } else {
+            forbidden(&v.attestation_signing, "ATTESTATION_SIGNING_KEY", "only the verification service signs attestations")?;
+            None
+        };
+        let attestation_public_keys = match (&v.attestation_public, role.signs_attestations, role.serves_attestation_key) {
+            (Some(raw), true, _) | (Some(raw), _, true) => parse_public_keys(raw, "ATTESTATION_PUBLIC_KEYS")?,
+            (None, true, _) => return Err("ATTESTATION_PUBLIC_KEYS is required (the signer checks its own key at start)".into()),
+            _ => Vec::new(),
+        };
+
+        Ok(Self { role, user_signing_key, user_public_keys, service_public_keys, service_signing_key, assertion_signing_key, assertion_public_keys, attestation_signing_key, attestation_public_keys })
     }
 
     /// The verifier a service uses for assertions: the gateway's public keys, issuer `gateway`, and the service's own
@@ -302,7 +335,7 @@ impl AuthConfig {
     /// Start-up self-check: a token made by the signer must verify with the configured public keys.
     /// Catches a signing key whose public key is missing from the list, or a mismatched pair.
     pub(crate) fn self_check(&self, signer: &Signer<User>, verifier: &Verifier<User>) -> Result<(), String> {
-        let ext = BbnExt { tier: None, account_type: "probe".into(), jti: None };
+        let ext = BbnExt { tier: None, account_type: "probe".into() };
         let claims = Claims::new("probe", "guest", None, std::time::Duration::from_secs(60), ext);
         let token = signer.issue(&claims).map_err(|e| format!("USER_TOKEN_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
         verifier
