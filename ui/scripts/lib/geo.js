@@ -5,6 +5,7 @@
 // Exports: GeoState, initGeo, pushLocation
 // ============================================================
 
+import { guestAllowed } from './app-state.js';
 import { Api } from './api.js';
 import { t } from './i18n.js';
 
@@ -201,6 +202,8 @@ function isVenueAccount() {
 export function initGeo() {
   if (window.__authReady instanceof Promise) {
     window.__authReady.then(async () => {
+      // A closed app has no guests: no location lookup, no third-party IP lookup.
+      if (!window.Auth?.hasSession?.() && !guestAllowed()) { setStatus(t('map.closed.status'), 'off'); return; }
       if (isVenueAccount()) {
         try {
           const me = await Api.getMe();
