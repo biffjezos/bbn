@@ -47,7 +47,7 @@ function getRole() {
   }
 }
 
-function showRateLimitBanner() {
+function showRateLimitBanner(retryAfter) {
   const container = $('notifBanner');
   if (!container) return;
   if (container.querySelector('.bbn-rate-limit-banner')) return;
@@ -58,7 +58,8 @@ function showRateLimitBanner() {
   div.style.cssText = 'border-left:none;border-right:none;border-top:none';
   div.innerHTML =
     '<i class="bi bi-exclamation-triangle-fill flex-shrink-0"></i>' +
-    '<span>' + escHtml(t('app.rate_limit.notice')) + ' ' +
+    '<span>' + (retryAfter ? '<span class="d-block">' + escHtml(t('app.rate_limit.wait', { seconds: retryAfter })) + '</span>' : '') +
+    escHtml(t('app.rate_limit.notice')) + ' ' +
     `<a href="${BASE}/donate/" class="alert-link">${escHtml(t('app.rate_limit_support.text'))}</a></span>` +
     '<button type="button" class="btn-close ms-auto flex-shrink-0"></button>';
 

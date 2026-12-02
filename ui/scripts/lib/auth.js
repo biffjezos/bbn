@@ -164,11 +164,11 @@ export const Auth = (() => {
                 Auth.onGuestReady?.();
             } catch (err) {
                 if (err.status === 429 && !_retry) {
-                    await new Promise(r => setTimeout(r, 2000));
+                    await new Promise(r => setTimeout(r, Math.min(err.retryAfter ?? 2, 10) * 1000));
                     return Auth.initGuest(true);
                 }
                 console.warn('[Auth] Guest token failed', err);
-                if (err.status === 429) Auth.onRateLimited?.();
+                if (err.status === 429) Auth.onRateLimited?.(err.retryAfter);
                 Auth.onGuestExpired?.();
             }
         },

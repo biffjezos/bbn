@@ -360,6 +360,7 @@ notifications.dismiss.aria   = "Bỏ qua"
 
 # ── app ─────────────────────────────────────────────────────────
 app.rate_limit.notice       = "Bạn đã bị giới hạn tốc độ. Hãy giúp bOOmbOOm.NOW! lớn mạnh hơn:"
+app.rate_limit.wait         = "Vui lòng thử lại sau {seconds} giây."
 app.rate_limit_support.text = "Ủng hộ chúng tôi ♥"
 app.nav_login.button        = "Đăng nhập"
 app.nav_signup.button       = "Đăng ký"

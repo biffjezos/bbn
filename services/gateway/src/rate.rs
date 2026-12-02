@@ -25,8 +25,8 @@ pub fn live_lim(max: u32, window: Duration) -> LiveLimiter {
     Arc::new(std::sync::RwLock::new(Arc::new(IpLimiter::new(max, window))))
 }
 
-/// `true` = go ahead, `false` = over the limit.
-pub async fn check_lim(lim: &LiveLimiter, ip: IpAddr) -> bool {
+/// `Ok(())` = go ahead, `Err(seconds)` = over the limit, wait that long.
+pub async fn check_lim(lim: &LiveLimiter, ip: IpAddr) -> Result<(), u64> {
     let current = lim.read().unwrap().clone();
     current.admit(ip).await
 }
@@ -80,16 +80,16 @@ mod tests {
     async fn a_refresh_with_unchanged_settings_keeps_the_counts() {
         let lim = live_lim(2, Duration::from_secs(900));
         let a = ip("203.0.113.1");
-        assert!(check_lim(&lim, a).await && check_lim(&lim, a).await);
-        assert!(!check_lim(&lim, a).await);
+        assert!(check_lim(&lim, a).await.is_ok() && check_lim(&lim, a).await.is_ok());
+        assert!(check_lim(&lim, a).await.is_err());
         // the refresh task runs every minute with the same values: nothing may reset
         for _ in 0..3 {
             assert!(!retune(&lim, 2, Duration::from_secs(900)), "unchanged settings must not replace the limiter");
-            assert!(!check_lim(&lim, a).await, "the count survived the refresh");
+            assert!(check_lim(&lim, a).await.is_err(), "the count survived the refresh");
         }
         // an admin changes the setting: the new limiter starts counting again
         assert!(retune(&lim, 5, Duration::from_secs(900)));
-        assert!(check_lim(&lim, a).await);
+        assert!(check_lim(&lim, a).await.is_ok());
         assert!(retune(&lim, 5, Duration::from_secs(60)), "a changed window counts as a change too");
     }
 

@@ -17,7 +17,7 @@ Review status wording stays everywhere: the crypto code was reviewed by AI agent
 | 6 | HttpOnly `bbn_tok` | moved to step 10 |
 | 7 | No inline styles (`style-src 'self'`, `ui/styles/utilities.css`) | code in PR #130 |
 | 8 | `SELF_PROMOTION_GUARD` on by default, strict parsing, last admin cannot delete the account | code in PR #130 |
-| 9 | `Retry-After` on the gateway's 429 answers | **open, section 3** |
+| 9 | `Retry-After` on the gateway's 429 answers | code in PR #130 |
 | 10 | Cookie-only session (token only in an HttpOnly cookie) | **open, go given 2026-12-02, section 4** |
 
 ## 2. Railway rollout of steps 2-4 (after PR #130 is merged AND deployed; owner said: rollout when steps 1-8 are done)

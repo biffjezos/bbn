@@ -13,8 +13,13 @@ use crate::{guards::VerifyResponse, AppState};
 
 // ── Common responses ──────────────────────────────────────────────────────────
 
-pub fn rate_limited() -> axum::response::Response {
-    (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many requests." }))).into_response()
+/// 429 with the wait in whole seconds, in the `Retry-After` header and in the body (`retryAfter`).
+pub fn rate_limited(wait_secs: u64) -> axum::response::Response {
+    let wait = wait_secs.max(1);
+    let body = json!({ "error": "Too many requests.", "code": "RATE_LIMITED", "retryAfter": wait });
+    let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
+    response.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(wait));
+    response
 }
 
 pub fn bad_gw() -> axum::response::Response {
@@ -313,4 +318,25 @@ pub async fn verified_proxy(
         Err(e) => return e,
     };
     proxy(state, method, url, auth_hdr(headers), body, Some(identity)).await
+}
+
+#[cfg(test)]
+mod tests_rate_limited {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_429_carries_retry_after_in_header_and_body() {
+        let r = rate_limited(7);
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(r.headers().get("retry-after").unwrap(), "7");
+        let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((v["code"].as_str(), v["retryAfter"].as_u64()), (Some("RATE_LIMITED"), Some(7)));
+        assert_eq!(v["error"], "Too many requests.");
+    }
+
+    #[tokio::test]
+    async fn the_wait_is_never_below_one_second() {
+        assert_eq!(rate_limited(0).headers().get("retry-after").unwrap(), "1");
+    }
 }

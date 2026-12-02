@@ -360,6 +360,7 @@ notifications.dismiss.aria   = "ปิดการแจ้งเตือน"
 
 # ── app ─────────────────────────────────────────────────────────
 app.rate_limit.notice       = "คุณใช้งานถี่เกินกำหนด มาช่วยให้ bOOmbOOm.NOW! เติบโตต่อไปกันนะ:"
+app.rate_limit.wait         = "โปรดลองอีกครั้งใน {seconds} วินาที"
 app.rate_limit_support.text = "สนับสนุนเรา ♥"
 app.nav_login.button        = "เข้าสู่ระบบ"
 app.nav_signup.button       = "สมัครสมาชิก"

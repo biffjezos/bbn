@@ -9,6 +9,12 @@ import { passwordNew } from './password-normalize.js';
 const DEBUG = true;
 const API_BASE = '/api';
 
+// Seconds to wait from a Retry-After header (whole seconds), kept within 1..120; null when absent or not a number.
+export function retryAfterSeconds(header) {
+    const n = Number.parseInt(header ?? '', 10);
+    return Number.isFinite(n) ? Math.min(120, Math.max(1, n)) : null;
+}
+
 async function apiFetch(path, options = {}, _retries = 1) {
     const token = window.Auth?.getToken?.();
     const headers = {
@@ -45,6 +51,7 @@ async function apiFetch(path, options = {}, _retries = 1) {
         const err = new Error(apiErrorMessage(data, `HTTP ${res.status}`));
         err.status = res.status;
         err.data = data;
+        if (res.status === 429) err.retryAfter = retryAfterSeconds(res.headers.get('Retry-After'));
         if (res.status === 403 && data.required) {
             document.dispatchEvent(new CustomEvent('bbn:tier-gate', { detail: data }));
         }

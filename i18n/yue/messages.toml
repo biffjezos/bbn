@@ -361,6 +361,7 @@ notifications.dismiss.aria   = "關閉通知"
 
 # ── app ─────────────────────────────────────────────────────────
 app.rate_limit.notice       = "你嘅操作太頻密，暫時受限。幫手等 bOOmbOOm.NOW! 繼續成長："
+app.rate_limit.wait         = "請喺 {seconds} 秒後再試。"
 app.rate_limit_support.text = "支持我哋 ♥"
 app.nav_login.button        = "登入"
 app.nav_signup.button       = "註冊"

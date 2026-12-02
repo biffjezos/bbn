@@ -33,7 +33,7 @@ mod config;
 mod limiter;
 mod opaque;
 pub use config::{AuthConfig, TokenDecoder};
-pub use limiter::IpLimiter;
+pub use limiter::{IpLimiter, STORE_FAILURE_WAIT_SECS};
 pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_b64};
 
 // ── Claims ────────────────────────────────────────────────────────────────────

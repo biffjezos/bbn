@@ -9,6 +9,7 @@ Not part of CI: they need Chromium (`require('playwright')` works in the Claude 
 | `pins_test.js` | `key-pins.js`: first/same/changed/invalid keys, verified pins, fingerprint, `KEY_FINGERPRINT` meta switch | nothing |
 | `pins_wiring_test.js` | `messages.js` goes through the pin check (fetch stubbed) | nothing |
 | `geo_fallback_test.js` | IP location fallback only when the admin setting allows it | nothing |
+| `retry_after_test.js` | `Retry-After` on 429: parsing, guest retry wait (3 s, default 2 s, max 10 s) | nothing |
 | `keys030_test.js` | hmmly-keys v0.3.0 vectors W1/W7, re-wrap flags, timing | a clone of hmmly-keys: `HMMLY_KEYS_DESIGN_B1=<clone>/docs/design-b1.md` |
 | `reg_key_test.js` | `register_finish_with_key` export key equals the login export key | `HARNESS=<path of the built bbn-auth example opaque_harness>` |
 | `style_shots.js` | screenshots of every page and modal (before/after comparison) and `style-src` violations; `OUT=dir node style_shots.js` | the local server (below) |

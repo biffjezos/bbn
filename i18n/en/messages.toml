@@ -360,6 +360,7 @@ notifications.dismiss.aria   = "Dismiss"
 
 # ── app ─────────────────────────────────────────────────────────
 app.rate_limit.notice       = "You've been rate-limited. Help keep bOOmbOOm.NOW! growing:"
+app.rate_limit.wait         = "Please try again in {seconds} s."
 app.rate_limit_support.text = "Support us ♥"
 app.nav_login.button        = "Log In"
 app.nav_signup.button       = "Sign Up"

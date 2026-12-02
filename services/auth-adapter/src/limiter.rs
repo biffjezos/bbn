@@ -13,6 +13,10 @@ use hmmly_auth_core::{Decision, Limit, Limits, MemoryAttempts, Throttle, Trusted
 /// Live keys the counter store holds at most; at the cap new clients are refused (see [`IpLimiter::admit`]).
 const DEFAULT_CAPACITY: usize = 100_000;
 
+/// Wait announced when a request is refused because the counter store is full or failing (there is no real window
+/// to report then).
+pub const STORE_FAILURE_WAIT_SECS: u64 = 5;
+
 pub struct IpLimiter {
     throttle: Throttle<MemoryAttempts>,
     max: u32,
@@ -38,16 +42,19 @@ impl IpLimiter {
         self.window
     }
 
-    /// Count one request from `ip`: `true` = go ahead, `false` = over the limit. It also answers `false` when the
-    /// counter store is full or fails: the limiter fails closed, because letting everything through would switch
-    /// the limit off exactly when somebody is flooding it.
-    pub async fn admit(&self, ip: IpAddr) -> bool {
+    /// Count one request from `ip`: `Ok(())` = go ahead, `Err(seconds)` = over the limit, try again in that many
+    /// whole seconds (at least 1). It also refuses, with [`STORE_FAILURE_WAIT_SECS`], when the counter store is full
+    /// or fails: the limiter fails closed, because letting everything through would switch the limit off exactly
+    /// when somebody is flooding it.
+    pub async fn admit(&self, ip: IpAddr) -> Result<(), u64> {
         match self.throttle.admit(ip).await {
-            Ok(Decision::Allowed) => true,
-            Ok(Decision::Limited { .. }) => false,
+            Ok(Decision::Allowed) => Ok(()),
+            Ok(Decision::Limited { retry_after }) => {
+                Err((retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0)).max(1))
+            }
             Err(e) => {
                 eprintln!("[limiter] counter store: {e}");
-                false
+                Err(STORE_FAILURE_WAIT_SECS)
             }
         }
     }
