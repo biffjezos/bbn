@@ -19,6 +19,7 @@ function getJwtRole() { return Auth.getRole() || 'user'; }
 const ROLE_BADGE = {
   admin:         { cls: 'bg-danger', icon: 'bi-shield-lock-fill', label: () => t('profile.role_admin.label') },
   venue_manager: { cls: 'bg-info',   icon: 'bi-house-fill',       label: () => t('profile.role_venue_manager.label') },
+  'api-user':    { cls: 'bg-secondary', icon: 'bi-terminal-fill', label: () => t('profile.role_api_user.label') },
 };
 
 function roleBadgesHtml(roles) {

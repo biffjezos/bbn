@@ -530,7 +530,7 @@ async fn get_profile(
     };
 
     // Block check — registered viewers only (guests cannot block or be blocked)
-    if matches!(claims.role.as_str(), "user" | "venue_manager") {
+    if matches!(claims.role.as_str(), "user" | "venue_manager" | "api-user") {
         let viewer_id = &claims.sub;
         let target_id = &user_id;
         let block = match state.db.collection::<Document>("blocks")
@@ -1155,8 +1155,8 @@ async fn admin_patch_role(
     };
 
     let role = match body.role.as_deref() {
-        Some("user") | Some("admin") | Some("venue_manager") => body.role.unwrap(),
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', or 'venue_manager'." }))).into_response(),
+        Some("user") | Some("admin") | Some("venue_manager") | Some("api-user") => body.role.unwrap(),
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
     };
 
     let result = match state.db.collection::<TvDoc>("users")
@@ -1249,8 +1249,8 @@ async fn admin_patch_user(
     }
     if let Some(ref role) = body.role {
         match role.as_str() {
-            "user" | "admin" | "venue_manager" => { set_doc.insert("role", role.as_str()); }
-            _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', or 'venue_manager'." }))).into_response(),
+            "user" | "admin" | "venue_manager" | "api-user" => { set_doc.insert("role", role.as_str()); }
+            _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
         }
     }
     if set_doc.is_empty() {

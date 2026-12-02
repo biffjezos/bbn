@@ -39,7 +39,7 @@ pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_
 // ── Claims ────────────────────────────────────────────────────────────────────
 
 /// Roles that belong to a registered account (and are therefore revocable via `tokenVersion`).
-pub const REGISTERED_ROLES: [&str; 3] = ["user", "admin", "venue_manager"];
+pub const REGISTERED_ROLES: [&str; 4] = ["user", "admin", "venue_manager", "api-user"];
 
 fn is_registered_role(role: &str) -> bool {
     REGISTERED_ROLES.contains(&role)
@@ -72,7 +72,7 @@ fn new_jti() -> String {
 #[derive(Debug, Clone)]
 pub struct UserClaims {
     pub sub: String,
-    /// `"user" | "admin" | "venue_manager" | "guest"`
+    /// `"user" | "admin" | "venue_manager" | "api-user" | "guest"`
     pub role: String,
     pub tier: Option<String>,
     /// Token version.
