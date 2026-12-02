@@ -42,6 +42,23 @@ function getRole() {
   return Auth.getRole();
 }
 
+// The state of the app (authority gate): "setup" shows the admin-code field in the register form; "setup", "closed" and
+// "lockdown" show a notice. Bootstrap classes only.
+async function applyAppStatus() {
+  let mode = 'open';
+  try { mode = (await Api.authStatus())?.mode || 'open'; } catch { return; }
+  document.getElementById('regAdminCodeGroup')?.classList.toggle('d-none', mode !== 'setup');
+  const container = $('notifBanner');
+  if (!container) return;
+  container.querySelector('.bbn-app-closed-banner')?.remove();
+  if (mode === 'open') return;
+  const div = document.createElement('div');
+  div.className = 'alert alert-warning mb-0 rounded-0 text-center bbn-app-closed-banner';
+  div.setAttribute('role', 'alert');
+  div.textContent = mode === 'setup' ? t('app.setup_pending.notice') : t('app.closed.notice');
+  container.appendChild(div);
+}
+
 function showRateLimitBanner(retryAfter) {
   const container = $('notifBanner');
   if (!container) return;
@@ -203,18 +220,21 @@ function wireAuthForms() {
       const password = document.getElementById('regPassword').value;
       const age      = document.getElementById('regAge').value;
       const sex      = document.getElementById('regSex').value;
+      const adminSetupCode = document.getElementById('regAdminCode')?.value.trim() || '';
       const errorEl  = document.getElementById('registerError');
       const btn      = document.getElementById('regSubmitBtn');
       errorEl.classList.add('d-none');
       btn.disabled = true;
       try {
-        await Auth.register({ email, nickname, password, age, sex });
+        await Auth.register({ email, nickname, password, age, sex, adminSetupCode });
         bootstrap.Modal.getInstance(document.getElementById('registerModal'))?.hide();
       } catch (err) {
         errorEl.textContent = err.message || t('app.register_failed.error');
         errorEl.classList.remove('d-none');
       } finally {
         document.getElementById('regPassword').value = '';
+        const codeEl = document.getElementById('regAdminCode');
+        if (codeEl) codeEl.value = '';
         btn.disabled = false;
       }
     });
@@ -302,6 +322,8 @@ async function initApp() {
   // Wire login/register forms immediately — must not wait for auth,
   // as guests use these forms before auth completes
   wireAuthForms();
+  applyAppStatus();
+  document.addEventListener('bbn:app-closed', applyAppStatus);
 
   // Set __authReady BEFORE initGeo — geo.js checks instanceof Promise
   window.__authReady = Auth.init();

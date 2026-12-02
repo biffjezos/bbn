@@ -10,6 +10,7 @@ Not part of CI: they need Chromium (`require('playwright')` works in the Claude 
 | `pins_wiring_test.js` | `messages.js` goes through the pin check (fetch stubbed) | nothing |
 | `geo_fallback_test.js` | IP location fallback only when the admin setting allows it | nothing |
 | `retry_after_test.js` | `Retry-After` on 429: parsing, guest retry wait (3 s, default 2 s, max 10 s) | nothing |
+| `app_gate_test.js` | the four app states in the browser: admin-code field, closed notice, forced logout on APP_CLOSED | `cargo build -p server` |
 | `profile_test.js` | own and other users' profile pages render, spinner centred on laptop and phone | `cargo build -p server` |
 | `meet_test.js` | tracked people (compass) stored per account, survive logout/login, never shown to another account | nothing |
 | `cookie_session_test.js` | Step 10: token only in an HttpOnly cookie, `/api/session`, CSRF refusals, logout (real server binary + stub gateway) | `cargo build -p server` |

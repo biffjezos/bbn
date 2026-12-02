@@ -14,10 +14,12 @@
 // Optional:
 //   PORT                       — listen port (default 8080)
 //   DB_NAME                    — MongoDB database (default "boomboom")
-//   ADMIN_BOOTSTRAP_USER_ID    — ObjectId; promotes that user to admin on startup
+//   ADMIN_SETUP_CODE           — (>= 16 characters) opens first-admin registration while no admin exists; with an
+//                                admin it CLOSES the app for everybody but the admin until it is removed (gate.rs)
 // ============================================================
 
 mod auth;
+mod gate;
 mod tiers;
 mod verify;
 
@@ -35,7 +37,6 @@ use axum::{
     Router,
 };
 use bbn_auth::{AuthContext, BbnOpaque};
-use common::mongo::safe_object_id;
 use mongodb::{bson::doc, options::IndexOptions, Client, Database, IndexModel};
 use serde_json::json;
 use tokio::sync::RwLock as TokioRwLock;
@@ -50,7 +51,7 @@ struct Config {
     db_name:                 String,
     email_pepper:            String,
     opaque_setup_b64:        String,
-    admin_bootstrap_user_id: Option<String>,
+    setup_code:              Option<gate::SetupCode>,
 }
 
 impl Config {
@@ -77,7 +78,7 @@ impl Config {
             db_name:                 env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
             email_pepper:            env::var("EMAIL_PEPPER").unwrap(),
             opaque_setup_b64,
-            admin_bootstrap_user_id: env::var("ADMIN_BOOTSTRAP_USER_ID").ok(),
+            setup_code:              gate::SetupCode::parse(env::var("ADMIN_SETUP_CODE").ok().as_deref())?,
         })
     }
 }
@@ -93,6 +94,8 @@ pub struct AppState {
     pub user_jwt_ttl_secs: Arc<RwLock<u64>>,
     pub tiers_cache:       Arc<TokioRwLock<Option<TiersCache>>>,
     pub features_cache:    Arc<TokioRwLock<Option<FeaturesCache>>>,
+    /// Who may use the app (admin exists? setup code set?), see gate.rs.
+    pub gate:              Arc<gate::Gate>,
 }
 
 impl FromRef<AppState> for AuthContext {
@@ -113,25 +116,6 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
 
 async fn not_found() -> impl IntoResponse {
     (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found." })))
-}
-
-// ── Admin bootstrap ───────────────────────────────────────────────────────────
-
-async fn bootstrap_admin(db: &Database, user_id_str: &str) {
-    let Some(oid) = safe_object_id(user_id_str) else {
-        eprintln!("[authority] ADMIN_BOOTSTRAP_USER_ID is not a valid ObjectId — skipping.");
-        return;
-    };
-    let already = db.collection::<mongodb::bson::Document>("users")
-        .find_one(doc! { "role": "admin" }).await.unwrap_or(None).is_some();
-    if already { println!("[authority] Bootstrap: admin already exists — skipped."); return; }
-    match db.collection::<mongodb::bson::Document>("users")
-        .update_one(doc! { "_id": oid }, doc! { "$set": { "role": "admin" }, "$inc": { "tokenVersion": 1_i32 } }).await
-    {
-        Ok(r) if r.matched_count == 1 => println!("[authority] Bootstrap: admin promoted. User must re-login. Remove ADMIN_BOOTSTRAP_USER_ID."),
-        Ok(_)  => eprintln!("[authority] Bootstrap: target user not found."),
-        Err(e) => eprintln!("[authority] Bootstrap failed: {e}"),
-    }
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -185,10 +169,6 @@ async fn main() {
         }
     }
 
-    if let Some(ref uid) = cfg.admin_bootstrap_user_id {
-        bootstrap_admin(&db, uid).await;
-    }
-
     tiers::seed_tiers(&db).await;
 
     // Load initial JWT TTL
@@ -205,6 +185,7 @@ async fn main() {
         user_jwt_ttl_secs,
         tiers_cache:       Arc::new(TokioRwLock::new(None)),
         features_cache:    Arc::new(TokioRwLock::new(None)),
+        gate:              Arc::new(gate::Gate::new(cfg.setup_code)),
     };
 
     // The deny list of logged-out tokens expires by itself (TTL index).

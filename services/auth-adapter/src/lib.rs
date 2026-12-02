@@ -82,6 +82,8 @@ pub struct UserClaims {
     pub jti: Option<String>,
     /// Expiry, seconds since the epoch.
     pub exp: u64,
+    /// Issued at, seconds since the epoch.
+    pub iat: u64,
 }
 
 impl From<Claims<BbnExt>> for UserClaims {
@@ -94,6 +96,7 @@ impl From<Claims<BbnExt>> for UserClaims {
             account_type: c.ext.account_type,
             jti: c.ext.jti,
             exp: c.exp,
+            iat: c.iat,
         }
     }
 }

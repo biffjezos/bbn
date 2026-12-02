@@ -41,6 +41,15 @@ pub struct VerifyResponse {
 
 // ── authority_guard ───────────────────────────────────────────────────────────
 
+/// Is this token acceptable right now (signature, expiry, account version, revocation, and whether the app is open
+/// for it)? Used when a WebSocket connects: the socket's own decode only checks the signature.
+pub async fn token_is_valid(state: &AppState, token: &str) -> bool {
+    let mut h = HeaderMap::new();
+    let Ok(v) = format!("Bearer {token}").parse() else { return false };
+    h.insert(axum::http::header::AUTHORIZATION, v);
+    authority_guard(state, &h, None).await.is_ok()
+}
+
 /// Call authority-service to verify the Bearer token and optionally enforce a
 /// feature requirement. Returns the full verified identity on success.
 pub async fn authority_guard(
