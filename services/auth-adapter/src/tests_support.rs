@@ -69,7 +69,7 @@ impl Keys {
             assertion_public: (role.verifies_assertions || role.signs_assertions).then(|| format!("gw1:{}", self.gateway_assertion.public)),
             assertion_signing: role.signs_assertions.then(|| wire::encode(&self.gateway_assertion.private)),
             attestation_signing: role.signs_attestations.then(|| wire::encode(&self.attestation.private)),
-            attestation_public: (role.signs_attestations || role.serves_attestation_key).then(|| format!("verification:{}", self.attestation.public)),
+            attestation_public: (role.signs_attestations || role.serves_attestation_key || role.consumes_attestations).then(|| format!("verification:{}", self.attestation.public)),
             ..KeyVars::default()
         }
     }

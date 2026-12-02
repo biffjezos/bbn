@@ -265,6 +265,7 @@ async fn main() {
         .route("/api/auth/logout",           post(auth_logout))
         .route("/api/auth/session",          get(auth_session))
         .route("/api/auth/status",           get(auth_status))
+        .route("/api/auth/verification",     post(auth_verification))
         // Users
         .route("/api/users/me",                 get(users_get_me).put(users_put_me).delete(users_delete_me))
         .route("/api/users/me/preferences",     get(users_get_preferences).put(users_put_preferences))

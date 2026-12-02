@@ -255,6 +255,11 @@ pub async fn tiers_msg_radius(State(s): State<AppState>, headers: HeaderMap, Nam
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
     proxy(&s, Method::GET, format!("{}/tiers/radius/message/{}", s.authority_url, tier), auth_hdr(&headers), None, None).await
 }
+/// A registered account presents the live human check's pass; the authority accepts it once and marks the account.
+pub async fn auth_verification(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_verify, real_ip(&headers)).await { return rate_limited(wait); }
+    verified_proxy(&s, &headers, Method::POST, format!("{}/auth/verification", s.authority_url), Some(body), None).await
+}
 pub async fn config_client(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
     proxy(&s, Method::GET, format!("{}/config/client", s.user_url), String::new(), None, None).await

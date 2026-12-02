@@ -9,7 +9,12 @@
 
 use std::time::Duration;
 
-use hmmly_auth_core::{Attestation, AttestationSigner, AttestationVerifier};
+use hmmly_auth_core::{consume_attestation, Attestation, AttestationSigner, AttestationVerifier, UsedTokens};
+use mongodb::{
+    bson::{doc, DateTime, Document},
+    error::{ErrorKind, WriteFailure},
+    Database,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -111,4 +116,100 @@ pub fn public_keys_for_page(cfg: &AuthConfig) -> Option<String> {
 /// For the public server: the validated public keys as text, or `None` if they are not configured.
 pub fn page_keys_from_env() -> Result<Option<String>, String> {
     Ok(public_keys_for_page(&AuthConfig::from_env(Role::SERVER)?))
+}
+
+// ── The authority accepts a pass once ─────────────────────────────────────────
+
+/// What a consumed pass tells the authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassClaims {
+    pub session_id: String,
+    pub challenge: String,
+    /// SHA-256 (hex) of the headshot frame the check saw.
+    pub headshot_sha256: Option<String>,
+}
+
+const USED_COLLECTION: &str = "used_attestations";
+
+/// Which passes were already used: ONE document per token id, so the unique `_id` makes "first use" a single atomic
+/// insert (two parallel requests cannot both succeed). A document is kept until its pass has expired plus a minute
+/// (TTL index), which is as long as the pass could be presented at all.
+pub struct MongoUsed {
+    db: Database,
+}
+
+fn is_duplicate_key(e: &mongodb::error::Error) -> bool {
+    matches!(&*e.kind, ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
+}
+
+impl UsedTokens for MongoUsed {
+    async fn first_use(&self, jti: &str, expires_at: u64) -> Result<bool, AuthError> {
+        let keep_until = i64::try_from(expires_at.saturating_add(60)).unwrap_or(i64::MAX / 1000).saturating_mul(1000);
+        let used = doc! { "_id": jti, "expiresAt": DateTime::from_millis(keep_until) };
+        match self.db.collection::<Document>(USED_COLLECTION).insert_one(used).await {
+            Ok(_) => Ok(true),
+            Err(e) if is_duplicate_key(&e) => Ok(false),
+            // Any other failure is an error, never an acceptance.
+            Err(e) => Err(AuthError::internal(e)),
+        }
+    }
+}
+
+/// The authority's side: public keys only, its own audience, a lifetime ceiling, and the one-use store.
+pub struct AttestationConsumer<U = MongoUsed> {
+    verifier: AttestationVerifier,
+    used: U,
+}
+
+impl AttestationConsumer<MongoUsed> {
+    /// `None` when `ATTESTATION_PUBLIC_KEYS` is not configured: the authority still starts and the feature answers
+    /// "not configured" instead of accepting anything.
+    pub fn from_env(role: Role, db: Database) -> Result<Option<Self>, String> {
+        Self::from_config(&AuthConfig::from_env(role)?, db)
+    }
+
+    pub(crate) fn from_config(cfg: &AuthConfig, db: Database) -> Result<Option<Self>, String> {
+        if !cfg.role.consumes_attestations {
+            return Err(format!("the {} service does not accept attestations", cfg.role.audience));
+        }
+        Ok(Self::verifier_from(cfg)?.map(|verifier| Self { verifier, used: MongoUsed { db } }))
+    }
+
+    /// Creates the TTL index that removes used ids after their pass has expired (call once at start).
+    pub async fn ensure_index(&self) -> Result<(), String> {
+        use mongodb::{options::IndexOptions, IndexModel};
+        let opts = IndexOptions::builder().expire_after(Duration::from_secs(0)).build();
+        self.used
+            .db
+            .collection::<Document>(USED_COLLECTION)
+            .create_index(IndexModel::builder().keys(doc! { "expiresAt": 1 }).options(opts).build())
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("{USED_COLLECTION} index: {e}"))
+    }
+}
+
+impl<U: UsedTokens> AttestationConsumer<U> {
+    fn verifier_from(cfg: &AuthConfig) -> Result<Option<AttestationVerifier>, String> {
+        if cfg.attestation_public_keys.is_empty() {
+            return Ok(None);
+        }
+        let mut v = AttestationVerifier::new();
+        for (kid, key) in &cfg.attestation_public_keys {
+            v = v.with_ed25519(kid, key).map_err(|e| format!("ATTESTATION_PUBLIC_KEYS: {e}"))?;
+        }
+        Ok(Some(v.expect_audience(AUDIENCE_AUTHORITY).max_ttl(PASS_TTL)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_store(cfg: &AuthConfig, used: U) -> Result<Option<Self>, String> {
+        Ok(Self::verifier_from(cfg)?.map(|verifier| Self { verifier, used }))
+    }
+
+    /// Verify a pass and accept it ONCE. A token that does not verify is not recorded (a refused attempt does not burn
+    /// a good pass); a good one is burned even if the caller's later steps fail; a store failure is an error.
+    pub async fn consume_pass(&self, token: &str) -> Result<PassClaims, AuthError> {
+        let a = consume_attestation::<PassExt>(&self.verifier, &self.used, token).await?;
+        Ok(PassClaims { session_id: a.sub, challenge: a.ext.challenge, headshot_sha256: a.ext.hs })
+    }
 }

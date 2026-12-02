@@ -55,13 +55,15 @@ pub struct Role {
     pub signs_attestations: bool,
     /// Shows the attestation public key to the page (the public server); optional there.
     pub serves_attestation_key: bool,
+    /// Accepts a pass once and marks the account verified (the authority); the key is optional there.
+    pub consumes_attestations: bool,
 }
 
 impl Role {
     const fn backend(audience: &'static str, signs_service_tokens: bool) -> Self {
-        Self { audience, issues_user_tokens: false, signs_service_tokens, signs_assertions: false, verifies_service_tokens: true, verifies_assertions: true, signs_attestations: false, serves_attestation_key: false }
+        Self { audience, issues_user_tokens: false, signs_service_tokens, signs_assertions: false, verifies_service_tokens: true, verifies_assertions: true, signs_attestations: false, serves_attestation_key: false, consumes_attestations: false }
     }
-    pub const AUTHORITY: Self = Self { issues_user_tokens: true, ..Self::backend("authority", false) };
+    pub const AUTHORITY: Self = Self { issues_user_tokens: true, consumes_attestations: true, ..Self::backend("authority", false) };
     pub const USERS: Self = Self::backend("users", false);
     pub const BLOCKS: Self = Self::backend("blocks", false);
     pub const LOCATION: Self = Self::backend("location", true);
@@ -72,12 +74,12 @@ impl Role {
     /// The gateway signs service tokens and assertions and only verifies user tokens (cookie token, WebSocket).
     pub const GATEWAY: Self = Self {
         audience: "gateway", issues_user_tokens: false, signs_service_tokens: true, signs_assertions: true,
-        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: false,
+        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: false, consumes_attestations: false,
     };
     /// The public server only verifies user tokens (page guards, `/api/session`).
     pub const SERVER: Self = Self {
         audience: "server", issues_user_tokens: false, signs_service_tokens: false, signs_assertions: false,
-        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: true,
+        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: true, consumes_attestations: false,
     };
 }
 
@@ -255,9 +257,12 @@ impl AuthConfig {
             forbidden(&v.attestation_signing, "ATTESTATION_SIGNING_KEY", "only the verification service signs attestations")?;
             None
         };
-        let attestation_public_keys = match (&v.attestation_public, role.signs_attestations, role.serves_attestation_key) {
-            (Some(raw), true, _) | (Some(raw), _, true) => parse_public_keys(raw, "ATTESTATION_PUBLIC_KEYS")?,
-            (None, true, _) => return Err("ATTESTATION_PUBLIC_KEYS is required (the signer checks its own key at start)".into()),
+        // Who uses the public key: the signer (required: start-up self-check), the public server (shows it to the page) and
+        // the authority (accepts passes); the last two start without it and then simply cannot offer the feature.
+        let uses_public = role.signs_attestations || role.serves_attestation_key || role.consumes_attestations;
+        let attestation_public_keys = match (&v.attestation_public, uses_public, role.signs_attestations) {
+            (Some(raw), true, _) => parse_public_keys(raw, "ATTESTATION_PUBLIC_KEYS")?,
+            (None, true, true) => return Err("ATTESTATION_PUBLIC_KEYS is required (the signer checks its own key at start)".into()),
             _ => Vec::new(),
         };
 

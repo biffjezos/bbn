@@ -36,6 +36,16 @@ Service identity: `bbn_auth::Role::VERIFICATION` (a SERVICE role; `FromGateway` 
 its assertion made for this service; no database access through the auth layer). Rate limit: `verify_rate_*` admin
 settings (per IP, a check is two requests).
 
+### Mode and verification after registration
+Admin setting `verification_mode` (group security, default 1): **0** off (nobody is asked), **1** required to register,
+**2** after registration (registering needs no check; the user clicks the avatar on their own profile page and gets
+the same pop-up). The page reads it as `verificationMode` (`off` / `required` / `later`) from `GET /api/config/client`;
+anything unreadable counts as `required`. A pass obtained after registration goes to `POST /api/auth/verification`
+(gateway -> authority, registered accounts only): the authority accepts it ONCE (`used_attestations`, one document per
+`jti`, unique `_id`, TTL index) and sets `users.verifiedAt`; the page only ever sees `verified: true/false` (own
+account and public profiles). The headshot is stored the same way as at registration (only while the account is unlocked).
+A pass proves a live person was present, not that the account's owner passed it: it cannot be made without a live capture.
+
 ### Known limits (say them in the privacy text)
 - The service must see the frames to check them: "only the verifier process sees the footage, in memory, never
   stored", not "nobody can see it". A malicious operator or a compromised service process can.

@@ -5,7 +5,7 @@
 #
 # Needs the Railway CLI (logged in, project linked) and a Rust toolchain; the verification service must exist.
 #   ATTESTATION_SIGNING_KEY  (secret)  only on the `verification` service
-#   ATTESTATION_PUBLIC_KEYS  (public)  on `verification` (start-up self-check) and on `server` (the page pins it)
+#   ATTESTATION_PUBLIC_KEYS  (public)  on `verification` (start-up self-check), on `server` (the page pins it) and on `authority` (accepts a pass once)
 # It never touches another key (unlike generate-railway-keys.sh, which replaces all of them and signs everybody out).
 # The private key stays in a private temporary directory, is never printed and is deleted at the end. It refuses to
 # run when the verification service already has a signing key: a new key invalidates the passes it already issued
@@ -61,5 +61,6 @@ set_var() { # NAME service [file] [value]
 
 set_var ATTESTATION_PUBLIC_KEYS verification "" "$PUB"
 set_var ATTESTATION_PUBLIC_KEYS server "" "$PUB"
+set_var ATTESTATION_PUBLIC_KEYS authority "" "$PUB"
 set_var ATTESTATION_SIGNING_KEY verification "$DIR/verification.private.b64"
 [ "$DRY" = 1 ] && echo "Dry run: nothing was set." || echo "Done. Deploy the verification service and the server to pick the variables up."

@@ -21,6 +21,7 @@
 mod auth;
 mod gate;
 mod tiers;
+mod verification;
 mod verify;
 
 use std::{
@@ -96,6 +97,8 @@ pub struct AppState {
     pub features_cache:    Arc<TokioRwLock<Option<FeaturesCache>>>,
     /// Who may use the app (admin exists? setup code set?), see gate.rs.
     pub gate:              Arc<gate::Gate>,
+    /// Accepts the live human check's pass once (see verification.rs); `None` without ATTESTATION_PUBLIC_KEYS.
+    pub attestations:      Option<Arc<bbn_auth::AttestationConsumer>>,
 }
 
 impl FromRef<AppState> for AuthContext {
@@ -177,6 +180,17 @@ async fn main() {
         .and_then(|d| d.get_i64("value").ok()).unwrap_or(86_400) as u64;
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
 
+    // The live human check's pass is accepted once; without ATTESTATION_PUBLIC_KEYS the feature is off, the authority starts.
+    let attestations = bbn_auth::AttestationConsumer::from_env(bbn_auth::Role::AUTHORITY, db.clone())
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); })
+        .map(Arc::new);
+    if let Some(a) = &attestations {
+        if let Err(e) = a.ensure_index().await {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        }
+    }
+
     let state = AppState {
         auth:              AuthContext::configure(bbn_auth::Role::AUTHORITY, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
@@ -186,6 +200,7 @@ async fn main() {
         tiers_cache:       Arc::new(TokioRwLock::new(None)),
         features_cache:    Arc::new(TokioRwLock::new(None)),
         gate:              Arc::new(gate::Gate::new(cfg.setup_code)),
+        attestations,
     };
 
     // The deny list of logged-out tokens expires by itself (TTL index).
@@ -215,6 +230,7 @@ async fn main() {
         .merge(auth::router())
         .merge(tiers::router())
         .merge(verify::router())
+        .merge(verification::router())
         .fallback(not_found)
         .with_state(state);
 

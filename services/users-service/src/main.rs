@@ -108,6 +108,9 @@ struct ProfileDoc {
     address:               Option<String>,
     #[serde(rename = "canReceiveMessages")]
     can_receive_messages:  Option<bool>,
+    /// When the account passed the live human check (set by the authority); the page only learns the yes/no.
+    #[serde(rename = "verifiedAt")]
+    verified_at:           Option<mongodb::bson::DateTime>,
 }
 
 #[derive(Deserialize)]
@@ -209,14 +212,27 @@ async fn get_me(
     match user {
         None    => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
         Some(d) => {
-            let v: serde_json::Value = mongodb::bson::to_document(&d)
-                .ok()
-                .and_then(|doc| serde_json::to_value(&doc).ok())
-                .unwrap_or(serde_json::Value::Null);
-            Json(v).into_response()
+            Json(me_view(&d)).into_response()
         }
     }
 }
+
+/// The own account as the page gets it: the whole document, except that the live human check shows as a yes/no
+/// (`verified`), never when it happened or by which challenge.
+fn me_view(d: &Document) -> serde_json::Value {
+    let verified = d.contains_key("verifiedAt");
+    let mut v: serde_json::Value = mongodb::bson::to_document(d)
+        .ok()
+        .and_then(|doc| serde_json::to_value(&doc).ok())
+        .unwrap_or(serde_json::Value::Null);
+    if let Some(o) = v.as_object_mut() {
+        o.remove("verifiedAt");
+        o.remove("verifiedChallenge");
+        o.insert("verified".into(), json!(verified));
+    }
+    v
+}
+
 
 // ── PUT /users/me ─────────────────────────────────────────────────────────────
 
@@ -555,7 +571,7 @@ async fn get_profile(
             // Viewer blocked the target — return profile with flag
             let user = match state.db.collection::<ProfileDoc>("users")
                 .find_one(doc! { "_id": oid })
-                .projection(doc! { "nickname": 1, "age": 1, "sex": 1, "publicKey": 1, "accountType": 1, "managerId": 1, "venueName": 1, "description": 1, "openingHours": 1, "locationType": 1, "address": 1, "canReceiveMessages": 1, "_id": 0 })
+                .projection(doc! { "nickname": 1, "age": 1, "sex": 1, "publicKey": 1, "accountType": 1, "managerId": 1, "venueName": 1, "description": 1, "openingHours": 1, "locationType": 1, "address": 1, "canReceiveMessages": 1, "verifiedAt": 1, "_id": 0 })
                 .await
             {
                 Ok(Some(u)) => u,
@@ -575,6 +591,7 @@ async fn get_profile(
                 "locationType":        user.location_type.as_deref(),
                 "address":             user.address.as_deref(),
                 "canReceiveMessages":  user.can_receive_messages.unwrap_or(true),
+                "verified":            user.verified_at.is_some(),
                 "blockedByViewer":     true,
             })).into_response();
         }
@@ -582,7 +599,7 @@ async fn get_profile(
 
     let user = match state.db.collection::<ProfileDoc>("users")
         .find_one(doc! { "_id": oid })
-        .projection(doc! { "nickname": 1, "age": 1, "sex": 1, "publicKey": 1, "accountType": 1, "managerId": 1, "venueName": 1, "description": 1, "openingHours": 1, "locationType": 1, "address": 1, "canReceiveMessages": 1, "_id": 0 })
+        .projection(doc! { "nickname": 1, "age": 1, "sex": 1, "publicKey": 1, "accountType": 1, "managerId": 1, "venueName": 1, "description": 1, "openingHours": 1, "locationType": 1, "address": 1, "canReceiveMessages": 1, "verifiedAt": 1, "_id": 0 })
         .await
     {
         Ok(Some(u)) => u,
@@ -603,6 +620,7 @@ async fn get_profile(
         "locationType":       user.location_type.as_deref(),
         "address":            user.address.as_deref(),
         "canReceiveMessages": user.can_receive_messages.unwrap_or(true),
+        "verified":           user.verified_at.is_some(),
     })).into_response()
 }
 
@@ -923,6 +941,7 @@ async fn seed_default_settings(db: &Database) {
         ("http_body_limit_bytes",      65536,    "requests",    "HTTP body limit (bytes)",          "Maximum allowed request body size at the gateway. Requires restart.", true),
         ("lock_inactivity_secs",       900,      "security",    "Auto-lock: inactivity (s)",        "Seconds without any activity before the encryption key is locked and the unlock dialog appears. Default: 900 (15 min). Allowed: 10-86400.", false),
         ("lock_hidden_secs",           300,      "security",    "Auto-lock: tab hidden (s)",        "Seconds after the tab or app is hidden (tab switch, screen off) before the encryption key is locked. Default: 300 (5 min). Allowed: 10-86400.", false),
+        ("verification_mode",          1,        "security",    "Live human check",                 "How the live human check (camera and a hand or eye challenge) is used. 0 = off: nobody is asked. 1 = required to register (default). 2 = after registration: registering needs no check, the user verifies later by clicking the avatar on their own profile page. Default: 1.", false),
         ("ip_location_fallback",       1,        "security",    "IP-based location fallback",       "1 = when the browser cannot give a position (no permission or no location service), the visitor's approximate position is looked up from their IP address with a third-party service (ipwho.org, iplocate.io or api.ipapi.is, one at a time, in random order). 0 = no third-party service is ever called: such users send no position and are not shown on the map. Default: 1 (on).", false),
         ("meet_max_targets",           5,        "meeting",     "Max tracked people per user",      "Upper limit of favourites a user can track at once with the compass (distance pill on the map). It is only a maximum: users track nobody until they choose to, and one person is enough to use the tracker. Default: 5. Allowed: 1-50.", false),
     ];
@@ -1015,6 +1034,9 @@ async fn admin_put_setting(
     if body.value < 0 {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "value must be non-negative." }))).into_response();
     }
+    if key == "verification_mode" && !matches!(body.value, 0..=2) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "verification_mode must be 0 (off), 1 (required to register) or 2 (after registration)." }))).into_response();
+    }
     if key == "ip_location_fallback" && !matches!(body.value, 0 | 1) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "ip_location_fallback must be 0 (off) or 1 (on)." }))).into_response();
     }
@@ -1059,8 +1081,20 @@ async fn client_config(
     let meet_max   = read_setting(&state.db, "meet_max_targets", 5).await.clamp(MEET_MAX_MIN, MEET_MAX_MAX);
     // Anything but an explicit 0 means on (the default), so a missing or odd value never switches it off by accident.
     let ip_fallback = read_setting(&state.db, "ip_location_fallback", 1).await != 0;
-    Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden, "meetMaxTargets": meet_max, "ipLocationFallback": ip_fallback })).into_response()
+    let verification = verification_mode_name(read_setting(&state.db, "verification_mode", 1).await);
+    Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden, "meetMaxTargets": meet_max, "ipLocationFallback": ip_fallback, "verificationMode": verification })).into_response()
 }
+
+/// The setting as the page knows it. Anything that is not exactly 0 or 2 means "required" (the default), so a missing
+/// or odd value never switches the check off by accident.
+fn verification_mode_name(value: i64) -> &'static str {
+    match value {
+        0 => "off",
+        2 => "later",
+        _ => "required",
+    }
+}
+
 
 /// GET /internal/settings — returns all admin settings as flat JSON (service token auth).
 async fn internal_get_settings(
@@ -1896,5 +1930,45 @@ mod admin_safety_tests {
         assert!(may_delete_account("admin", 2));
         assert!(may_delete_account("user", 1));
         assert!(may_delete_account("venue_manager", 0));
+    }
+}
+
+#[cfg(test)]
+mod verification_mode_tests {
+    use super::verification_mode_name as name;
+
+    #[test]
+    fn the_three_modes_and_the_safe_default() {
+        assert_eq!((name(0), name(1), name(2)), ("off", "required", "later"));
+        for odd in [-1, 3, 7, 100, i64::MAX, i64::MIN] {
+            assert_eq!(name(odd), "required", "{odd}");
+        }
+    }
+
+    #[test]
+    fn the_setting_exists_with_the_right_default_and_is_validated() {
+        let src = include_str!("main.rs");
+        let key = ["\"verification", "_mode\""].concat();
+        assert!(src.contains(&format!("({key},          1,")), "default 1 = required");
+        assert!(src.contains(&["key == ", &key, " && !matches!(body.value, 0..=2)"].concat()), "values outside 0..=2 are refused");
+    }
+}
+
+#[cfg(test)]
+mod me_view_tests {
+    use super::*;
+
+    #[test]
+    fn a_verified_account_shows_yes_and_nothing_more() {
+        let d = doc! { "nickname": "n", "verifiedAt": mongodb::bson::DateTime::now(), "verifiedChallenge": "blink" };
+        let v = me_view(&d);
+        assert_eq!(v["verified"], json!(true));
+        assert_eq!(v["nickname"], json!("n"));
+        assert!(v.get("verifiedAt").is_none() && v.get("verifiedChallenge").is_none(), "{v}");
+    }
+
+    #[test]
+    fn an_account_that_never_verified_shows_no() {
+        assert_eq!(me_view(&doc! { "nickname": "n" })["verified"], json!(false));
     }
 }

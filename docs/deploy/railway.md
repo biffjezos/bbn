@@ -161,7 +161,7 @@ Every credential between services and every login token is an Ed25519 signature.
 | `GATEWAY_ASSERTION_PUBLIC_KEYS` | authority, users, blocks, verification, favourites, location, messages, gateway | `gw1:<pub>` |
 | `GATEWAY_ASSERTION_SIGNING_KEY` | **gateway only** (secret) | private key of `gw1` (`GATEWAY_ASSERTION_KEY_ID` defaults to `gw1`) |
 | `ATTESTATION_SIGNING_KEY` | **verification only** (secret) | private key of the live human check, key id `verification`; one purpose only |
-| `ATTESTATION_PUBLIC_KEYS` | verification (required: start-up self-check) and server (optional: the page pins it; without it the check cannot start) | `verification:<pub>` |
+| `ATTESTATION_PUBLIC_KEYS` | verification (required: start-up self-check), server (optional: the page pins it; without it the check cannot start) and authority (optional: accepts a pass once; without it `POST /auth/verification` answers `NOT_CONFIGURED`) | `verification:<pub>` |
 
 - **Login tokens** carry no personal data; the browser never sees them (HttpOnly cookie set by the `server` service). Only the authority issues tokens (a test fails if another service calls `issue_user_token` or `issue_guest_token`).
 - **Service tokens** (`X-Service-Token`): a token signed with one service's key can only name that service, and each internal endpoint names the services that may call it (for example only `location` may post range syncs).
