@@ -123,6 +123,23 @@ const BBNCrypto = {
     return r.publicKeyB64;
   },
 
+  // The headshot (JPEG bytes) sealed so that only this account's owner can open it; returns base64 text.
+  async sealHeadshot(jpegBytes) {
+    let bin = '';
+    for (let i = 0; i < jpegBytes.length; i++) bin += String.fromCharCode(jpegBytes[i]);
+    const r = await send('sealHeadshot', { jpegB64: btoa(bin) });
+    return r.sealedB64;
+  },
+
+  // Owner only (account unlocked): the sealed headshot as JPEG bytes.
+  async openHeadshot(sealedB64) {
+    const r = await send('openHeadshot', { sealedB64 });
+    const bin = atob(r.jpegB64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  },
+
   // fromId / toId: the ids of the sender and the recipient (authenticated together with the message).
   async encryptMessage(plaintext, theirPublicKeyB64, fromId, toId) {
     return send('encryptMessage', { plaintext, theirPublicKeyB64, fromId, toId });

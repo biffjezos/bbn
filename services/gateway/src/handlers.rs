@@ -141,7 +141,15 @@ pub async fn users_put_me(State(s): State<AppState>, headers: HeaderMap, body: B
 }
 pub async fn users_delete_me(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
-    verified_proxy(&s, &headers, Method::DELETE, format!("{}/users/me", s.user_url), None, None).await
+    // The sealed headshot goes first (it lives in the verification service's own database). A failure there must
+    // not keep the account from being deleted: the key that opens the headshot is wrapped in the account record,
+    // which is deleted right after, so anything left behind can never be read again. It is only logged.
+    let identity = match crate::guards::authority_guard(&s, &headers, None).await { Ok(id) => id, Err(e) => return e };
+    let gone = proxy(&s, Method::DELETE, format!("{}/verify/headshot", s.verify_url), auth_hdr(&headers), None, Some(identity.clone())).await;
+    if !gone.status().is_success() && gone.status() != StatusCode::FORBIDDEN && gone.status() != StatusCode::NOT_FOUND {
+        eprintln!("[gateway] headshot delete before account deletion answered {}", gone.status());
+    }
+    proxy(&s, Method::DELETE, format!("{}/users/me", s.user_url), auth_hdr(&headers), None, Some(identity)).await
 }
 pub async fn users_get_keys(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
@@ -202,6 +210,19 @@ pub async fn verify_session(State(s): State<AppState>, headers: HeaderMap) -> im
 pub async fn verify_frames(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_verify, real_ip(&headers)).await { return rate_limited(wait); }
     verified_proxy(&s, &headers, Method::POST, format!("{}/verify/frames", s.verify_url), Some(body), None).await
+}
+
+pub async fn verify_headshot_get(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
+    verified_proxy(&s, &headers, Method::GET, format!("{}/verify/headshot", s.verify_url), None, None).await
+}
+pub async fn verify_headshot_put(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
+    verified_proxy(&s, &headers, Method::PUT, format!("{}/verify/headshot", s.verify_url), Some(body), None).await
+}
+pub async fn verify_headshot_delete(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
+    verified_proxy(&s, &headers, Method::DELETE, format!("{}/verify/headshot", s.verify_url), None, None).await
 }
 
 // ── Messages (tier-gated: message_online) ────────────────────────────────────

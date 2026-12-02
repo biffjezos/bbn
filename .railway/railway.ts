@@ -91,9 +91,16 @@ export default defineRailway(() => {
 
   const blocks = svc("blocks", { ...mongoEnv });
 
-  // Live human check: no database, footage only in memory. Needs the verify keys; the key that signs its attestations
-  // is added with the attestation release (see docs/verification-service.md).
-  const verification = svc("verification", { ...verifyKeys, RUST_LOG: "info" });
+  // Live human check: footage only in memory; the only thing it stores is each account's SEALED headshot (ciphertext
+  // that only the owner can open), in its OWN database: the same MongoDB for now, but a separate database name and
+  // connection variable, so it can move to a better protected database by changing VERIFICATION_MONGO_URI.
+  // The key that signs its attestations is added with the attestation release (see docs/verification-service.md).
+  const verification = svc("verification", {
+    ...verifyKeys,
+    VERIFICATION_MONGO_URI: db.env.MONGO_URL,
+    VERIFICATION_DB_NAME: "verification",
+    RUST_LOG: "info",
+  });
 
   const favourites = svc("favourites", {
     ...mongoEnv,

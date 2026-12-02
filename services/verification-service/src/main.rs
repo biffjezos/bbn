@@ -10,6 +10,7 @@ mod channel;
 mod detect;
 mod http;
 mod session;
+mod store;
 
 use std::{env, sync::Arc};
 
@@ -28,11 +29,16 @@ async fn main() {
     let auth = CalleeContext::configure(Role::VERIFICATION).unwrap_or_else(|e| die("keys", e));
     let detector = detect::Detector::load().unwrap_or_else(|e| die("pose models", e));
     let attester = attest::from_env().unwrap_or_else(|e| die("attestation", e));
+    // The sealed headshots live in their OWN database: another variable and name than the account data.
+    let uri = env::var("VERIFICATION_MONGO_URI").unwrap_or_else(|_| die("store", "VERIFICATION_MONGO_URI is not set".into()));
+    let db_name = env::var("VERIFICATION_DB_NAME").unwrap_or_else(|_| "verification".into());
+    let store = store::Store::mongo(&uri, &db_name).await.unwrap_or_else(|e| die("store", e));
 
     let state = http::AppState {
         auth,
         core: Arc::new(http::Core {
             sessions: session::Sessions::default(),
+            store,
             pose: Arc::new(detector),
             attester: Arc::from(attester),
             busy: Arc::new(Semaphore::new(http::MAX_PARALLEL_CHECKS)),

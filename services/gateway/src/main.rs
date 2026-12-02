@@ -132,6 +132,8 @@ pub struct AppState {
 
 /// The largest body of `POST /api/verify/frames` (the service refuses more than this too).
 const VERIFY_FRAMES_BODY_LIMIT: usize = 3 * 1024 * 1024;
+/// The largest body of `PUT /api/verify/headshot` (one sealed JPEG; the service refuses more than this too).
+const VERIFY_HEADSHOT_BODY_LIMIT: usize = 400 * 1024;
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
@@ -293,6 +295,8 @@ async fn main() {
         // than the global body limit, and only up to the bound the verification service itself enforces.
         .route("/api/verify/session", post(verify_session))
         .route("/api/verify/frames",  post(verify_frames).layer(DefaultBodyLimit::max(VERIFY_FRAMES_BODY_LIMIT)))
+        // The sealed headshot (registered accounts, their own only; the service decides). Also larger than the global limit.
+        .route("/api/verify/headshot", get(verify_headshot_get).put(verify_headshot_put).delete(verify_headshot_delete).layer(DefaultBodyLimit::max(VERIFY_HEADSHOT_BODY_LIMIT)))
 
         .route("/api/blocks",       get(blocks_list))
         .route("/api/blocks/{uid}", post(blocks_add).delete(blocks_remove))
@@ -339,6 +343,7 @@ mod verify_limit_tests {
     fn app() -> Router {
         Router::new()
             .route("/api/verify/frames", post(|b: Bytes| async move { b.len().to_string() }).layer(DefaultBodyLimit::max(VERIFY_FRAMES_BODY_LIMIT)))
+            .route("/api/verify/headshot", post(|b: Bytes| async move { b.len().to_string() }).layer(DefaultBodyLimit::max(VERIFY_HEADSHOT_BODY_LIMIT)))
             .route("/api/other", post(|b: Bytes| async move { b.len().to_string() }))
             .layer(DefaultBodyLimit::max(65536))
     }
@@ -356,6 +361,8 @@ mod verify_limit_tests {
         assert_eq!(post_len("/api/other", 70_000).await, 413, "the global limit still holds elsewhere");
         assert_eq!(post_len("/api/verify/frames", 2 * 1024 * 1024).await, 200);
         assert_eq!(post_len("/api/verify/frames", VERIFY_FRAMES_BODY_LIMIT + 1).await, 413);
+        assert_eq!(post_len("/api/verify/headshot", 300 * 1024).await, 200);
+        assert_eq!(post_len("/api/verify/headshot", VERIFY_HEADSHOT_BODY_LIMIT + 1).await, 413);
     }
 
     // Guard: the real router must use that layering for exactly these two routes. The patterns are assembled from
@@ -367,8 +374,22 @@ mod verify_limit_tests {
         let session = [".route(\"/api/verify/session\", ", "post(verify_session))"].concat();
         assert!(src.contains(&frames), "the frames route lost its own body limit");
         assert!(src.contains(&session), "the session route is not wired");
+        let headshot = [".route(\"/api/verify/headshot\", ", "get(verify_headshot_get).put(verify_headshot_put).delete(verify_headshot_delete)", ".layer(DefaultBodyLimit::max(VERIFY_HEADSHOT_BODY_LIMIT))"].concat();
+        assert!(src.contains(&headshot), "the headshot route lost its own body limit");
         // and no other route may carry that larger limit
         let larger = [".layer(DefaultBodyLimit::max(", "VERIFY_FRAMES_BODY_LIMIT"].concat();
         assert_eq!(src.matches(&larger).count(), 3, "the limit belongs to the real frames route only (the other two are this test: its model router and its pattern)");
+    }
+
+    // Guard: deleting an account asks the verification service to delete the sealed headshot BEFORE the account itself
+    // goes (so nothing of it outlives the request). Patterns are assembled so this test cannot satisfy itself.
+    #[test]
+    fn account_deletion_removes_the_headshot_first() {
+        let src = include_str!("handlers.rs");
+        let start = src.find(["pub async fn users_", "delete_me"].concat().as_str()).expect("the delete handler");
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        let headshot = body.find(["/verify/", "headshot"].concat().as_str()).expect("it deletes the headshot");
+        let account = body.find(["format!(\"{}/users/", "me\""].concat().as_str()).expect("it deletes the account");
+        assert!(headshot < account, "the headshot must be deleted before the account");
     }
 }

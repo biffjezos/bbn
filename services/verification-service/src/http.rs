@@ -23,10 +23,14 @@ use crate::{
     channel::{self, ChannelError, MAX_FRAMES, MAX_SEALED_FRAME, MIN_FRAMES},
     detect::{Challenge, Detector, Reason, Verdict},
     session::{self, OpenError, Sessions},
+    store::Store,
 };
 
 /// The whole request body of one attempt (base64 inflates by a third): a hard bound before anything is parsed.
 pub const MAX_BODY: usize = 3 * 1024 * 1024;
+/// The sealed headshot (about 100 KB for a 640x480 JPEG): the largest ciphertext and request body accepted.
+pub const MAX_HEADSHOT_SEALED: usize = 256 * 1024;
+pub const MAX_HEADSHOT_BODY: usize = 400 * 1024;
 /// Detections that may run at the same time; more are told to retry (nothing queues without bound).
 pub const MAX_PARALLEL_CHECKS: usize = 2;
 
@@ -43,6 +47,8 @@ impl PoseCheck for Detector {
 /// Everything the logic needs; no keys, so tests can build one.
 pub struct Core {
     pub sessions: Sessions,
+    /// The sealed headshots (ciphertext only), in their own database.
+    pub store: Store,
     pub pose: Arc<dyn PoseCheck>,
     pub attester: Arc<dyn Attester>,
     pub busy: Arc<Semaphore>,
@@ -65,6 +71,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(|| async { Json(json!({ "status": "ok", "service": "verification" })) }))
         .route("/verify/session", post(open_session))
         .route("/verify/frames", post(check_frames).layer(DefaultBodyLimit::max(MAX_BODY)))
+        .route("/verify/headshot", get(get_headshot).put(put_headshot).delete(delete_headshot).layer(DefaultBodyLimit::max(MAX_HEADSHOT_BODY)))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found." }))) })
         .with_state(state)
 }
@@ -211,6 +218,74 @@ pub async fn run_check(s: &Core, owner: &str, body: FramesBody) -> Reply {
     }
 }
 
+// ── The sealed headshot: GET / PUT / DELETE /verify/headshot (registered accounts, their own only) ──────────────
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeadshotBody {
+    /// The sealed headshot, base64 (hmmly-keys sealed box, sealed in the browser to a key only the owner can derive).
+    pub sealed: String,
+}
+
+async fn put_headshot(State(s): State<AppState>, FromGateway(identity): FromGateway, Json(body): Json<HeadshotBody>) -> Response {
+    respond(store_headshot(&s.core, &identity.sub, identity.is_registered(), body).await)
+}
+async fn get_headshot(State(s): State<AppState>, FromGateway(identity): FromGateway) -> Response {
+    respond(read_headshot(&s.core, &identity.sub, identity.is_registered()).await)
+}
+async fn delete_headshot(State(s): State<AppState>, FromGateway(identity): FromGateway) -> Response {
+    respond(remove_headshot(&s.core, &identity.sub, identity.is_registered()).await)
+}
+
+fn not_registered() -> Reply {
+    fail(StatusCode::FORBIDDEN, "REGISTERED_REQUIRED", "Only a registered account has a headshot.")
+}
+fn store_failed() -> Reply {
+    fail(StatusCode::INTERNAL_SERVER_ERROR, "STORE_FAILED", "Could not reach the store. Try again.")
+}
+
+pub async fn store_headshot(s: &Core, owner: &str, registered: bool, body: HeadshotBody) -> Reply {
+    if !registered {
+        return not_registered();
+    }
+    // Only the shape can be checked: the content is ciphertext. A sealed box is the version byte 0x01, a 65-byte
+    // ephemeral key and a 16-byte tag around the JPEG, so anything shorter than 100 bytes is not one.
+    if body.sealed.len() > MAX_HEADSHOT_SEALED * 4 / 3 + 8 {
+        return fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request.");
+    }
+    let Ok(sealed) = B64.decode(&body.sealed) else {
+        return fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request.");
+    };
+    if !(100..=MAX_HEADSHOT_SEALED).contains(&sealed.len()) || sealed[0] != 0x01 {
+        return fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request.");
+    }
+    match s.store.put(owner, sealed).await {
+        Ok(()) => (StatusCode::OK, json!({ "stored": true })),
+        Err(_) => store_failed(),
+    }
+}
+
+pub async fn read_headshot(s: &Core, owner: &str, registered: bool) -> Reply {
+    if !registered {
+        return not_registered();
+    }
+    match s.store.get(owner).await {
+        Ok(Some(h)) => (StatusCode::OK, json!({ "sealed": B64.encode(&h.sealed), "createdAt": h.created_ms })),
+        Ok(None) => fail(StatusCode::NOT_FOUND, "NO_HEADSHOT", "No headshot stored."),
+        Err(_) => store_failed(),
+    }
+}
+
+pub async fn remove_headshot(s: &Core, owner: &str, registered: bool) -> Reply {
+    if !registered {
+        return not_registered();
+    }
+    match s.store.delete(owner).await {
+        Ok(deleted) => (StatusCode::OK, json!({ "deleted": deleted })),
+        Err(_) => store_failed(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,7 +316,7 @@ mod tests {
 
     fn core(v: Verdict) -> (Core, Arc<FakePose>) {
         let pose = FakePose::new(v);
-        (Core { sessions: Sessions::default(), pose: pose.clone(), attester: Arc::new(FakeAttester), busy: Arc::new(Semaphore::new(MAX_PARALLEL_CHECKS)) }, pose)
+        (Core { sessions: Sessions::default(), store: Store::memory(), pose: pose.clone(), attester: Arc::new(FakeAttester), busy: Arc::new(Semaphore::new(MAX_PARALLEL_CHECKS)) }, pose)
     }
 
     const PASS: Verdict = Verdict { passed: true, reason: Reason::Passed };
@@ -361,5 +436,92 @@ mod tests {
     #[test]
     fn the_request_body_rejects_unknown_fields() {
         assert!(serde_json::from_str::<FramesBody>(r#"{"sessionId":"x","frames":[],"extra":1}"#).is_err());
+    }
+
+    // ── the sealed headshot ──────────────────────────────────────────────────
+
+    /// What the browser stores: a sealed box (the real format starts with 0x01 and is at least 82 bytes longer than its content).
+    fn sealed_jpeg(len: usize) -> String {
+        let (_, public) = seal::generate_keypair().unwrap();
+        let sealed = seal::seal(&public, &vec![7u8; len], b"bbn/headshot/v1/acct").unwrap();
+        B64.encode(sealed)
+    }
+
+    #[tokio::test]
+    async fn a_registered_account_stores_reads_and_deletes_its_own_headshot() {
+        let (c, _) = core(PASS);
+        let sealed = sealed_jpeg(5_000);
+        let (st, out) = store_headshot(&c, "acct-a", true, HeadshotBody { sealed: sealed.clone() }).await;
+        assert_eq!((st, out["stored"].clone()), (StatusCode::OK, json!(true)));
+        let (st, out) = read_headshot(&c, "acct-a", true).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(out["sealed"], json!(sealed), "exactly the ciphertext that was stored");
+        assert!(out["createdAt"].as_i64().unwrap() > 0);
+        let (_, out) = remove_headshot(&c, "acct-a", true).await;
+        assert_eq!(out["deleted"], json!(true));
+        let (st, out) = read_headshot(&c, "acct-a", true).await;
+        assert_eq!((st, out["code"].clone()), (StatusCode::NOT_FOUND, json!("NO_HEADSHOT")));
+        let (_, out) = remove_headshot(&c, "acct-a", true).await;
+        assert_eq!(out["deleted"], json!(false), "deleting twice is harmless");
+    }
+
+    #[tokio::test]
+    async fn there_is_one_headshot_per_account_and_a_new_one_replaces_it() {
+        let (c, _) = core(PASS);
+        let (first, second) = (sealed_jpeg(3_000), sealed_jpeg(4_000));
+        store_headshot(&c, "a", true, HeadshotBody { sealed: first.clone() }).await;
+        store_headshot(&c, "a", true, HeadshotBody { sealed: second.clone() }).await;
+        let (_, out) = read_headshot(&c, "a", true).await;
+        assert_eq!(out["sealed"], json!(second));
+    }
+
+    #[tokio::test]
+    async fn an_account_never_reaches_anothers_headshot() {
+        let (c, _) = core(PASS);
+        store_headshot(&c, "alice", true, HeadshotBody { sealed: sealed_jpeg(3_000) }).await;
+        let (st, _) = read_headshot(&c, "bob", true).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (_, out) = remove_headshot(&c, "bob", true).await;
+        assert_eq!(out["deleted"], json!(false));
+        assert_eq!(read_headshot(&c, "alice", true).await.0, StatusCode::OK, "bob's delete did not touch alice's");
+    }
+
+    #[tokio::test]
+    async fn a_guest_or_unregistered_identity_has_no_headshot_access_at_all() {
+        let (c, _) = core(PASS);
+        let body = || HeadshotBody { sealed: sealed_jpeg(3_000) };
+        for (st, out) in [
+            store_headshot(&c, "guest-1", false, body()).await,
+            read_headshot(&c, "guest-1", false).await,
+            remove_headshot(&c, "guest-1", false).await,
+        ] {
+            assert_eq!((st, out["code"].clone()), (StatusCode::FORBIDDEN, json!("REGISTERED_REQUIRED")));
+        }
+        assert!(c.store.get("guest-1").await.unwrap().is_none(), "nothing was stored for it");
+    }
+
+    #[tokio::test]
+    async fn only_the_shape_of_a_sealed_box_is_accepted() {
+        let (c, _) = core(PASS);
+        let mut not_sealed = vec![0u8; 500];
+        not_sealed[0] = 0x02; // wrong version byte
+        let cases = [
+            ("not base64".to_string()),
+            (B64.encode(vec![1u8; 99])),                         // too short to be a sealed box
+            (B64.encode(not_sealed)),                            // not version 1
+            (B64.encode(vec![1u8; MAX_HEADSHOT_SEALED + 1])),    // too large
+            ("A".repeat(MAX_HEADSHOT_SEALED * 2)),               // refused before decoding
+            (String::new()),
+        ];
+        for sealed in cases {
+            let (st, out) = store_headshot(&c, "a", true, HeadshotBody { sealed }).await;
+            assert_eq!((st, out["code"].clone()), (StatusCode::BAD_REQUEST, json!("BAD_REQUEST")));
+        }
+        assert!(c.store.get("a").await.unwrap().is_none(), "none of those was stored");
+    }
+
+    #[test]
+    fn the_headshot_body_rejects_unknown_fields() {
+        assert!(serde_json::from_str::<HeadshotBody>(r#"{"sealed":"x","extra":1}"#).is_err());
     }
 }

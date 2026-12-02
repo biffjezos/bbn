@@ -9,6 +9,9 @@ axum               = { workspace = true }
 tokio              = { workspace = true }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
+# Only for the sealed headshot (ciphertext): its own connection string, so it can move to a better protected database.
+mongodb            = { workspace = true }
+futures-util       = { workspace = true }
 tracing            = { workspace = true }
 tracing-subscriber = { workspace = true }
 # Pure-Rust ONNX runtime for the pose models (no native libraries, nothing downloaded at build or run time).
