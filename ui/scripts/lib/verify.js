@@ -1,7 +1,7 @@
 // ============================================================
 // verify.js — "Verify identity" step of the registration form
 //
-// Live flow: camera -> session from the verification service -> countdown -> 22 JPEG frames -> camera OFF ->
+// Live flow: camera -> session from the verification service -> countdown -> 22 JPEG frames + 1 headshot frame -> camera OFF ->
 // frames sealed to the service's key -> upload -> attestation. Nothing from the camera is logged, stored, shown as
 // an image or kept in a global; the frames live only in local variables and are dropped once sealed.
 // States: idle, starting, countdown, capturing, uploading, passed, failed.
@@ -31,14 +31,53 @@ const FRAME_COUNT = 22;
 const FRAME_INTERVAL_MS = 100;
 const MAX_FRAME_WIDTH = 640;
 const MAX_FRAME_BYTES = 150 * 1024;
+const LOOK_STRAIGHT_MS = 1000;
+
+// The headshot (the last frame) is kept in memory only until registration has stored it sealed. This module-level
+// variable is the one place it lives; it is zero-filled and dropped whenever it is no longer needed.
+let pendingHeadshot = null;
+
+export function clearHeadshot() {
+  if (pendingHeadshot) pendingHeadshot.fill(0);
+  pendingHeadshot = null;
+}
+
+// Hands the bytes over once; the caller must zero-fill them when done.
+export function takeHeadshot() {
+  const bytes = pendingHeadshot;
+  pendingHeadshot = null;
+  return bytes;
+}
+
+// Called by Auth.register once the account key exists. A failed headshot must never fail the registration,
+// so every error ends in one bare warning (no error object: it could carry data).
+export async function storeHeadshotAfterRegistration() {
+  const bytes = takeHeadshot();
+  if (!bytes) return;
+  try {
+    const sealed = await window.BBNCrypto.sealHeadshot(bytes);
+    await Api.putHeadshot(sealed);
+  } catch {
+    console.warn('[Verify] headshot not stored');
+  } finally {
+    bytes.fill(0);
+  }
+}
 
 // Opaque proof from the verification service. Kept in memory only.
 let attestation = '';
+
+// A passed check is valid for a short while only, and the headshot must not wait in memory for someone who walked
+// away: after this long both are dropped and the form is locked again (verify once more).
+export const HOLD_MS = 15 * 60 * 1000;
+let holdTimer = null;
 
 export function getAttestation() { return attestation; }
 
 export function setVerified(value) {
   attestation = String(value || '');
+  clearTimeout(holdTimer);
+  holdTimer = attestation ? setTimeout(resetVerified, HOLD_MS) : null;
   document.getElementById('regVerifyBtn')?.classList.add('d-none');
   document.getElementById('regVerified')?.classList.remove('d-none');
   const submit = document.getElementById('regSubmitBtn');
@@ -47,6 +86,9 @@ export function setVerified(value) {
 
 export function resetVerified() {
   attestation = '';
+  clearTimeout(holdTimer);
+  holdTimer = null;
+  clearHeadshot();
   document.getElementById('regVerifyBtn')?.classList.remove('d-none');
   document.getElementById('regVerified')?.classList.add('d-none');
   const submit = document.getElementById('regSubmitBtn');
@@ -101,6 +143,8 @@ function initCameraFlow(verifyEl) {
 
   // Back to a clean idle state; also cancels everything still running.
   function reset() {
+    // Closing the modal after a pass also lands here: registration still needs the headshot then.
+    if (state !== 'passed') clearHeadshot();
     runId++;
     timers.forEach(clearTimeout);
     timers = new Set();
@@ -122,6 +166,7 @@ function initCameraFlow(verifyEl) {
   }
 
   function fail(message) {
+    clearHeadshot();
     stopCamera();
     state = 'failed';
     poseBox.classList.add('d-none');
@@ -131,6 +176,7 @@ function initCameraFlow(verifyEl) {
 
   // 429 / 503 with a Retry-After: keep Start disabled until the wait is over.
   function waitThenRetry(seconds, myRun) {
+    clearHeadshot();
     stopCamera();
     state = 'failed';
     poseBox.classList.add('d-none');
@@ -171,14 +217,14 @@ function initCameraFlow(verifyEl) {
   const toJpeg = (quality) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
 
   // One frame, not mirrored, at most 640 px wide.
-  async function grabFrame() {
+  async function grabFrame(quality = 0.7, retryQuality = 0.5) {
     const width = Math.min(MAX_FRAME_WIDTH, video.videoWidth);
     const height = Math.round(video.videoHeight * width / video.videoWidth);
     canvas.width = width;
     canvas.height = height;
     canvas.getContext('2d').drawImage(video, 0, 0, width, height);
-    let blob = await toJpeg(0.7);
-    if (blob && blob.size > MAX_FRAME_BYTES) blob = await toJpeg(0.5);
+    let blob = await toJpeg(quality);
+    if (blob && blob.size > MAX_FRAME_BYTES) blob = await toJpeg(retryQuality);
     if (!blob) throw new Error('frame');
     return new Uint8Array(await blob.arrayBuffer());
   }
@@ -197,6 +243,7 @@ function initCameraFlow(verifyEl) {
   }
 
   async function run() {
+    clearHeadshot();
     const myRun = ++runId;
     state = 'starting';
     setStart(false, t('verify.start.button'));
@@ -238,6 +285,16 @@ function initCameraFlow(verifyEl) {
       setStatus(t('verify.hold_pose.status'));
       frames = await capture(myRun);
       if (!frames || myRun !== runId) return;
+
+      // One more frame, looking straight at the camera: it is verified with the others and kept for the account.
+      setStatus(t('verify.look_straight.status'));
+      await sleep(LOOK_STRAIGHT_MS);
+      if (myRun !== runId) return;
+      const headshot = await grabFrame(0.85, 0.6);
+      if (myRun !== runId) return;
+      frames.push(headshot);
+      clearHeadshot();
+      pendingHeadshot = new Uint8Array(headshot);   // a copy: the frames array is emptied after sealing
       if (frames.length < MIN_FRAMES || frames.length > MAX_FRAMES) throw new Error('frame count');
 
       stopCamera();

@@ -590,6 +590,7 @@ verify.unsupported.error           = "呢個瀏覽器用唔到相機，所以喺
 verify.camera_failed.error         = "開唔到相機。請再試一次。"
 verify.get_ready.status            = "準備好…"
 verify.hold_pose.status            = "保持姿勢"
+verify.look_straight.status          = "而家望正鏡頭"
 verify.checking.status             = "檢查緊…"
 verify.retry.button                = "再試一次"
 verify.wait.notice                 = "請等 {seconds} 秒。"

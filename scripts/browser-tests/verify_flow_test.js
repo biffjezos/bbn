@@ -24,9 +24,10 @@ export async function openChannel(answer) {
   return { sessionId: answer.sessionId, challenge: answer.challenge, publicKey: answer.publicKey };
 }
 export async function sealFrames(channel, jpegs) {
-  const info = { count: jpegs.length, sizes: [], magic: [], dims: [], at: performance.now() };
+  const info = { count: jpegs.length, sizes: [], magic: [], dims: [], hashes: [], last: Array.from(jpegs[jpegs.length - 1]), at: performance.now() };
   for (const j of jpegs) {
     info.sizes.push(j.length);
+    let h = 2166136261; for (const x of j) h = Math.imul(h ^ x, 16777619) >>> 0; info.hashes.push(h);
     info.magic.push(j[0] === 0xFF && j[1] === 0xD8);
     const bmp = await createImageBitmap(new Blob([j], { type: 'image/jpeg' }));
     info.dims.push([bmp.width, bmp.height]); bmp.close();
@@ -122,12 +123,16 @@ const MSG = {
       await ctx.close();
     }
     // 3. pass path, with the capture checks
+    let lookStraightSeen = null;
     {
       const { ctx, page, s } = await open();
       s.frames.body = { passed: true, reason: 'passed', challenge: 'both_palms', attestation: 'ATTEST-1' };
       await openModal(page);
       await page.click('#verifyStartBtn');
       await waitStatus(page, 'Get ready');
+      lookStraightSeen = null;
+      page.waitForFunction(() => document.getElementById('verifyStatus').textContent.includes('look straight at the camera'), null, { timeout: 15000, polling: 20 })
+        .then(async () => { lookStraightSeen = await page.evaluate(() => window.__tracks.map(t => t.readyState)); }).catch(() => {});
       const gum = await page.evaluate(() => window.__gum);
       check('camera asked with video only, user-facing, 640x480 ideal', gum.length === 1 && /"audio":false/.test(gum[0]) && /"facingMode":"user"/.test(gum[0]) && /"ideal":640/.test(gum[0]) && /"ideal":480/.test(gum[0]), gum[0]);
       check('pose text is the one of the server challenge', (await page.locator('#verifyPoseText').innerText()).includes('both open palms'));
@@ -141,14 +146,16 @@ const MSG = {
       await page.waitForFunction(() => window.__sealed, null, { timeout: 8000 });
       const capMs = Date.now() - tHold;
       const sealed = await page.evaluate(() => window.__sealed);
-      check('22 frames sealed', sealed.count === 22, String(sealed.count));
+      check('23 frames sealed (22 + headshot)', sealed.count === 23, String(sealed.count));
+      check('last frame is a real JPEG, distinct from the others', sealed.magic[22] === true && !sealed.hashes.slice(0, 22).includes(sealed.hashes[22]), String(sealed.hashes[22]));
+      check('"look straight" status shown while the camera was still running', !!lookStraightSeen && lookStraightSeen.length > 0 && lookStraightSeen.every(x => x === 'live'), JSON.stringify(lookStraightSeen));
       check('all frames are JPEGs (FF D8)', sealed.magic.every(Boolean));
       check('frames <= 150 KB', Math.max(...sealed.sizes) <= 150 * 1024, 'max ' + Math.max(...sealed.sizes));
       check('frames <= 640 px wide, < 1.1 MP, < 2048 a side', sealed.dims.every(([w, h]) => w > 0 && h > 0 && w <= 640 && w * h < 1.1e6 && w < 2048 && h < 2048), JSON.stringify(sealed.dims[0]));
-      check('capture takes <= 3.2 s (>= 8 frames per second)', capMs <= 3200, capMs + ' ms');
+      check('capture incl. the 1 s headshot pause takes <= 4.4 s', capMs <= 4400, capMs + ' ms');
       await page.waitForFunction(() => !document.getElementById('verifySuccess').classList.contains('d-none'), null, { timeout: 5000 });
       check('camera track ended BEFORE the frames request', s.trackStateAtFrames && s.trackStateAtFrames.length > 0 && s.trackStateAtFrames.every(x => x === 'ended'), JSON.stringify(s.trackStateAtFrames));
-      check('frames request carries the session and 22 sealed frames', s.frameBody && s.frameBody.sessionId === 'a'.repeat(32) && s.frameBody.frames.length === 22);
+      check('frames request carries the session and 23 sealed frames', s.frameBody && s.frameBody.sessionId === 'a'.repeat(32) && s.frameBody.frames.length === 23);
       const ok = await page.evaluate(() => ({ submit: !document.getElementById('regSubmitBtn').disabled, verified: !document.getElementById('regVerified').classList.contains('d-none'),
         success: getComputedStyle(document.getElementById('verifySuccess')).display !== 'none', actionsHidden: document.getElementById('verifyActions').classList.contains('d-none'),
         poseHidden: document.getElementById('verifyPose').classList.contains('d-none'), previewHidden: document.getElementById('verifyPreview').classList.contains('d-none'), src: !!document.getElementById('verifyVideo').srcObject,
@@ -157,7 +164,105 @@ const MSG = {
       check('pass: preview hidden, no stream, nothing in storage, no images in the DOM', ok.previewHidden && !ok.src && ok.imgs === 0, JSON.stringify(ok));
       check('no log mentions the attestation or frames', !s.logs.some(l => /ATTEST-1|AAAA|verify\/(session|frames)/.test(l)), s.logs.filter(l => /verify/.test(l)).join(' | '));
       check('no CSP violations', (await page.evaluate(() => window.__csp)).length === 0 && !s.logs.some(l => /Content Security Policy/i.test(l)));
+      // headshot: handed over once, equals the last sealed frame, survives closing the modal after the pass
+      await closeModal(page);
+      await page.waitForTimeout(300);
+      const hs = await page.evaluate(async () => {
+        const v = await import('/scripts/lib/verify.js');
+        const a = v.takeHeadshot(), b = v.takeHeadshot();
+        return { a: a && Array.from(a), b };
+      });
+      check('headshot survives closing the modal after a pass and equals the last sealed frame', !!hs.a && JSON.stringify(hs.a) === JSON.stringify(sealed.last));
+      check('second takeHeadshot() returns null', hs.b === null);
       await ctx.close();
+    }
+    // 3b. the headshot is cleared by a failed check, an aborted run and resetVerified()
+    {
+      const pending = (page) => page.evaluate(async () => { const v = await import('/scripts/lib/verify.js'); const x = v.takeHeadshot(); return !!x; });
+      // failed check
+      let { ctx, page, s } = await open();
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, MSG.no_hand, 15000);
+      check('headshot cleared after a failed check', !(await pending(page)));
+      await ctx.close();
+      // aborted run: closed right after the headshot was captured, before the answer arrives
+      ({ ctx, page, s } = await open());
+      await page.route('**/api/verify/frames', async r => { await new Promise(x => setTimeout(x, 2500)); r.fulfill({ status: 200, contentType: 'application/json', body: '{"passed":false,"reason":"no_hand"}' }); });
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, 'Checking', 15000);
+      await closeModal(page);
+      check('headshot cleared after an aborted run', !(await pending(page)));
+      await ctx.close();
+      // resetVerified()
+      ({ ctx, page, s } = await open());
+      s.frames.body = { passed: true, reason: 'passed', challenge: 'both_palms', attestation: 'ATTEST-2' };
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await page.waitForFunction(() => !document.getElementById('verifySuccess').classList.contains('d-none'), null, { timeout: 20000 });
+      await page.evaluate(async () => { (await import('/scripts/lib/verify.js')).resetVerified(); });
+      check('headshot cleared by resetVerified()', !(await pending(page)));
+      await ctx.close();
+    }
+    // 3d. a passed check is held for 15 minutes only: then the proof and the headshot are dropped and the form locks again
+    {
+      const pending = (pg) => pg.evaluate(async () => { const v = await import('/scripts/lib/verify.js'); return !!v.takeHeadshot(); });
+      const { ctx, page, s } = await open();
+      await page.clock.install();
+      await page.clock.resume();     // time flows as usual; fastForward jumps ahead later
+      s.frames.body = { passed: true, reason: 'passed', challenge: 'both_palms', attestation: 'ATTEST-HOLD' };
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await page.waitForFunction(() => !document.getElementById('verifySuccess').classList.contains('d-none'), null, { timeout: 20000 });
+      const held = () => page.evaluate(async () => { const v = await import('/scripts/lib/verify.js'); return { attestation: v.getAttestation(), submitDisabled: document.getElementById('regSubmitBtn').disabled }; });
+      check('a pass unlocks registration', (await held()).attestation === 'ATTEST-HOLD' && (await held()).submitDisabled === false);
+      await page.clock.fastForward(14 * 60 * 1000);
+      check('after 14 minutes the pass is still held', (await held()).attestation === 'ATTEST-HOLD');
+      await page.clock.fastForward(2 * 60 * 1000);
+      const after = await held();
+      check('after 16 minutes the proof is dropped and registration is locked again', after.attestation === '' && after.submitDisabled === true);
+      check('after 16 minutes the headshot is gone too', !(await pending(page)));
+      await ctx.close();
+    }
+    // 3c. storeHeadshotAfterRegistration
+    {
+      const SEALED = 'SEALED-TEXT-XYZ123';
+      const run = async (label, { putStatus = 200, stubThrows = false, withHeadshot = true }) => {
+        const { ctx, page, s } = await open();
+        const puts = [];
+        await page.route('**/api/verify/headshot', r => { puts.push(r.request().postDataJSON()); r.fulfill({ status: putStatus, contentType: 'application/json', body: '{}' }); });
+        s.frames.body = { passed: true, reason: 'passed', challenge: 'both_palms', attestation: 'ATTEST-3' };
+        if (withHeadshot) {
+          await openModal(page);
+          await page.click('#verifyStartBtn');
+          await page.waitForFunction(() => !document.getElementById('verifySuccess').classList.contains('d-none'), null, { timeout: 20000 });
+          await closeModal(page);
+        }
+        await page.evaluate((throws) => {
+          window.__stubSeen = null;
+          window.BBNCrypto = { sealHeadshot: async (bytes) => { window.__stubSeen = { bytes, copy: Array.from(bytes) }; if (throws) throw new Error('stub boom ' + Array.from(bytes.slice(0, 4)).join(',')); return 'SEALED-TEXT-XYZ123'; } };
+        }, stubThrows);
+        s.logs.length = 0;
+        const res = await page.evaluate(async () => { try { await (await import('/scripts/lib/verify.js')).storeHeadshotAfterRegistration(); return 'ok'; } catch (e) { return 'threw'; } });
+        await page.waitForTimeout(200);
+        const seen = await page.evaluate(() => window.__stubSeen && { copy: window.__stubSeen.copy.length, zero: Array.from(window.__stubSeen.bytes).every(x => x === 0), jpeg: window.__stubSeen.copy[0] === 0xFF && window.__stubSeen.copy[1] === 0xD8 });
+        return { res, puts, seen, logs: s.logs.slice(), ctx };
+      };
+      let r = await run('ok', {});
+      check('store: PUT body is exactly {sealed} with the stub text', r.puts.length === 1 && JSON.stringify(r.puts[0]) === JSON.stringify({ sealed: SEALED }), JSON.stringify(r.puts));
+      check('store: sealed bytes were a JPEG and are zero-filled afterwards', r.seen && r.seen.jpeg && r.seen.zero);
+      check('store: nothing logged on success', !r.logs.some(l => /headshot|SEALED/.test(l)));
+      await r.ctx.close();
+      r = await run('put500', { putStatus: 500 });
+      check('store: PUT 500 -> resolves, only the bare warning logged, bytes zero-filled', r.res === 'ok' && r.seen && r.seen.zero && r.logs.filter(l => /headshot/.test(l)).join('|') === '[Verify] headshot not stored' && !r.logs.some(l => /SEALED|255,216|stub boom/.test(l)), r.logs.join(' | '));
+      await r.ctx.close();
+      r = await run('throws', { stubThrows: true });
+      check('store: stub throws -> resolves, only the bare warning logged, no PUT, bytes zero-filled', r.res === 'ok' && r.puts.length === 0 && r.seen && r.seen.zero && r.logs.filter(l => /headshot|boom/.test(l)).join('|') === '[Verify] headshot not stored' && !r.logs.some(l => /SEALED|255,216|stub boom/.test(l)), r.logs.join(' | '));
+      await r.ctx.close();
+      r = await run('none', { withHeadshot: false });
+      check('store: no pending headshot -> no seal, no request', r.res === 'ok' && r.puts.length === 0 && r.seen === null);
+      await r.ctx.close();
     }
     // 4. failures by reason, one page: each shows its message, a new Start opens a new session
     {

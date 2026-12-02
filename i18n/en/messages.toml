@@ -589,6 +589,7 @@ verify.unsupported.error           = "This browser cannot access a camera, so th
 verify.camera_failed.error         = "The camera could not be started. Please try again."
 verify.get_ready.status            = "Get ready…"
 verify.hold_pose.status            = "Hold the pose"
+verify.look_straight.status          = "Now look straight at the camera"
 verify.checking.status             = "Checking…"
 verify.retry.button                = "Try again"
 verify.wait.notice                 = "Please wait {seconds} seconds."

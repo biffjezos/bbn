@@ -589,6 +589,7 @@ verify.unsupported.error           = "เบราว์เซอร์นี้
 verify.camera_failed.error         = "เปิดกล้องไม่ได้ โปรดลองอีกครั้ง"
 verify.get_ready.status            = "เตรียมตัว…"
 verify.hold_pose.status            = "ค้างท่าทางไว้"
+verify.look_straight.status          = "ตอนนี้มองตรงไปที่กล้อง"
 verify.checking.status             = "กำลังตรวจสอบ…"
 verify.retry.button                = "ลองอีกครั้ง"
 verify.wait.notice                 = "โปรดรอ {seconds} วินาที"

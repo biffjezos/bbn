@@ -167,6 +167,10 @@ export const Api = {
     // `signal` cancels the request when the user closes the modal. The frames upload gets 30 s.
     verifySession: (signal) => apiFetch('/verify/session', { method: 'POST', quiet: true, signal }, 0),
     verifyFrames: (sessionId, frames, signal) => apiFetch('/verify/frames', { method: 'POST', body: JSON.stringify({ sessionId, frames }), quiet: true, timeoutMs: 30000, signal }, 0),
+    // The one sealed headshot of the account. Only the sealed text travels; quiet, so it is never logged.
+    putHeadshot: (sealed) => apiFetch('/verify/headshot', { method: 'PUT', body: JSON.stringify({ sealed }), quiet: true, timeoutMs: 30000 }, 0),
+    getHeadshot: () => apiFetch('/verify/headshot', { quiet: true }, 0),
+    deleteHeadshot: () => apiFetch('/verify/headshot', { method: 'DELETE', quiet: true }, 0),
 
     getMe: () => apiFetch('/users/me'),
     updateMe: (fields) => apiFetch('/users/me', { method: 'PUT', body: JSON.stringify(fields) }),

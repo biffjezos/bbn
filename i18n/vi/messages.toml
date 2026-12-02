@@ -589,6 +589,7 @@ verify.unsupported.error           = "Trình duyệt này không truy cập đư
 verify.camera_failed.error         = "Không bật được camera. Vui lòng thử lại."
 verify.get_ready.status            = "Hãy chuẩn bị…"
 verify.hold_pose.status            = "Giữ nguyên tư thế"
+verify.look_straight.status          = "Bây giờ hãy nhìn thẳng vào camera"
 verify.checking.status             = "Đang kiểm tra…"
 verify.retry.button                = "Thử lại"
 verify.wait.notice                 = "Vui lòng chờ {seconds} giây."
