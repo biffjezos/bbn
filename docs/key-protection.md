@@ -23,9 +23,12 @@ Each user has a P-256 key pair for messages. The public key is stored in the cle
 the server only as one opaque string (`hw1:` blob, built by `hmmly-keys`, vendored in `ui/scripts/keys-client/`):
 
 - wrap key = HKDF( Argon2id(password) , OPAQUE export key of the current record ), AES-256-GCM, bound to the
-  account id (the token's `sub`). Argon2id is currently 64 MiB and 3 passes (the library accepts 32-128 MiB and 2-4
-  passes in v0.2.0). A raise to 128 MiB has been requested from the library; blobs below the library's current
-  parameters are re-wrapped at the next unlock.
+  account id (the token's `sub`). Argon2id is 128 MiB and 3 passes (`hmmly-keys` v0.3.0; the library accepts 32-256
+  MiB and 2-6 passes). Blobs made with weaker parameters, such as the 64 MiB ones of v0.2.0, are re-wrapped at the
+  next unlock: the worker wraps, opens the result again, compares, and only then the new blob replaces the old one
+  (the server accepts it because the public key stays the same). Cost: about 0.4 s per derivation in headless
+  Chromium on a desktop-class machine; a recent budget phone showed no noticeable delay at 64 MiB. 128 MiB inside a
+  worker on iOS Safari has not been tested.
 - A stolen database alone does not allow offline guessing. With the database and the OPAQUE secret an attacker pays
   Argon2id per guess, which is expensive but finite: a weak password stays weak (the minimum is 8 characters).
 - The export key and the account id are kept in the crypto worker's memory for the session (`setSession` /
@@ -45,7 +48,7 @@ the server only as one opaque string (`hw1:` blob, built by `hmmly-keys`, vendor
 - `OPAQUE_SERVER_SETUP` is part of every wrap key. Losing or regenerating it makes all `hw1:` blobs unreadable. The
   owner accepted this (accounts are short-lived; no backups wanted).
 
-Rebuild check: `scripts/build-keys-wasm.sh --verify` (client from tag `v0.2.0`); `scripts/build-auth-wasm.sh --verify`.
+Rebuild check: `scripts/build-keys-wasm.sh --verify` (client from tag `v0.3.0`); `scripts/build-auth-wasm.sh --verify`.
 
 ## 3. Messages
 
