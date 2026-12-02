@@ -10,11 +10,21 @@
 //!                              USER_TOKEN_PUBLIC_KEYS (checked at start with a probe token).
 //!   USER_TOKEN_LEGACY_HS256    `off` stops accepting HS256 tokens (set it once every old token has expired).
 //!
+//! SERVICE TOKENS (service-to-service calls, header `X-Service-Token`)
+//!   SERVICE_SECRET             shared HS256 secret: the legacy entry. While it is accepted, any service that
+//!                              holds it can sign a token that names ANY service.
+//!   SERVICE_PUBLIC_KEYS        `name:base64,name:base64`: the Ed25519 public key of each service that may call
+//!                              this one (the key id IS the service name: `gateway`, `location`, `messages`,
+//!                              `favourites`). A token signed with the key of `location` can only name `location`.
+//!   SERVICE_TOKEN_SIGNING_KEY  base64 PKCS#8 Ed25519 private key of THIS service (each service its own). Without
+//!                              it the service signs with SERVICE_SECRET (HS256) as before.
+//!   SERVICE_TOKEN_LEGACY_HS256 `off` stops accepting SERVICE_SECRET tokens (once every service signs with its own key).
+//!
 //! Nothing set = exactly the behaviour from before these variables existed.
 
 use std::sync::Arc;
 
-use hmmly_auth_core::{Claims, Signer, User, Verifier};
+use hmmly_auth_core::{Claims, Service, ServiceClaims, Signer, User, Verifier};
 use hmmly_auth_opaque::wire;
 
 use crate::{AuthError, BbnExt, UserClaims};
@@ -29,6 +39,10 @@ pub struct AuthConfig {
     pub(crate) user_signing_key: Option<(Vec<u8>, String)>,
     pub(crate) user_public_keys: Vec<(String, Vec<u8>)>,
     pub(crate) legacy_hs256: bool,
+    pub(crate) service_public_keys: Vec<(String, Vec<u8>)>,
+    pub(crate) service_legacy_hs256: bool,
+    /// PKCS#8 private key of this service for its service tokens.
+    pub(crate) service_signing_key: Option<Vec<u8>>,
 }
 
 impl std::fmt::Debug for AuthConfig {
@@ -38,6 +52,9 @@ impl std::fmt::Debug for AuthConfig {
             .field("signing", &self.user_signing_key.as_ref().map(|(_, kid)| kid))
             .field("public_keys", &self.user_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
             .field("legacy_hs256", &self.legacy_hs256)
+            .field("service_public_keys", &self.service_public_keys.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("service_legacy_hs256", &self.service_legacy_hs256)
+            .field("service_signing_key", &self.service_signing_key.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -47,24 +64,24 @@ fn valid_kid(kid: &str) -> bool {
 }
 
 /// `k1:BASE64,k2:BASE64` -> [(kid, 32 public key bytes)]
-pub(crate) fn parse_public_keys(raw: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub(crate) fn parse_public_keys(raw: &str, var: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     for item in raw.split(',').map(str::trim).filter(|i| !i.is_empty()) {
-        let (kid, b64) = item.split_once(':').ok_or_else(|| "USER_TOKEN_PUBLIC_KEYS entries look like kid:base64".to_string())?;
+        let (kid, b64) = item.split_once(':').ok_or_else(|| format!("{var} entries look like kid:base64"))?;
         if !valid_kid(kid) {
-            return Err(format!("USER_TOKEN_PUBLIC_KEYS: bad key id '{kid}' (letters, digits, - and _, up to 32)"));
+            return Err(format!("{var}: bad key id '{kid}' (letters, digits, - and _, up to 32)"));
         }
-        let key = wire::decode(b64.trim()).map_err(|_| format!("USER_TOKEN_PUBLIC_KEYS: key '{kid}' is not valid base64"))?;
+        let key = wire::decode(b64.trim()).map_err(|_| format!("{var}: key '{kid}' is not valid base64"))?;
         if key.len() != 32 {
-            return Err(format!("USER_TOKEN_PUBLIC_KEYS: key '{kid}' must be 32 bytes, got {}", key.len()));
+            return Err(format!("{var}: key '{kid}' must be 32 bytes, got {}", key.len()));
         }
         if out.iter().any(|(k, _)| k == kid) {
-            return Err(format!("USER_TOKEN_PUBLIC_KEYS: key id '{kid}' is listed twice"));
+            return Err(format!("{var}: key id '{kid}' is listed twice"));
         }
         out.push((kid.to_string(), key));
     }
     if out.len() > MAX_KEYS {
-        return Err(format!("USER_TOKEN_PUBLIC_KEYS: at most {MAX_KEYS} keys"));
+        return Err(format!("{var}: at most {MAX_KEYS} keys"));
     }
     Ok(out)
 }
@@ -80,6 +97,11 @@ impl AuthConfig {
             var("USER_TOKEN_KEY_ID").as_deref(),
             var("USER_TOKEN_PUBLIC_KEYS").as_deref(),
             var("USER_TOKEN_LEGACY_HS256").as_deref(),
+        )?
+        .with_service_values(
+            var("SERVICE_TOKEN_SIGNING_KEY").as_deref(),
+            var("SERVICE_PUBLIC_KEYS").as_deref(),
+            var("SERVICE_TOKEN_LEGACY_HS256").as_deref(),
         )
     }
 
@@ -96,7 +118,7 @@ impl AuthConfig {
             Some("off") => false,
             Some(other) => return Err(format!("USER_TOKEN_LEGACY_HS256 must be on or off, got '{other}'")),
         };
-        let user_public_keys = parse_public_keys(public_keys.unwrap_or(""))?;
+        let user_public_keys = parse_public_keys(public_keys.unwrap_or(""), "USER_TOKEN_PUBLIC_KEYS")?;
         let user_signing_key = match signing_key_b64 {
             None => None,
             Some(b64) => {
@@ -114,7 +136,71 @@ impl AuthConfig {
         if !legacy_hs256 && user_public_keys.is_empty() {
             return Err("USER_TOKEN_LEGACY_HS256=off needs USER_TOKEN_PUBLIC_KEYS (otherwise no token could ever verify)".into());
         }
-        Ok(Self { jwt_secret: jwt_secret.to_string(), service_secret: service_secret.to_string(), user_signing_key, user_public_keys, legacy_hs256 })
+        Ok(Self {
+            jwt_secret: jwt_secret.to_string(),
+            service_secret: service_secret.to_string(),
+            user_signing_key,
+            user_public_keys,
+            legacy_hs256,
+            service_public_keys: Vec::new(),
+            service_legacy_hs256: true,
+            service_signing_key: None,
+        })
+    }
+
+    /// The service-token variables (see the header). Nothing set keeps the shared-secret behaviour.
+    pub(crate) fn with_service_values(
+        mut self,
+        signing_key_b64: Option<&str>,
+        public_keys: Option<&str>,
+        legacy: Option<&str>,
+    ) -> Result<Self, String> {
+        self.service_legacy_hs256 = match legacy.map(str::to_ascii_lowercase).as_deref() {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(other) => return Err(format!("SERVICE_TOKEN_LEGACY_HS256 must be on or off, got '{other}'")),
+        };
+        self.service_public_keys = parse_public_keys(public_keys.unwrap_or(""), "SERVICE_PUBLIC_KEYS")?;
+        if !self.service_legacy_hs256 && self.service_public_keys.is_empty() {
+            return Err("SERVICE_TOKEN_LEGACY_HS256=off needs SERVICE_PUBLIC_KEYS (otherwise no service call could ever verify)".into());
+        }
+        self.service_signing_key = match signing_key_b64 {
+            None => None,
+            Some(b64) => Some(wire::decode(b64).map_err(|_| "SERVICE_TOKEN_SIGNING_KEY is not valid base64".to_string())?),
+        };
+        Ok(self)
+    }
+
+    /// Verifier of service tokens: the public keys of the allowed callers (key id = service name; the library
+    /// refuses a token whose `sub` differs from its key id) and, while it is accepted, the legacy shared secret.
+    pub(crate) fn service_verifier(&self) -> Result<Verifier<Service>, String> {
+        let mut v = Verifier::<Service>::new();
+        for (name, key) in &self.service_public_keys {
+            v = v.with_ed25519(name, key).map_err(|e| format!("SERVICE_PUBLIC_KEYS: {e}"))?;
+        }
+        if self.service_legacy_hs256 {
+            if self.service_secret.is_empty() {
+                return Err("SERVICE_SECRET is empty: an empty HS256 secret would let anyone forge service tokens (set it, or set SERVICE_TOKEN_LEGACY_HS256=off with SERVICE_PUBLIC_KEYS)".into());
+            }
+            v = v.with_hs256(self.service_secret.as_bytes()).map_err(|e| format!("SERVICE_SECRET: {e}"))?;
+        }
+        Ok(v)
+    }
+
+    /// Start-up self-check of this service's own signing key: it must be a usable Ed25519 key, and a token it
+    /// makes must verify with its own verify-only counterpart.
+    pub(crate) fn check_service_signing_key(&self) -> Result<(), String> {
+        let Some(key) = &self.service_signing_key else { return Ok(()) };
+        let signer = Signer::<Service>::ed25519(key, "probe")
+            .map_err(|e| format!("SERVICE_TOKEN_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
+        let token = signer
+            .issue(&ServiceClaims::new("probe", std::time::Duration::from_secs(60)))
+            .map_err(|e| format!("SERVICE_TOKEN_SIGNING_KEY cannot sign: {e}"))?;
+        signer
+            .verifier()
+            .and_then(|v| v.verify_service(&token))
+            .map(|_| ())
+            .map_err(|_| "SERVICE_TOKEN_SIGNING_KEY: its own token does not verify".to_string())
     }
 
     /// The verify-only side: public keys (and the legacy HS256 secret while it is accepted).
@@ -159,6 +245,8 @@ impl TokenDecoder {
     /// USER_TOKEN_LEGACY_HS256=off), the public keys come from USER_TOKEN_PUBLIC_KEYS.
     pub fn from_env(jwt_secret: &str) -> Result<Self, String> {
         let cfg = AuthConfig::from_env(jwt_secret, "")?;
+        // The gateway signs its service tokens with SERVICE_TOKEN_SIGNING_KEY: a bad key stops it here, not at the first call.
+        cfg.check_service_signing_key()?;
         Self::from_config(&cfg).map_err(|e| format!("user token keys: {e}"))
     }
 

@@ -8,7 +8,7 @@
 - Native-speaker review of de/th/vi/yue texts (password.*, lock.needs_login, thread.key*, messages.key_blocked).
 
 ## Hardening walk-through (owner: one step at a time, commit after each, ONE PR after all 8; owner may postpone or reject any step)
-Steps: 1 containers non-root + pinned builder [DONE, committed]; 2 per-service secrets; 3 signed gateway identity; 4 Ed25519 user tokens; 5 hmmly-auth Throttle; 6 HttpOnly cookie; 7 style-src without inline styles; 8 SELF_PROMOTION_GUARD default.
+Steps: 1 containers non-root + pinned builder [DONE, committed]; 2 per-service service-token keys [CODE DONE + committed; Railway rollout NOT started: steps in docs/deploy/railway.md, each needs owner OK, railway.ts must list the new variables]; 3 signed gateway identity; 4 Ed25519 user tokens; 5 hmmly-auth Throttle; 6 HttpOnly cookie; 7 style-src without inline styles; 8 SELF_PROMOTION_GUARD default.
 
 ## Open work (priority order)
 1. Move my browser tests from the scratchpad into the repo (`worker_b1`, `pins_test`, `pins_wiring_test`, `geo_fallback_test`, `keys030_test`): they exist only in `/tmp/claude-0/-home-user-bbn/*/scratchpad` (`ls` it) and are lost with the environment.

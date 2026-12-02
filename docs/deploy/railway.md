@@ -159,6 +159,24 @@ User tokens were signed with one shared secret (`JWT_SECRET`) that every service
 Generate a pair without printing the private key: `cargo run -p bbn-auth --example keygen -- <dir> k1`, then `railway variable set USER_TOKEN_SIGNING_KEY --stdin --service authority < <dir>/k1.private.b64`, delete the file. Order: (1) public keys on **all** services, (2) signing key on the authority, (3) after 24 h `USER_TOKEN_LEGACY_HS256=off`, then `JWT_SECRET` can be removed from every service except where still needed.
 
 
+## Service-token keys (per-service Ed25519)
+
+Service-to-service calls carry `X-Service-Token`. With one shared secret (`SERVICE_SECRET`) every service could sign a token naming ANY service, so a compromised service could pass as the gateway. Each service that calls others now signs with its OWN Ed25519 key; the key id is the service name and a token signed with one service's key can only name that service. The receiving services hold public keys only, and each internal endpoint names the services that may call it (for example only `location` may post range syncs). The code is in `services/auth-adapter` (`config.rs` header).
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `SERVICE_PUBLIC_KEYS` | every service that receives calls (authority, users, location, messages, favourites, blocks; harmless elsewhere) | `name:base64,...` public keys (32 bytes), one per signing service: `gateway`, `location`, `messages`, `favourites`. The same value everywhere. |
+| `SERVICE_TOKEN_SIGNING_KEY` | **only** gateway, location, messages, favourites (each its OWN, secret) | base64 PKCS#8 Ed25519 private key. Without it the service signs with `SERVICE_SECRET` as before. |
+| `SERVICE_TOKEN_LEGACY_HS256` | the receiving services | `off` stops accepting `SERVICE_SECRET` tokens |
+
+Rollout (each step is a production change; verify login, messaging, location and favourites between steps, and keep `railway.ts` in step because `config apply` deletes variables it does not list):
+1. Deploy the code (nothing set: behaviour unchanged).
+2. Generate 4 pairs without printing the private keys: `cargo run -p bbn-auth --example keygen -- <dir> gateway` (also `location`, `messages`, `favourites`); it prints only the public `name:base64` line.
+3. Set `SERVICE_PUBLIC_KEYS` (all four public lines, comma separated) on the receiving services.
+4. Set each signing service's `SERVICE_TOKEN_SIGNING_KEY` from its file (`railway variable set SERVICE_TOKEN_SIGNING_KEY --stdin --service <name> < <dir>/<name>.private.b64`), delete the files. The services now sign with their own keys and still accept the old secret.
+5. After checking the logs, set `SERVICE_TOKEN_LEGACY_HS256=off` on the receiving services.
+6. `SERVICE_SECRET` is then unused but still required to start; removing it needs a small code change.
+
 ## Client address for rate limits (`TRUSTED_PROXY_HOPS`)
 
 The gateway limits logins, registrations, guest tokens and API calls per client address. The address comes from `X-Forwarded-For`, and only entries written by OUR proxies are believed. `CF-Connecting-IP` and `X-Real-IP` are ignored. **Measured on Railway (2026-12-01):** the edge delivers exactly two entries, `[client, edge node]`, and drops whatever entries a client sends; so the client is the second entry from the right and `TRUSTED_PROXY_HOPS=2` (the default and the value in `railway.ts`). Counting only 1 would pick the edge node, a handful of values shared by all users (one user could exhaust the login limit for everybody); a larger value than the real chain would pick something the client controls.

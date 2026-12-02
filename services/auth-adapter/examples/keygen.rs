@@ -1,4 +1,5 @@
-//! Generates an Ed25519 key pair for user tokens (or any other bbn-auth signing key).
+//! Generates an Ed25519 key pair for user tokens or for one service's service tokens (any bbn-auth signing key).
+//! For a service use its name as the key id: `keygen <out-dir> gateway` (the id IS the service name).
 //!
 //!   cargo run -p bbn-auth --example keygen -- <out-dir> [kid]
 //!

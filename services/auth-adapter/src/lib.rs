@@ -188,7 +188,8 @@ impl AuthContext {
 
     pub fn with_config(cfg: &AuthConfig, db: Database) -> Result<Self, String> {
         let user_keys = UserKeys::hs256(cfg.jwt_secret.as_bytes());
-        let service_keys = ServiceKeys::hs256(cfg.service_secret.as_bytes());
+        let service_verifier = cfg.service_verifier()?;
+        cfg.check_service_signing_key()?;
         let verifier = cfg.user_verifier().map_err(|e| format!("user token keys: {e}"))?;
         let signer = cfg.user_signer().map_err(|e| format!("USER_TOKEN_SIGNING_KEY: {e}"))?;
         if let Some(s) = &signer {
@@ -196,7 +197,7 @@ impl AuthContext {
         }
         Ok(Self {
             user_verifier: Arc::new(verifier),
-            service_verifier: Arc::new(service_keys.verifier().clone()),
+            service_verifier: Arc::new(service_verifier),
             user_signer: signer.map(Arc::new),
             legacy_signing: cfg.legacy_hs256,
             user_keys: Arc::new(user_keys),
@@ -509,32 +510,48 @@ where
 
 // ── Cached service-to-service token ───────────────────────────────────────────
 
-/// Thread-safe cached service JWT. Reuses the token until 5 seconds before expiry.
+/// Thread-safe cache of service-to-service tokens, one per service name. Reuses a token until 5 seconds before
+/// expiry. With `SERVICE_TOKEN_SIGNING_KEY` set (this service's own Ed25519 key, key id = service name) tokens are
+/// signed with it; otherwise with the shared secret passed to `get`, as before.
 pub struct ServiceTokenCache {
-    inner: Mutex<Option<(String, u64)>>, // (token, expiry_unix_secs)
+    inner: Mutex<std::collections::HashMap<String, (String, u64)>>, // name -> (token, expiry_unix_secs)
+    signing_key: Option<Vec<u8>>,
 }
 
 impl ServiceTokenCache {
+    /// Reads `SERVICE_TOKEN_SIGNING_KEY` (validated at start by `AuthContext::configure`).
     pub fn new() -> Self {
-        Self { inner: Mutex::new(None) }
+        let key = std::env::var("SERVICE_TOKEN_SIGNING_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .and_then(|v| hmmly_auth_opaque::wire::decode(&v).ok());
+        Self::with_signing_key(key)
     }
 
-    /// A valid service token for `service_name`, signed with `secret`; a new 60-second token is
-    /// made only when the cached one is nearly stale.
+    pub fn with_signing_key(signing_key: Option<Vec<u8>>) -> Self {
+        Self { inner: Mutex::new(std::collections::HashMap::new()), signing_key }
+    }
+
+    /// A valid service token for `service_name`; a new 60-second token is made only when the cached one is
+    /// nearly stale. `secret` is the legacy shared secret, used only when no signing key is configured.
     pub async fn get(&self, service_name: &str, secret: &str) -> Result<String, AuthError> {
         let mut guard = self.inner.lock().await;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        if let Some((token, expiry)) = guard.as_ref() {
+        if let Some((token, expiry)) = guard.get(service_name) {
             if *expiry > now + 5 {
                 return Ok(token.clone());
             }
         }
         let claims = ServiceClaims::new(service_name, Duration::from_secs(60));
-        let token = ServiceKeys::hs256(secret.as_bytes()).issue(&claims)?;
-        *guard = Some((token.clone(), claims.exp));
+        let token = match &self.signing_key {
+            Some(key) => Signer::<Service>::ed25519(key, service_name)?.issue(&claims)?,
+            None => ServiceKeys::hs256(secret.as_bytes()).issue(&claims)?,
+        };
+        guard.insert(service_name.to_string(), (token.clone(), claims.exp));
         Ok(token)
     }
 }
@@ -551,3 +568,5 @@ mod tests;
 mod tests_keys;
 #[cfg(test)]
 mod tests_opaque;
+#[cfg(test)]
+mod tests_service;
