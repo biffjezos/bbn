@@ -670,3 +670,5 @@ mod tests_opaque;
 mod tests_service;
 #[cfg(test)]
 mod tests_gateway;
+#[cfg(test)]
+mod tests_issuers;

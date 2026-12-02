@@ -158,6 +158,8 @@ User tokens were signed with one shared secret (`JWT_SECRET`) that every service
 
 Generate a pair without printing the private key: `cargo run -p bbn-auth --example keygen -- <dir> k1`, then `railway variable set USER_TOKEN_SIGNING_KEY --stdin --service authority < <dir>/k1.private.b64`, delete the file. Order: (1) public keys on **all** services, (2) signing key on the authority, (3) after 24 h `USER_TOKEN_LEGACY_HS256=off`, then `JWT_SECRET` can be removed from every service except where still needed.
 
+Only the authority issues tokens (guest, register, login). The users service used to issue one in two places and no longer does, so the authority is the single holder of the signing key (a test fails if another service calls `issue_user_token` or `issue_guest_token`): a password change returns `{ "ok": true }` without a token (the app signs the user out anyway), and an admin who changes their OWN tier or role is signed out by the token-version bump and logs in again (the admin page already shows "token invalidated" for that case). Until `USER_TOKEN_LEGACY_HS256=off`, a service that still holds `JWT_SECRET` could in principle mint HS256 tokens: that is the weakness the switch-off closes.
+
 
 ## Service-token keys (per-service Ed25519)
 

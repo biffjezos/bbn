@@ -5,7 +5,7 @@
 // ============================================================
 
 use std::env;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use axum::{
     extract::{FromRef, Path, Query, State},
@@ -14,7 +14,7 @@ use axum::{
     routing::{delete, get, patch, post, put},
     Router,
 };
-use bbn_auth::{ApiRejection, AuthContext, AuthError, AuthToken, BbnOpaque, RequireRegistered, ServiceToken, UserTokenParams};
+use bbn_auth::{ApiRejection, AuthContext, AuthError, AuthToken, BbnOpaque, RequireRegistered, ServiceToken};
 use common::{
     mongo::safe_object_id,
 };
@@ -67,8 +67,6 @@ struct AppState {
     db:                 Database,
     auth: AuthContext,
     opaque:             Arc<BbnOpaque>,
-    /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
-    user_jwt_ttl_secs:  Arc<RwLock<u64>>,
 }
 
 impl FromRef<AppState> for AuthContext {
@@ -79,18 +77,6 @@ impl FromRef<AppState> for Database {
 }
 
 // ── DB document types ─────────────────────────────────────────────────────────
-
-#[derive(Deserialize)]
-struct UserForToken {
-    #[serde(rename = "_id")]
-    id:            mongodb::bson::oid::ObjectId,
-    role:          Option<String>,
-    tier:          Option<String>,
-    #[serde(rename = "accountType")]
-    account_type:  String,
-    #[serde(rename = "tokenVersion")]
-    token_version: Option<i32>,
-}
 
 #[derive(Deserialize)]
 struct SearchUserDoc {
@@ -167,20 +153,6 @@ fn regex_escape(s: &str) -> String {
         }
         _ => vec![c],
     }).collect()
-}
-
-fn make_token(user: &UserForToken, auth: &AuthContext, ttl_secs: u64) -> Result<String, String> {
-    auth.issue_user_token(
-        UserTokenParams {
-            sub:          &user.id.to_hex(),
-            role:         match user.role.as_deref() { Some("admin") => "admin", Some("venue_manager") => "venue_manager", _ => "user" },
-            tier:         user.tier.as_deref().unwrap_or("regular"),
-            tv:           user.token_version.unwrap_or(0).max(0) as u32,
-            account_type: &user.account_type,
-            ttl_secs,
-        },
-    )
-    .map_err(|e| e.to_string())
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
@@ -1032,13 +1004,7 @@ async fn admin_put_setting(
         doc! { "key": &key },
         doc! { "$set": { "value": body.value } },
     ).await {
-        Ok(_) => {
-            // Refresh the in-process JWT TTL cache if the relevant key was changed.
-            if key == "jwt_user_ttl_secs" {
-                *state.user_jwt_ttl_secs.write().unwrap() = body.value as u64;
-            }
-            Json(json!({ "ok": true })).into_response()
-        }
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
         Err(e) => { eprintln!("[admin/settings PUT] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
     }
 }
@@ -1225,13 +1191,13 @@ async fn admin_patch_user(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "No changes provided." }))).into_response();
     }
 
-    let result = match state.db.collection::<UserForToken>("users")
+    let result = match state.db.collection::<TvDoc>("users")
         .find_one_and_update(
             doc! { "_id": oid },
             doc! { "$set": set_doc, "$inc": { "tokenVersion": 1 } },
         )
         .return_document(ReturnDocument::After)
-        .projection(doc! { "nickname": 1, "sex": 1, "age": 1, "role": 1, "tier": 1, "accountType": 1, "tokenVersion": 1 })
+        .projection(doc! { "tokenVersion": 1 })
         .await
     {
         Ok(Some(u)) => u,
@@ -1251,14 +1217,8 @@ async fn admin_patch_user(
             .await;
     }
 
-    // When admin patches their own account issue a fresh JWT so their session isn't immediately invalidated.
-    if claims.sub == id {
-        let ttl = *state.user_jwt_ttl_secs.read().unwrap();
-        if let Ok(token) = make_token(&result, &state.auth, ttl) {
-            return Json(json!({ "ok": true, "tokenVersion": tv, "token": token })).into_response();
-        }
-    }
-
+    // Only the authority issues tokens. An admin who changes their OWN tier or role is signed out (the token
+    // version moved) and logs in again; no token is returned from here.
     Json(json!({ "ok": true, "tokenVersion": tv })).into_response()
 }
 
@@ -1705,22 +1665,9 @@ async fn users_me_password_finish(
         }
     }
 
-    // Return a fresh JWT with the new tokenVersion
-    let updated = match state.db.collection::<UserForToken>("users")
-        .find_one(doc! { "_id": oid })
-        .projection(doc! { "opaqueRecord": 0 })
-        .await
-    {
-        Ok(Some(u)) => u,
-        Ok(None)    => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
-        Err(e)      => { eprintln!("[users/me/password/finish] re-fetch: {e}"); return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."); }
-    };
-
-    let ttl = *state.user_jwt_ttl_secs.read().unwrap();
-    match make_token(&updated, &state.auth, ttl) {
-        Ok(token) => Json(json!({ "ok": true, "token": token })).into_response(),
-        Err(e)    => { eprintln!("[users/me/password/finish] token: {e}"); pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.") }
-    }
+    // No token comes back from here: only the authority issues tokens, and the app signs the user out after a
+    // password change (the old tokens are revoked by the token version bump).
+    Json(json!({ "ok": true })).into_response()
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -1749,31 +1696,12 @@ async fn main() {
             .unwrap_or_else(|e| { eprintln!("FATAL: OPAQUE_SERVER_SETUP rejected: {e}"); std::process::exit(1); }),
     );
 
-    // Load initial JWT TTL from admin_settings (falls back to 86400 if not yet seeded).
-    let initial_ttl = read_setting(&db, "jwt_user_ttl_secs", 86_400).await as u64;
-    let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
-
     let state = AppState {
         auth: AuthContext::configure(bbn_auth::audience::USERS, &cfg.jwt_secret, &cfg.service_secret, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         opaque,
-        user_jwt_ttl_secs,
     };
-
-    // Background task: refresh JWT TTL from admin_settings every 60 s.
-    {
-        let state2 = state.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-            interval.tick().await; // skip first tick (already loaded)
-            loop {
-                interval.tick().await;
-                let v = read_setting(&state2.db, "jwt_user_ttl_secs", 86_400).await as u64;
-                *state2.user_jwt_ttl_secs.write().unwrap() = v;
-            }
-        });
-    }
 
     let app = Router::new()
         .route("/health",                    get(health))
