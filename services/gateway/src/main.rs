@@ -67,6 +67,7 @@ struct Config {
     msg_url:        String,
     fav_url:        String,
     blocks_url:     String,
+    verify_url:     String,
 }
 
 impl Config {
@@ -78,6 +79,7 @@ impl Config {
             "MSG_SERVICE_URL",       "MSG_SERVICE_ALLOWED_HOST",
             "FAV_SERVICE_URL",       "FAV_SERVICE_ALLOWED_HOST",
             "BLOCKS_SERVICE_URL",    "BLOCKS_SERVICE_ALLOWED_HOST",
+            "VERIFY_SERVICE_URL",    "VERIFY_SERVICE_ALLOWED_HOST",
             "CORS_ORIGINS",
         ];
         let missing: Vec<_> = required.iter().filter(|k| env::var(k).is_err()).collect();
@@ -94,6 +96,7 @@ impl Config {
             msg_url:       parse_service_url(&env::var("MSG_SERVICE_URL").unwrap(),       "MSG_SERVICE_URL",       &env::var("MSG_SERVICE_ALLOWED_HOST").unwrap())?,
             fav_url:       parse_service_url(&env::var("FAV_SERVICE_URL").unwrap(),       "FAV_SERVICE_URL",       &env::var("FAV_SERVICE_ALLOWED_HOST").unwrap())?,
             blocks_url:    parse_service_url(&env::var("BLOCKS_SERVICE_URL").unwrap(),    "BLOCKS_SERVICE_URL",    &env::var("BLOCKS_SERVICE_ALLOWED_HOST").unwrap())?,
+            verify_url:    parse_service_url(&env::var("VERIFY_SERVICE_URL").unwrap(),    "VERIFY_SERVICE_URL",    &env::var("VERIFY_SERVICE_ALLOWED_HOST").unwrap())?,
         })
     }
 }
@@ -111,6 +114,7 @@ pub struct AppState {
     pub msg_url:         String,
     pub fav_url:         String,
     pub blocks_url:      String,
+    pub verify_url:      String,
     pub http:            reqwest::Client,
     pub svc_token_cache: Arc<ServiceTokenCache>,
     /// Signs the per-service identity assertions (GATEWAY_ASSERTION_SIGNING_KEY).
@@ -120,9 +124,16 @@ pub struct AppState {
     pub lim_guest:       LiveLimiter,
     pub lim_api:         LiveLimiter,
     pub lim_msg:         LiveLimiter,
+    /// The live human check (per client address): a check is two requests.
+    pub lim_verify:      LiveLimiter,
     pub health_cache:    Arc<Mutex<Option<HealthCache>>>,
     pub send_buckets:    SendBuckets,
 }
+
+/// The largest body of `POST /api/verify/frames` (the service refuses more than this too).
+const VERIFY_FRAMES_BODY_LIMIT: usize = 3 * 1024 * 1024;
+/// The largest body of `PUT /api/verify/headshot` (one sealed JPEG; the service refuses more than this too).
+const VERIFY_HEADSHOT_BODY_LIMIT: usize = 400 * 1024;
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
@@ -176,6 +187,7 @@ async fn main() {
         msg_url:         cfg.msg_url,
         fav_url:         cfg.fav_url,
         blocks_url:      cfg.blocks_url,
+        verify_url:      cfg.verify_url,
         http,
         svc_token_cache: svc_cache,
         lim_login:    live_lim(10,  Duration::from_secs(900)),
@@ -183,6 +195,7 @@ async fn main() {
         lim_guest:    live_lim(40,  Duration::from_secs(3600)),
         lim_api:      live_lim(120, Duration::from_secs(60)),
         lim_msg:      live_lim(30,  Duration::from_secs(60)),
+        lim_verify:   live_lim(20,  Duration::from_secs(3600)),
         health_cache:    Arc::new(Mutex::new(None)),
         send_buckets:    Arc::new(Mutex::new(HashMap::new())),
     };
@@ -224,6 +237,7 @@ async fn main() {
                 refresh!(s2.lim_guest,    "guest_rate_max",    "guest_rate_window_secs",    40,  3600);
                 refresh!(s2.lim_api,      "api_rate_max",      "api_rate_window_secs",      120,   60);
                 refresh!(s2.lim_msg,      "msg_ip_rate_max",   "msg_ip_rate_window_secs",   30,    60);
+                refresh!(s2.lim_verify,   "verify_rate_max",   "verify_rate_window_secs",   20,  3600);
             }
         });
     }
@@ -277,6 +291,13 @@ async fn main() {
         .route("/api/favourites/is-mutual/{uid}", get(fav_is_mutual))
         .route("/api/favourites/{uid}",           post(fav_add).delete(fav_remove))
         // Blocks
+        // Live human check (guests allowed). The frames carry up to 16 sealed images: only this route may be larger
+        // than the global body limit, and only up to the bound the verification service itself enforces.
+        .route("/api/verify/session", post(verify_session))
+        .route("/api/verify/frames",  post(verify_frames).layer(DefaultBodyLimit::max(VERIFY_FRAMES_BODY_LIMIT)))
+        // The sealed headshot (registered accounts, their own only; the service decides). Also larger than the global limit.
+        .route("/api/verify/headshot", get(verify_headshot_get).put(verify_headshot_put).delete(verify_headshot_delete).layer(DefaultBodyLimit::max(VERIFY_HEADSHOT_BODY_LIMIT)))
+
         .route("/api/blocks",       get(blocks_list))
         .route("/api/blocks/{uid}", post(blocks_add).delete(blocks_remove))
         // Notifications
@@ -311,4 +332,64 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[gateway] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod verify_limit_tests {
+    use super::*;
+    use axum::{body::Bytes, routing::post, Router};
+
+    /// The same layering as the real router: a global limit, and a larger one on the frames route only.
+    fn app() -> Router {
+        Router::new()
+            .route("/api/verify/frames", post(|b: Bytes| async move { b.len().to_string() }).layer(DefaultBodyLimit::max(VERIFY_FRAMES_BODY_LIMIT)))
+            .route("/api/verify/headshot", post(|b: Bytes| async move { b.len().to_string() }).layer(DefaultBodyLimit::max(VERIFY_HEADSHOT_BODY_LIMIT)))
+            .route("/api/other", post(|b: Bytes| async move { b.len().to_string() }))
+            .layer(DefaultBodyLimit::max(65536))
+    }
+
+    async fn post_len(path: &str, n: usize) -> u16 {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app()).await.unwrap(); });
+        reqwest::Client::new().post(format!("http://127.0.0.1:{port}{path}")).body(vec![0u8; n]).send().await.unwrap().status().as_u16()
+    }
+
+    #[tokio::test]
+    async fn only_the_frames_route_may_exceed_the_global_limit_and_only_up_to_its_own() {
+        assert_eq!(post_len("/api/other", 60_000).await, 200);
+        assert_eq!(post_len("/api/other", 70_000).await, 413, "the global limit still holds elsewhere");
+        assert_eq!(post_len("/api/verify/frames", 2 * 1024 * 1024).await, 200);
+        assert_eq!(post_len("/api/verify/frames", VERIFY_FRAMES_BODY_LIMIT + 1).await, 413);
+        assert_eq!(post_len("/api/verify/headshot", 300 * 1024).await, 200);
+        assert_eq!(post_len("/api/verify/headshot", VERIFY_HEADSHOT_BODY_LIMIT + 1).await, 413);
+    }
+
+    // Guard: the real router must use that layering for exactly these two routes. The patterns are assembled from
+    // pieces so that this test's own text cannot satisfy them.
+    #[test]
+    fn the_real_router_wires_the_verification_routes_with_their_own_limit() {
+        let src = include_str!("main.rs");
+        let frames = [".route(\"/api/verify/frames\",  ", "post(verify_frames)", ".layer(DefaultBodyLimit::max(VERIFY_FRAMES_BODY_LIMIT))"].concat();
+        let session = [".route(\"/api/verify/session\", ", "post(verify_session))"].concat();
+        assert!(src.contains(&frames), "the frames route lost its own body limit");
+        assert!(src.contains(&session), "the session route is not wired");
+        let headshot = [".route(\"/api/verify/headshot\", ", "get(verify_headshot_get).put(verify_headshot_put).delete(verify_headshot_delete)", ".layer(DefaultBodyLimit::max(VERIFY_HEADSHOT_BODY_LIMIT))"].concat();
+        assert!(src.contains(&headshot), "the headshot route lost its own body limit");
+        // and no other route may carry that larger limit
+        let larger = [".layer(DefaultBodyLimit::max(", "VERIFY_FRAMES_BODY_LIMIT"].concat();
+        assert_eq!(src.matches(&larger).count(), 3, "the limit belongs to the real frames route only (the other two are this test: its model router and its pattern)");
+    }
+
+    // Guard: deleting an account asks the verification service to delete the sealed headshot BEFORE the account itself
+    // goes (so nothing of it outlives the request). Patterns are assembled so this test cannot satisfy itself.
+    #[test]
+    fn account_deletion_removes_the_headshot_first() {
+        let src = include_str!("handlers.rs");
+        let start = src.find(["pub async fn users_", "delete_me"].concat().as_str()).expect("the delete handler");
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        let headshot = body.find(["/verify/", "headshot"].concat().as_str()).expect("it deletes the headshot");
+        let account = body.find(["format!(\"{}/users/", "me\""].concat().as_str()).expect("it deletes the account");
+        assert!(headshot < account, "the headshot must be deleted before the account");
+    }
 }

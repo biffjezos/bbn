@@ -213,7 +213,7 @@ pub async fn proxy(
     // SSRF guard — reject any URL not rooted at a known internal service.
     let allowed = [
         &state.authority_url, &state.user_url, &state.loc_url,
-        &state.msg_url, &state.fav_url, &state.blocks_url,
+        &state.msg_url, &state.fav_url, &state.blocks_url, &state.verify_url,
     ];
     if !allowed.iter().any(|base| url.starts_with(base.as_str())) {
         eprintln!("[gateway] proxy: rejected non-internal URL: {url}");
@@ -234,7 +234,7 @@ pub async fn proxy(
     if let Some(ref id) = identity {
         // A signed assertion for exactly the service this request goes to (valid 30 s): the only way a service
         // learns who the user is. No plain identity headers are sent (and none would be believed).
-        let audience = audience_for_url(&url, [&state.authority_url, &state.user_url, &state.loc_url, &state.msg_url, &state.fav_url]);
+        let audience = audience_for_url(&url, [&state.authority_url, &state.user_url, &state.loc_url, &state.msg_url, &state.fav_url, &state.verify_url]);
         let gi = bbn_auth::GatewayIdentity {
             sub: id.sub.clone(), role: id.role.clone(), account_type: id.account_type.clone(), tier: id.tier.clone(),
             tv: id.tv, features: id.features.clone(),
@@ -261,15 +261,16 @@ pub async fn proxy(
 }
 
 /// The service an internal URL goes to, by the base URL it starts with: the audience of the assertion made for it.
-/// `bases` = [authority, users, location, messages, favourites]; anything else is the blocks service (the SSRF guard
-/// in `proxy` has already refused every URL that is not one of the six).
-pub fn audience_for_url(url: &str, bases: [&String; 5]) -> &'static str {
-    const NAMES: [&str; 5] = [
+/// `bases` = [authority, users, location, messages, favourites, verification]; anything else is the blocks service (the
+/// SSRF guard in `proxy` has already refused every URL that is not one of the seven).
+pub fn audience_for_url(url: &str, bases: [&String; 6]) -> &'static str {
+    const NAMES: [&str; 6] = [
         bbn_auth::audience::AUTHORITY,
         bbn_auth::audience::USERS,
         bbn_auth::audience::LOCATION,
         bbn_auth::audience::MESSAGES,
         bbn_auth::audience::FAVOURITES,
+        bbn_auth::audience::VERIFICATION,
     ];
     bases.iter().position(|b| url.starts_with(b.as_str())).map_or(bbn_auth::audience::BLOCKS, |i| NAMES[i])
 }
@@ -280,13 +281,14 @@ mod audience_tests {
 
     #[test]
     fn every_internal_url_gets_the_audience_of_its_service() {
-        let [a, u, l, m, f] = ["http://authority:8081", "http://users:8082", "http://location:8083", "http://messages:8084", "http://favourites:8085"].map(String::from);
-        let bases = [&a, &u, &l, &m, &f];
+        let [a, u, l, m, f, v] = ["http://authority:8081", "http://users:8082", "http://location:8083", "http://messages:8084", "http://favourites:8085", "http://verification:8087"].map(String::from);
+        let bases = [&a, &u, &l, &m, &f, &v];
         assert_eq!(audience_for_url("http://authority:8081/tiers/info", bases), "authority");
         assert_eq!(audience_for_url("http://users:8082/users/me", bases), "users");
         assert_eq!(audience_for_url("http://location:8083/location", bases), "location");
         assert_eq!(audience_for_url("http://messages:8084/messages/65f", bases), "messages");
         assert_eq!(audience_for_url("http://favourites:8085/favourites", bases), "favourites");
+        assert_eq!(audience_for_url("http://verification:8087/verify/session", bases), "verification");
         assert_eq!(audience_for_url("http://blocks:8086/blocks", bases), "blocks");
     }
 }

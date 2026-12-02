@@ -80,9 +80,9 @@ set_var() { # NAME service [file] [value] -> value from the file (private) or th
 }
 
 echo "1/4 public keys"
-for s in authority users blocks favourites location messages gateway server; do set_var USER_TOKEN_PUBLIC_KEYS "$s" "" "$USER_PUB"; done
-for s in authority users blocks favourites location messages; do set_var SERVICE_PUBLIC_KEYS "$s" "" "$SVC_PUB"; done
-for s in authority users blocks favourites location messages gateway; do set_var GATEWAY_ASSERTION_PUBLIC_KEYS "$s" "" "$GW_PUB"; done
+for s in authority users blocks verification favourites location messages gateway server; do set_var USER_TOKEN_PUBLIC_KEYS "$s" "" "$USER_PUB"; done
+for s in authority users blocks verification favourites location messages; do set_var SERVICE_PUBLIC_KEYS "$s" "" "$SVC_PUB"; done
+for s in authority users blocks verification favourites location messages gateway; do set_var GATEWAY_ASSERTION_PUBLIC_KEYS "$s" "" "$GW_PUB"; done
 echo "2/4 authority signing key"
 set_var USER_TOKEN_SIGNING_KEY authority "$DIR/k1.private.b64"
 echo "3/4 gateway keys"

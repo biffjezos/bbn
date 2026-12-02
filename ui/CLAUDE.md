@@ -9,8 +9,8 @@ Work only in `ui/`. Do not read or modify `services/` or `.claude/` unless expli
 Vanilla JS (ES6+), HTML5, CSS3. No build step. No frameworks. No new external dependencies.
 
 ## Never Do
-- Change `var DEBUG` in `ui/scripts/api.js` without explicit permission.
-- Modify `ui/scripts/crypto.js` or `ui/scripts/crypto-worker.js`.
+- Change `const DEBUG` in `ui/scripts/lib/api.js` without explicit permission.
+- Modify `ui/scripts/lib/crypto.js` or `ui/scripts/lib/crypto-worker.js`.
 - Expose credentials, tokens, passwords, or PII in the DOM, localStorage, logs, or network requests beyond what the existing auth flow already stores.
 - Add CDN scripts or new dependencies.
 

@@ -120,7 +120,9 @@ const FIXED_HEADERS: [(&str, &str); 6] = [
     ("x-content-type-options", "nosniff"),
     ("x-frame-options", "DENY"),
     ("referrer-policy", "strict-origin-when-cross-origin"), // OSM tile policy needs the origin as referer
-    ("permissions-policy", "geolocation=(self), camera=(), microphone=(), payment=(), usb=(), interest-cohort=()"),
+    // The camera is for the live human check on our own origin only (it starts after a click on Start); the
+    // microphone stays off for everybody.
+    ("permissions-policy", "geolocation=(self), camera=(self), microphone=(), payment=(), usb=(), interest-cohort=()"),
     ("strict-transport-security", "max-age=31536000; includeSubDomains"),
     ("cross-origin-opener-policy", "same-origin"),
 ];
@@ -580,5 +582,24 @@ mod tests {
         let (a, b) = (new_report_key(), new_report_key());
         assert_eq!(a.len(), 32);
         assert!(a.bytes().all(|c| c.is_ascii_hexdigit()) && a != b);
+    }
+}
+
+#[cfg(test)]
+mod permissions_tests {
+    use super::FIXED_HEADERS;
+
+    fn policy() -> &'static str {
+        FIXED_HEADERS.iter().find(|(n, _)| *n == "permissions-policy").expect("permissions-policy header").1
+    }
+
+    // The live human check needs the camera on our own origin; nothing else may get it, and the microphone is never used.
+    #[test]
+    fn the_camera_is_for_our_own_origin_only_and_the_microphone_for_nobody() {
+        let p = policy();
+        assert!(p.contains("camera=(self)"), "{p}");
+        assert!(!p.contains("camera=*") && !p.contains("camera=()"), "{p}");
+        assert!(p.contains("microphone=()"), "{p}");
+        assert!(p.contains("geolocation=(self)"), "{p}");
     }
 }

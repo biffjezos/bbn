@@ -57,6 +57,33 @@ export function blob_needs_rewrap(blob) {
 }
 
 /**
+ * Derive a sealing keypair from the account's P-256 private key (PKCS#8) and a non-empty `label` (at most 1 KiB),
+ * deterministically: `{ privateKey: Uint8Array (PKCS#8), publicKey: Uint8Array (raw, 65 bytes) }`. Seal to the derived
+ * key, never to the account key itself. Throws `EMPTY_LABEL`, `TOO_LARGE` or `BAD_PRIVATE_KEY`.
+ * @param {Uint8Array | number[]} account_private
+ * @param {Uint8Array | number[]} label
+ * @returns {any}
+ */
+export function derive_sealing_keypair(account_private, label) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passArray8ToWasm0(account_private, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArray8ToWasm0(label, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.derive_sealing_keypair(ptr0, len0, ptr1, len1);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * The fingerprint digits (8 groups of 4) for the pair. Pass raw key bytes, not base64 text.
  * @param {string} own_account
  * @param {Uint8Array | number[]} own_key
@@ -98,6 +125,20 @@ export function fingerprint(own_account, own_key, their_account, their_key) {
     } finally {
         wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
     }
+}
+
+/**
+ * Generate a P-256 sealing keypair: `{ privateKey: Uint8Array (PKCS#8), publicKey: Uint8Array (raw, 65 bytes) }`.
+ * The private key is plain bytes in JavaScript memory, which cannot be wiped: services that must hold a key
+ * only in RAM should use the native Rust API.
+ * @returns {any}
+ */
+export function generate_sealing_keypair() {
+    const ret = wasm.generate_sealing_keypair();
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -177,6 +218,71 @@ export function observe_key(stored, viewer, contact, key) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Open sealed data with the recipient's PKCS#8 private key and the same `context`. Throws `BAD_PRIVATE_KEY`,
+ * `BAD_SEALED`, `EMPTY_CONTEXT`, `TOO_LARGE`, or `DECRYPT_FAILED` (wrong key, wrong context or altered data).
+ * @param {Uint8Array | number[]} recipient_private
+ * @param {Uint8Array | number[]} sealed
+ * @param {Uint8Array | number[]} context
+ * @returns {Uint8Array}
+ */
+export function open_sealed(recipient_private, sealed, context) {
+    let ptr0, len0, ptr1, len1, ptr2, len2;
+    try {
+        ptr0 = passArray8ToWasm0(recipient_private, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = passArray8ToWasm0(context, wasm.__wbindgen_malloc);
+        len2 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.open_sealed(ptr0, len0, ptr1, len1, ptr2, len2);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v4;
+}
+
+/**
+ * Seal `plaintext` to a recipient's raw 65-byte P-256 public key, bound to `context` (mandatory, at most 1 KiB).
+ * Anyone with the public key can seal; the sender is not authenticated. Throws `BAD_PUBLIC_KEY`, `EMPTY_CONTEXT`,
+ * `TOO_LARGE` (plaintext over 8 MiB or context over 1 KiB) or `RNG_FAILED`.
+ * @param {Uint8Array | number[]} recipient_public
+ * @param {Uint8Array | number[]} plaintext
+ * @param {Uint8Array | number[]} context
+ * @returns {Uint8Array}
+ */
+export function seal_to_key(recipient_public, plaintext, context) {
+    let ptr0, len0, ptr1, len1, ptr2, len2;
+    try {
+        ptr0 = passArray8ToWasm0(recipient_public, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArray8ToWasm0(plaintext, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = passArray8ToWasm0(context, wasm.__wbindgen_malloc);
+        len2 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.seal_to_key(ptr0, len0, ptr1, len1, ptr2, len2);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v4;
 }
 
 /**
@@ -304,6 +410,10 @@ function __wbg_get_imports() {
         },
         __wbg_new_cd4348290afae586: function() {
             const ret = new Object();
+            return ret;
+        },
+        __wbg_new_from_slice_b8daf545a41c6aa0: function(arg0, arg1) {
+            const ret = new Uint8Array(getArrayU8FromWasm0(arg0, arg1));
             return ret;
         },
         __wbg_new_with_length_01b143a7e5dd5a3e: function(arg0) {

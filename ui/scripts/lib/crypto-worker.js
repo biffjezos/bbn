@@ -11,7 +11,7 @@
 // hmmly-keys has had no independent human review (AI agents only); see docs.
 // ============================================================
 
-import initKeys, { wrap_private_key, unwrap_private_key, blob_needs_rewrap } from '../keys-client/hmmly_keys_wasm.js';
+import initKeys, { wrap_private_key, unwrap_private_key, blob_needs_rewrap, derive_sealing_keypair, seal_to_key, open_sealed } from '../keys-client/hmmly_keys_wasm.js';
 import { passwordNew } from './password-normalize.js';
 
 const keysReady = initKeys();
@@ -23,6 +23,12 @@ let _privateKey = null;  // extractable: false — never exported
 let _publicKey  = null;  // extractable: true  — public by definition
 let _exportKey  = null;  // Uint8Array(64): OPAQUE export key of this session (never leaves the worker)
 let _account    = null;  // stable account id (the token's sub) the key is bound to
+// The headshot sealing key pair: DERIVED (one-way, label below) from the account key whenever that key is created
+// or unlocked, never stored anywhere, wiped on lock and on logout. Sealing to a derived key instead of the account
+// key keeps the message protocol (raw ECDH, no KDF) and the sealed box apart (hmmly-keys design-seal.md).
+let _sealPrivate = null; // Uint8Array, PKCS#8 of the derived sealing key
+let _sealPublic  = null; // Uint8Array(65), raw point
+const HEADSHOT_LABEL = 'headshot/v1';
 
 // ── Helpers ──────────────────────────────────────────────────
 
@@ -103,7 +109,29 @@ async function deriveSharedKey(theirPublicKeyB64) {
   );
 }
 
+function wipeSealKeys() {
+  if (_sealPrivate) wipe(_sealPrivate);
+  _sealPrivate = null;
+  _sealPublic  = null;
+}
+
+// Derive the sealing key pair from the account key's PKCS#8 (only available while the key is created or unwrapped).
+function deriveSealKeys(pkcs8) {
+  wipeSealKeys();
+  const d = derive_sealing_keypair(pkcs8, new TextEncoder().encode(HEADSHOT_LABEL));
+  _sealPrivate = new Uint8Array(d.privateKey);
+  _sealPublic  = new Uint8Array(d.publicKey);
+  try { wipe(d.privateKey); } catch { /* the copy that came out of wasm; best effort */ }
+}
+
+// The headshot is bound to the account: a sealed headshot of one account does not open for another.
+function headshotContext() {
+  if (!_account) throw new Error('NEEDS_LOGIN');
+  return new TextEncoder().encode(`bbn/headshot/v1/${_account}`);
+}
+
 function wipeSession() {
+  wipeSealKeys();
   if (_exportKey) wipe(_exportKey);
   _exportKey = null;
   _account   = null;
@@ -141,6 +169,8 @@ const CMD = {
     try {
       encBlob   = await wrapV1(pkcs8, password, _exportKey, _account);
       _privateKey = await crypto.subtle.importKey('pkcs8', pkcs8, ECDH_PARAMS, false, ['deriveKey']);
+      await keysReady;
+      deriveSealKeys(pkcs8);
     } finally { wipe(pkcs8); }
     _publicKey = keypair.publicKey;
     return { publicKeyB64: await exportPublicKey(_publicKey), encBlob };
@@ -169,9 +199,10 @@ const CMD = {
       }
       _privateKey = await crypto.subtle.importKey('pkcs8', pkcs8, ECDH_PARAMS, false, ['deriveKey']);
       _publicKey  = await crypto.subtle.importKey('raw', b642buf(publicKeyB64), ECDH_PARAMS, true, []);
+      deriveSealKeys(pkcs8);
       return { ok: true, newBlob };
     } catch {
-      _privateKey = null; _publicKey = null;
+      _privateKey = null; _publicKey = null; wipeSealKeys();
       return { ok: false, reason: 'bad_blob' };
     } finally { if (pkcs8) wipe(pkcs8); }
   },
@@ -180,6 +211,7 @@ const CMD = {
     // The export key stays: unlocking needs the password too, and a page that stays open keeps working.
     _privateKey = null;
     _publicKey  = null;
+    wipeSealKeys();
     return {};
   },
 
@@ -198,6 +230,22 @@ const CMD = {
 
   isUnlocked() {
     return { unlocked: _privateKey !== null };
+  },
+
+  // The headshot (a JPEG, base64) sealed to the derived sealing key and bound to this account: only the owner,
+  // with the account unlocked, can open it again. Needs the account key (created or unlocked in this session).
+  async sealHeadshot({ jpegB64 }) {
+    if (!_sealPublic) throw new Error('NO_SEALING_KEY');
+    await keysReady;
+    return { sealedB64: buf2b64(seal_to_key(_sealPublic, new Uint8Array(b642buf(jpegB64)), headshotContext())) };
+  },
+
+  // For the owner only, when they choose to show the headshot (for example an age check). Returns the JPEG as base64.
+  async openHeadshot({ sealedB64 }) {
+    if (!_sealPrivate) throw new Error('NO_SEALING_KEY');
+    await keysReady;
+    const jpeg = open_sealed(_sealPrivate, new Uint8Array(b642buf(sealedB64)), headshotContext());
+    try { return { jpegB64: buf2b64(jpeg) }; } finally { wipe(jpeg); }
   },
 
   async getPublicKeyB64() {

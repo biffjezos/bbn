@@ -115,7 +115,6 @@ impl I18n {
 
     pub fn available(&self) -> &[LangInfo] { &self.available }
     pub fn codes(&self) -> impl Iterator<Item = &String> { self.own.keys() }
-    pub fn own_messages(&self, lang: &str) -> Option<&Messages> { self.own.get(lang) }
 
     /// Messages to serve for `lang` (default language underneath).
     pub fn messages(&self, lang: &str) -> Option<Arc<Messages>> { self.merged.get(lang).cloned() }

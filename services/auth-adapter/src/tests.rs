@@ -140,7 +140,7 @@ async fn an_expired_token_is_refused() {
     let keys = Keys::new();
     let r = app(&keys).await;
     let signer = Signer::<User>::ed25519(&keys.user.private, "k1").unwrap();
-    let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into(), jti: None };
+    let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
     let mut claims = Claims::new("g", "guest", None, Duration::from_secs(60), ext);
     claims.iat = now() - 7200;
     claims.exp = now() - 3600;
@@ -175,7 +175,7 @@ async fn alg_none_and_foreign_keys_are_refused() {
     // signed with another Ed25519 key under the right key id
     let other = pair();
     let signer = Signer::<User>::ed25519(&other.private, "k1").unwrap();
-    let ext = BbnExt { tier: Some("regular".into()), account_type: "user".into(), jti: None };
+    let ext = BbnExt { tier: Some("regular".into()), account_type: "user".into() };
     let claims = Claims::new("x", "admin", Some(0), Duration::from_secs(600), ext);
     let (st, _) = call(&r, "/admin", &bearer_header(&signer.issue(&claims).unwrap())).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
@@ -235,7 +235,7 @@ async fn plain_identity_headers_are_never_believed() {
 }
 
 #[tokio::test]
-async fn every_token_has_its_own_id() {
+async fn every_registered_token_has_its_own_id_and_a_guest_has_none() {
     let keys = Keys::new();
     let ctx = keys.issuer().await;
     let a = ctx.decode_user_token(&keys.user_token("user").await).unwrap();
@@ -243,7 +243,8 @@ async fn every_token_has_its_own_id() {
     let (ja, jb) = (a.jti.clone().unwrap(), b.jti.clone().unwrap());
     assert!(ja.len() == 32 && ja.bytes().all(|c| c.is_ascii_hexdigit()) && ja != jb, "{ja} {jb}");
     assert!(a.exp > now(), "the claims carry the expiry (the deny list entry lives until then)");
-    assert!(ctx.decode_user_token(&keys.guest_token("g").await).unwrap().jti.is_some());
+    // A guest has nothing to revoke, and a token with an id costs a revocation lookup on every request that verifies it.
+    assert!(ctx.decode_user_token(&keys.guest_token("g").await).unwrap().jti.is_none());
 }
 
 /// The revocation check: guests and tokens without an id are not looked up; a registered token IS, and a database

@@ -22,6 +22,7 @@ import { OpaqueClient } from './lib/opaque-client.js';
 import { initMyProfile, initPublicProfile } from './lib/profile.js';
 import { PWAInstall } from './lib/pwa-install.js';
 import { initSettings } from './lib/settings.js';
+import { initVerify, getAttestation, resetVerified } from './lib/verify.js';
 import { warmUpBackend } from './lib/warmup.js';
 
 // ------------------ Constants ------------------
@@ -230,10 +231,19 @@ function wireAuthForms() {
   // (An inline onfocus attribute would need 'unsafe-inline' in the Content-Security-Policy.)
   document.getElementById('regPassword')?.addEventListener('focus', (e) => e.target.removeAttribute('readonly'), { once: true });
 
+  initVerify();
+
   const registerForm = document.getElementById('registerForm');
   if (registerForm) {
     registerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      // The disabled button is not the only guard: no attestation, no registration.
+      if (!getAttestation()) {
+        const err = document.getElementById('registerError');
+        err.textContent = t('register.verify_required.error');
+        err.classList.remove('d-none');
+        return;
+      }
       const email    = document.getElementById('regEmail').value.trim();
       const nickname = document.getElementById('regNickname').value.trim();
       const password = document.getElementById('regPassword').value;
@@ -247,6 +257,7 @@ function wireAuthForms() {
       try {
         await Auth.register({ email, nickname, password, age, sex, adminSetupCode });
         await refreshAppState(); // the first admin changes the state of the app
+        resetVerified(); // a new attestation is needed for the next registration
         bootstrap.Modal.getInstance(document.getElementById('registerModal'))?.hide();
       } catch (err) {
         errorEl.textContent = err.message || t('app.register_failed.error');
@@ -255,7 +266,7 @@ function wireAuthForms() {
         document.getElementById('regPassword').value = '';
         const codeEl = document.getElementById('regAdminCode');
         if (codeEl) codeEl.value = '';
-        btn.disabled = false;
+        btn.disabled = !getAttestation();
       }
     });
   }

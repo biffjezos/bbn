@@ -22,6 +22,8 @@ COPY services/gateway/Cargo.toml ./gateway/Cargo.toml
 RUN mkdir -p ./gateway/src && echo 'fn main(){}' > ./gateway/src/main.rs
 # Build target
 COPY services/server ./server
+COPY services/verification-service/Cargo.toml ./verification-service/Cargo.toml
+RUN mkdir -p ./verification-service/src && echo 'fn main(){}' > ./verification-service/src/main.rs
 RUN cargo build --release -p server
 
 # ── Runtime stage ─────────────────────────────────────────────

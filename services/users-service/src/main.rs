@@ -907,6 +907,8 @@ async fn seed_default_settings(db: &Database) {
         ("login_rate_window_secs",     900,      "rate_limits", "Login: window (s)",                "Window size in seconds for login rate limiter.",                     false),
         ("register_rate_max",          5,        "rate_limits", "Register: max requests",           "Maximum registration attempts per window (per IP).",                 false),
         ("register_rate_window_secs",  3600,     "rate_limits", "Register: window (s)",             "Window size in seconds for register rate limiter.",                  false),
+        ("verify_rate_max",            20,       "rate_limits", "Verification: max requests",       "Maximum live human check requests per window (per IP); one check is two requests.", false),
+        ("verify_rate_window_secs",    3600,     "rate_limits", "Verification: window (s)",         "Window size in seconds for the live human check limiter.",           false),
         ("api_rate_max",               120,      "rate_limits", "API: max requests",                "Maximum general API requests per window (per IP).",                  false),
         ("api_rate_window_secs",       60,       "rate_limits", "API: window (s)",                  "Window size in seconds for general API rate limiter.",               false),
         ("guest_rate_max",             40,       "rate_limits", "Guest session: max requests",      "Maximum guest-session creations per window (per IP).",               false),

@@ -25,6 +25,7 @@ const PORT = {
   messages: 8084,
   favourites: 8085,
   blocks: 8086,
+  verification: 8087,
 } as const;
 type Name = keyof typeof PORT;
 
@@ -52,6 +53,11 @@ export default defineRailway(() => {
   const USER_TOKEN_PUBLIC_KEYS = preserve();
   const SERVICE_PUBLIC_KEYS = preserve();
   const GATEWAY_ASSERTION_PUBLIC_KEYS = preserve();
+  // The live human check's attestation key pair (key id `verification`, one purpose only): the private key on the
+  // verification service alone, the public key on it and on the public server (the page pins it). Set by
+  // scripts/create-attestation-key.sh; never write a value here (an apply would replace the real key with it).
+  const ATTESTATION_SIGNING_KEY = preserve();
+  const ATTESTATION_PUBLIC_KEYS = preserve();
   const verifyKeys = { USER_TOKEN_PUBLIC_KEYS, SERVICE_PUBLIC_KEYS, GATEWAY_ASSERTION_PUBLIC_KEYS };
 
   const svc = <E extends Record<string, any>>(n: Name, env: E) =>
@@ -89,6 +95,19 @@ export default defineRailway(() => {
   });
 
   const blocks = svc("blocks", { ...mongoEnv });
+
+  // Live human check: footage only in memory; the only thing it stores is each account's SEALED headshot (ciphertext
+  // that only the owner can open), in its OWN database: the same MongoDB for now, but a separate database name and
+  // connection variable, so it can move to a better protected database by changing VERIFICATION_MONGO_URI.
+  // The key that signs its attestations is added with the attestation release (see docs/verification-service.md).
+  const verification = svc("verification", {
+    ...verifyKeys,
+    VERIFICATION_MONGO_URI: db.env.MONGO_URL,
+    VERIFICATION_DB_NAME: "verification",
+    ATTESTATION_SIGNING_KEY,
+    ATTESTATION_PUBLIC_KEYS,
+    RUST_LOG: "info",
+  });
 
   const favourites = svc("favourites", {
     ...mongoEnv,
@@ -145,6 +164,8 @@ export default defineRailway(() => {
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     BLOCKS_SERVICE_URL: internal("blocks"),
     BLOCKS_SERVICE_ALLOWED_HOST: host("blocks"),
+    VERIFY_SERVICE_URL: internal("verification"),
+    VERIFY_SERVICE_ALLOWED_HOST: host("verification"),
     // Which X-Forwarded-For entry, counted from the right, is the client (services/gateway/src/proxy.rs).
     // Measured on Railway: the edge writes exactly [client, edge node], so 2. A wrong value lets clients dodge
     // the per-IP limits (too small a pick of an edge node = shared by everyone, too large = client-forgeable).
@@ -158,6 +179,7 @@ export default defineRailway(() => {
   // the server falls back to the git commit SHA (an empty value would NOT).
   const server = svc("server", {
     USER_TOKEN_PUBLIC_KEYS,
+    ATTESTATION_PUBLIC_KEYS, // optional: without it the live human check cannot start (the page refuses an unpinned key)
     GATEWAY_URL: internal("gateway"),
     GATEWAY_ALLOWED_HOST: host("gateway"),
     // Map tiles (optional; values shown are the code defaults, https only)
@@ -179,6 +201,6 @@ export default defineRailway(() => {
   });
 
   return project("bbn", {
-    resources: [db, authority, users, blocks, favourites, location, messages, gateway, server],
+    resources: [db, authority, users, blocks, verification, favourites, location, messages, gateway, server],
   });
 });

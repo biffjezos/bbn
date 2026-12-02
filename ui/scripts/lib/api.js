@@ -15,7 +15,11 @@ export function retryAfterSeconds(header) {
     return Number.isFinite(n) ? Math.min(120, Math.max(1, n)) : null;
 }
 
+// options.quiet: no debug logging (the verify calls carry camera frames and an attestation).
+// options.timeoutMs: replaces the default 10 s. options.signal: lets the caller cancel the request.
 async function apiFetch(path, options = {}, _retries = 1) {
+    const { quiet = false, timeoutMs = 10000, signal: callerSignal, ...fetchOptions } = options;
+    options = fetchOptions;
     // The login token is an HttpOnly cookie the browser sends by itself; this header is the CSRF marker the
     // server requires on every request that changes something.
     const headers = {
@@ -25,27 +29,29 @@ async function apiFetch(path, options = {}, _retries = 1) {
     };
 
     const url = `${API_BASE}${path}`;
-    if (DEBUG) console.log('[API] →', options.method || 'GET', url, options.body ? JSON.parse(options.body) : '');
+    // `quiet` must skip the whole line: building its arguments would parse the (large) body for nothing.
+    if (DEBUG && !quiet) console.log('[API] →', options.method || 'GET', url, options.body ? JSON.parse(options.body) : '');
 
     let res;
     try {
-        res = await fetch(url, { ...options, headers, signal: AbortSignal.timeout(10000) });
+        const timeout = AbortSignal.timeout(timeoutMs);
+        res = await fetch(url, { ...options, headers, signal: callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout });
     } catch (networkErr) {
         if (DEBUG) console.error('[API] Network error:', networkErr.message, 'URL:', url);
-        if (_retries > 0) {
+        if (_retries > 0 && !callerSignal?.aborted) {
             await new Promise(r => setTimeout(r, 1500));
-            return apiFetch(path, options, _retries - 1);
+            return apiFetch(path, { ...options, quiet, timeoutMs, signal: callerSignal }, _retries - 1);
         }
         throw networkErr;
     }
 
     const data = await res.json().catch(() => ({}));
-    if (DEBUG) console.log('[API] ←', res.status, url, data);
+    if (DEBUG && !quiet) console.log('[API] ←', res.status, url, data);
 
     if (res.status >= 500 && _retries > 0) {
         if (DEBUG) console.warn('[API] 5xx, retrying in 1.5 s…', res.status, url);
         await new Promise(r => setTimeout(r, 1500));
-        return apiFetch(path, options, _retries - 1);
+        return apiFetch(path, { ...options, quiet, timeoutMs, signal: callerSignal }, _retries - 1);
     }
 
     if (!res.ok) {
@@ -53,6 +59,7 @@ async function apiFetch(path, options = {}, _retries = 1) {
         err.status = res.status;
         err.data = data;
         if (res.status === 429) err.retryAfter = retryAfterSeconds(res.headers.get('Retry-After'));
+        else if (res.status === 503 && data.retryAfter != null) err.retryAfter = retryAfterSeconds(String(data.retryAfter));
         if (res.status === 403 && data.required) {
             document.dispatchEvent(new CustomEvent('bbn:tier-gate', { detail: data }));
         }
@@ -155,6 +162,15 @@ export const Api = {
         }
         return apiFetch('/users/me/password/finish', { method: 'POST', body: JSON.stringify(body) });
     },
+
+    // Verify identity. No retries (a session is single-use and the frames are large) and no debug logging.
+    // `signal` cancels the request when the user closes the modal. The frames upload gets 30 s.
+    verifySession: (signal) => apiFetch('/verify/session', { method: 'POST', quiet: true, signal }, 0),
+    verifyFrames: (sessionId, frames, signal) => apiFetch('/verify/frames', { method: 'POST', body: JSON.stringify({ sessionId, frames }), quiet: true, timeoutMs: 30000, signal }, 0),
+    // The one sealed headshot of the account. Only the sealed text travels; quiet, so it is never logged.
+    putHeadshot: (sealed) => apiFetch('/verify/headshot', { method: 'PUT', body: JSON.stringify({ sealed }), quiet: true, timeoutMs: 30000 }, 0),
+    getHeadshot: () => apiFetch('/verify/headshot', { quiet: true }, 0),
+    deleteHeadshot: () => apiFetch('/verify/headshot', { method: 'DELETE', quiet: true }, 0),
 
     getMe: () => apiFetch('/users/me'),
     updateMe: (fields) => apiFetch('/users/me', { method: 'PUT', body: JSON.stringify(fields) }),

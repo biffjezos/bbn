@@ -72,7 +72,7 @@ async fn forged_and_confused_tokens_are_refused() {
 #[tokio::test]
 async fn every_role_needs_exactly_its_keys() {
     let keys = Keys::new();
-    for role in [Role::AUTHORITY, Role::USERS, Role::BLOCKS, Role::LOCATION, Role::MESSAGES, Role::FAVOURITES, Role::GATEWAY, Role::SERVER] {
+    for role in [Role::AUTHORITY, Role::USERS, Role::BLOCKS, Role::LOCATION, Role::MESSAGES, Role::FAVOURITES, Role::VERIFICATION, Role::GATEWAY, Role::SERVER] {
         AuthConfig::from_vars(role, &keys.vars(role)).unwrap_or_else(|e| panic!("{}: {e}", role.audience));
     }
     // the public user keys are needed everywhere

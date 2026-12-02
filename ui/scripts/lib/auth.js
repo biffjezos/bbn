@@ -6,6 +6,7 @@ import { Api } from './api.js';
 import { adoptSavedLanguage, currentLanguageForAccount, t } from './i18n.js';
 import { validateNewPassword } from './password-policy.js';
 import { guestAllowed } from './app-state.js';
+import { storeHeadshotAfterRegistration } from './verify.js';
 
 const LEGACY_TOKEN_KEY  = 'bbn_token'; // the token used to live here; it now exists only in an HttpOnly cookie
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
@@ -219,8 +220,11 @@ export const Auth = (() => {
             localStorage.removeItem(STORAGE_GUEST_EXP);
 
             if (publicKeyB64 && encBlob) {
-                try { await Api.saveKeys(publicKeyB64, encBlob); }
+                let keysSaved = false;
+                try { await Api.saveKeys(publicKeyB64, encBlob); keysSaved = true; }
                 catch (e) { console.warn('[Auth] Failed to save crypto keys:', e.message); }
+                // The crypto worker holds the new account key right now; this is the only moment the headshot can be sealed.
+                if (keysSaved) await storeHeadshotAfterRegistration();
             }
 
             Auth.onLogin?.({ nickname: _nickname, sex: _sex });

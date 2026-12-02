@@ -91,7 +91,14 @@
           </div>
         </div>
 
-        <button type="submit" class="btn btn-bbn-primary w-100" id="regSubmitBtn">
+        <button type="button" class="btn btn-outline-light w-100 mb-3" id="regVerifyBtn">
+          {{ t(key="register.verify.button") }}
+        </button>
+        <div class="text-success fw-semibold text-center mb-3 d-none" id="regVerified" role="status">
+          {{ t(key="register.verified.status") }}
+        </div>
+
+        <button type="submit" class="btn btn-bbn-primary w-100" id="regSubmitBtn" disabled>
           {{ t(key="register.submit.button") }}
         </button>
       </div>
