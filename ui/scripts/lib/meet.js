@@ -7,7 +7,17 @@
 
 import { t } from './i18n.js';
 
-const KEY = 'bbn_meet';
+// The list is stored PER ACCOUNT (`bbn_meet:<account id>`): it survives a logout and a new login of the same account,
+// and a different account on the same browser never sees it. Before this, one global key was used (and wiped at logout).
+const KEY_PREFIX = 'bbn_meet:';
+const LEGACY_KEY = 'bbn_meet'; // belonged to whoever used the browser last: dropped, not adopted
+try { localStorage.removeItem(LEGACY_KEY); } catch { /* storage unavailable */ }
+const storageKey = () => { const id = window.Auth?.getMyId?.(); return id ? KEY_PREFIX + id : null; };
+
+// Removes the stored list of an account (account deletion).
+export function forgetMeet(accountId) {
+  try { if (accountId) localStorage.removeItem(KEY_PREFIX + accountId); } catch { /* storage unavailable */ }
+}
 const DEFAULT_MAX = 5;
 const MAX_CAP = 50;
 let _max = DEFAULT_MAX;
@@ -25,13 +35,16 @@ function normalise(raw) {
 }
 
 function read() {
-  try { return normalise(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch { return []; }
+  const key = storageKey();
+  if (!key) return []; // no signed-in account: nothing is tracked
+  try { return normalise(JSON.parse(localStorage.getItem(key) || 'null')); } catch { return []; }
 }
 
 function write(list) {
+  const key = storageKey();
   try {
-    if (list.length) localStorage.setItem(KEY, JSON.stringify(list));
-    else localStorage.removeItem(KEY);
+    if (key && list.length) localStorage.setItem(key, JSON.stringify(list));
+    else if (key) localStorage.removeItem(key);
   } catch { /* storage unavailable */ }
   window.dispatchEvent(new CustomEvent('bbn:meet-changed'));
 }
