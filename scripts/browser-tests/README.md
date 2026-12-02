@@ -1,0 +1,20 @@
+# Browser tests (Playwright, headless Chromium)
+
+Not part of CI: they need Chromium (`require('playwright')` works in the Claude sandbox) and, for some, the local server. Run from anywhere:
+`node scripts/browser-tests/<name>.js`; each prints PASS/FAIL lines and exits non-zero on failure.
+
+| Script | What it checks | Needs |
+|---|---|---|
+| `worker_b1.js` | crypto worker against the real hmmly-keys wasm: wrap/unlock, wrong password/account/key, NFC, rewrap, message binding (reflect, relabel, downgrade, tamper) | nothing (serves `ui/` itself) |
+| `pins_test.js` | `key-pins.js`: first/same/changed/invalid keys, verified pins, fingerprint, `KEY_FINGERPRINT` meta switch | nothing |
+| `pins_wiring_test.js` | `messages.js` goes through the pin check (fetch stubbed) | nothing |
+| `geo_fallback_test.js` | IP location fallback only when the admin setting allows it | nothing |
+| `keys030_test.js` | hmmly-keys v0.3.0 vectors W1/W7, re-wrap flags, timing | a clone of hmmly-keys: `HMMLY_KEYS_DESIGN_B1=<clone>/docs/design-b1.md` |
+| `reg_key_test.js` | `register_finish_with_key` export key equals the login export key | `HARNESS=<path of the built bbn-auth example opaque_harness>` |
+| `style_shots.js` | screenshots of every page and modal (before/after comparison) and `style-src` violations; `OUT=dir node style_shots.js` | the local server (below) |
+| `csp_control.js` | positive control: the browser refuses an injected style attribute and `<style>` element | the local server |
+| `csp_sweep.js` | every page loads under the enforced CSP without violations | the local server |
+| `live-fake-user.js` | **production tool**: registers/logs in the fake test user `TestWalker` on the live site, holds the location socket and answers messages. Needs `CREDS_FILE` (0600, never printed or committed), `LOGIN_ONLY=1` to reuse an account, `DURATION_MIN`. Do not run without the owner's OK. | the live site |
+
+Local server for the page checks: `cargo build -p server` (in `services/`, e.g. `CARGO_TARGET_DIR=/tmp/claude-0/target-c`), then `scripts/browser-tests/run-local-server.sh` (port 8099, CSP enforce, fake token secret `x`).
+Before/after pixel comparison: run `style_shots.js` twice with different `OUT`, compare with Pillow/numpy (threshold: channel sum > 24).
