@@ -19,6 +19,8 @@ use image::ImageError;
 use net::Plan;
 use pose::FrameObs;
 use thresholds::*;
+// One definition of the frame bounds: the channel and the HTTP layer use the same numbers as the detector.
+pub use thresholds::{MAX_FRAMES, MIN_FRAMES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Challenge {

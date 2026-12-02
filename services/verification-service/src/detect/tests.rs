@@ -78,7 +78,7 @@ fn detector_is_send_and_sync() {
 fn frame_count_guard() {
     let f = gray_rgb(64, 64, 100);
     let four = vec![f.clone(); 4];
-    let many = vec![f.clone(); 17];
+    let many = vec![f.clone(); MAX_FRAMES + 1];
     assert_eq!(detector().check(&refs(&four), Challenge::Blink).reason, Reason::TooFewFrames);
     assert_eq!(detector().check(&refs(&many), Challenge::Blink).reason, Reason::TooManyFrames);
     assert_eq!(detector().check(&[], Challenge::Blink).reason, Reason::TooFewFrames);

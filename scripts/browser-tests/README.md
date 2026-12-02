@@ -12,6 +12,7 @@ Not part of CI: they need Chromium (`require('playwright')` works in the Claude 
 | `retry_after_test.js` | `Retry-After` on 429: parsing, guest retry wait (3 s, default 2 s, max 10 s) | nothing |
 | `app_gate_test.js` | the four app states in the browser: admin-code field, closed notice, forced logout on APP_CLOSED | `cargo build -p server` |
 | `profile_test.js` | own and other users' profile pages render, spinner centred on laptop and phone | `cargo build -p server` |
+| `verify_channel_test.js` | `verify-channel.js` with the real hmmly-keys v0.4.1 wasm: frames sealed like the page does, opened like the service does, bindings to session/count/position, no channel without a verified key proof. `FIXTURE_OUT=services/verification-service/tests/fixtures/js_sealed_frames.json` rewrites the fixture the Rust service test opens | nothing |
 | `meet_test.js` | tracked people (compass) stored per account, survive logout/login, never shown to another account | nothing |
 | `cookie_session_test.js` | Step 10 and the closed API (health open, website-only, api-user bearer): token only in an HttpOnly cookie, `/api/session`, CSRF refusals, logout (real server binary + stub gateway) | `cargo build -p server` |
 | `keys030_test.js` | hmmly-keys v0.3.0 vectors W1/W7, re-wrap flags, timing | a clone of hmmly-keys: `HMMLY_KEYS_DESIGN_B1=<clone>/docs/design-b1.md` |

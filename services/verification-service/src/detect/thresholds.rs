@@ -7,7 +7,7 @@
 /// Fewest frames we accept. Fewer cannot show a gesture or a blink.
 pub const MIN_FRAMES: usize = 5;
 /// Most frames we accept. Bounds CPU per request.
-pub const MAX_FRAMES: usize = 16;
+pub const MAX_FRAMES: usize = 24;
 /// Longest allowed image side in pixels (read from the JPEG header).
 pub const MAX_SIDE: u32 = 2048;
 /// Largest allowed width*height in pixels (read from the JPEG header). Stops decompression bombs.

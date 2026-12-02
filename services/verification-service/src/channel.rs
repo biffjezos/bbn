@@ -8,9 +8,9 @@
 use hmmly_keys_core::seal;
 use zeroize::Zeroizing;
 
-/// The most and fewest frames of one attempt (a blink needs several frames to be seen at all).
-pub const MIN_FRAMES: usize = 5;
-pub const MAX_FRAMES: usize = 16;
+/// The most and fewest frames of one attempt (a blink needs several frames to be seen at all): the detector's own
+/// bounds, so the two can never disagree. 24 frames cover a blink at 10 frames per second.
+pub use crate::detect::{MAX_FRAMES, MIN_FRAMES};
 /// A sealed frame is larger than its JPEG by 82 bytes; a webcam JPEG of this size is already generous.
 pub const MAX_SEALED_FRAME: usize = 256 * 1024;
 
@@ -101,5 +101,24 @@ mod tests {
         let mut big = sealed_set(&public, "s", 5);
         big[0] = vec![0u8; MAX_SEALED_FRAME + 1];
         assert_eq!(open_frames(&private, "s", &big).err(), Some(ChannelError::Shape));
+    }
+
+    // The fixture was sealed in a real browser by ui/scripts/lib/verify-channel.js (scripts/browser-tests/
+    // verify_channel_test.js writes it). If either side changes the context or the format, this fails.
+    #[test]
+    fn frames_sealed_by_the_browser_code_open_in_the_service() {
+        use base64::{engine::general_purpose::STANDARD as B64, Engine};
+        let fx: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/js_sealed_frames.json")).unwrap();
+        let text = |k: &str| fx[k].as_str().unwrap().to_string();
+        let private = B64.decode(text("privateKeyPkcs8")).unwrap();
+        let sealed: Vec<Vec<u8>> = fx["sealedFrames"].as_array().unwrap().iter().map(|f| B64.decode(f.as_str().unwrap()).unwrap()).collect();
+        let frames = open_frames(&private, &text("sessionId"), &sealed).expect("the service opens what the browser sealed");
+        let hex: Vec<String> = frames.iter().map(|f| f.iter().map(|b| format!("{b:02x}")).collect()).collect();
+        let expected: Vec<String> = fx["plaintextHex"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert_eq!(hex, expected);
+        // and the browser's own context string is the one this service builds
+        assert_eq!(String::from_utf8(frame_context("abc", 6, 3)).unwrap(), "bbn/verify/frames/v1/abc/6/3");
+        // the same fixture under another session id must not open
+        assert_eq!(open_frames(&private, &"0".repeat(32), &sealed).err(), Some(ChannelError::Open));
     }
 }

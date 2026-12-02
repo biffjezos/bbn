@@ -328,7 +328,7 @@ mod tests {
         for (sid, frames) in [
             ("short".to_string(), good.frames.clone()),
             (good.session_id.clone(), good.frames[..4].to_vec()),
-            (good.session_id.clone(), vec![good.frames[0].clone(); 17]),
+            (good.session_id.clone(), vec![good.frames[0].clone(); MAX_FRAMES + 1]),
             (good.session_id.clone(), vec!["!!!not base64!!!".to_string(); 5]),
             (good.session_id.clone(), vec!["A".repeat(MAX_SEALED_FRAME * 2); 5]),
         ] {
