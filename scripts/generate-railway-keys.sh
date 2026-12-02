@@ -61,14 +61,21 @@ SVC_PUB=$(for n in gateway location messages favourites; do gen "$n"; done | pas
 
 [ "$(printf '%s' "$SVC_PUB" | tr ',' '\n' | grep -c ':')" = 4 ] && [ -n "$USER_PUB" ] && [ -n "$GW_PUB" ] || { echo "key generation failed (run: cd services && cargo run -p bbn-auth --example keygen -- /tmp/x k1)" >&2; exit 1; }
 
-set_var() { # NAME service [file]  -> value from the file (private) or from stdin text (public)
+railway_set() { # NAME service  (value on stdin); the Railway API resets connections now and then: retry
+  local name="$1" service="$2" value try
+  value="$(cat)"
+  for try in 1 2 3 4 5; do
+    if printf '%s' "$value" | railway variable set "$name" --stdin --service "$service" --skip-deploys >/dev/null 2>&1; then return 0; fi
+    sleep $((try * 2))
+  done
+  echo "FAILED to set $name on $service after 5 tries. Nothing was restarted; run the script again (it replaces every variable with a fresh consistent set)." >&2
+  return 1
+}
+
+set_var() { # NAME service [file] [value] -> value from the file (private) or the given text (public)
   local name="$1" service="$2" file="${3:-}"
   if [ "$DRY" = 1 ]; then echo "  would set $name on $service"; return; fi
-  if [ -n "$file" ]; then
-    railway variable set "$name" --stdin --service "$service" --skip-deploys < "$file" >/dev/null
-  else
-    printf '%s' "$4" | railway variable set "$name" --stdin --service "$service" --skip-deploys >/dev/null
-  fi
+  if [ -n "$file" ]; then railway_set "$name" "$service" < "$file"; else printf '%s' "$4" | railway_set "$name" "$service"; fi
   echo "  set $name on $service"
 }
 
