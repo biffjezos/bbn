@@ -4,6 +4,7 @@
 //   OP=register NICK="..."          register (full key flow if it succeeds); optional ADMIN_CODE
 //   OP=login                        log in with the account from CREDS_FILE
 //   OP=befriend NAMES="Biff,Emily"  log in, add each name as a favourite when exactly ONE account has that nickname
+//   OP=apitest                      log in, then call the API the way a SCRIPT would (bearer token, cookie without browser headers) and say what is accepted
 //   OP=session                      is the stored session still accepted (needs a previous successful login in this run)
 const { chromium } = require('playwright');
 const fs = require('fs'), crypto = require('crypto');
@@ -71,6 +72,29 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
       return out;
     }, { c: creds, names: (process.env.NAMES || '').split(',').map(x => x.trim()).filter(Boolean) });
     log('befriend', JSON.stringify(r));
+  }
+  if (OP === 'apitest') {
+    const creds = JSON.parse(fs.readFileSync(CREDS, 'utf8'));
+    const login = await outcome(async (c) => {
+      try { const d = await window.Api.login({ email: c.email, password: c.password, guestId: 'live-gate-check' }); window.__tok = d.token || null; return { ok: true, tokenInAnswer: typeof d.token === 'string' }; }
+      catch (e) { return { ok: false, status: e.status, code: e.data?.code }; }
+    }, creds);
+    log('login', JSON.stringify(login));
+    if (login.ok) {
+      const inPage = await outcome(async () => { try { return { status: 200, me: !!(await window.Api.getMe()) }; } catch (e) { return { status: e.status, code: e.data?.code }; } });
+      log('in the browser page (the website itself)', JSON.stringify(inPage));
+      const cookie = (await ctx.cookies()).find(c => c.name === 'bbn_tok');
+      const bodyToken = await page.evaluate(() => window.__tok);
+      const token = bodyToken || cookie?.value;
+      const call = async (label, headers) => {
+        const r = await fetch(ORIGIN + '/api/users/me', { headers });
+        let code; try { code = (await r.json()).code; } catch { /* no json */ }
+        log(label, JSON.stringify({ status: r.status, code }));
+      };
+      await call('script, bearer token, no browser headers', { Authorization: `Bearer ${token}` });
+      await call('script, cookie only, no browser headers', { Cookie: `bbn_tok=${cookie?.value}` });
+      await call('script, cookie + faked browser header (shows the limit)', { Cookie: `bbn_tok=${cookie?.value}`, 'Sec-Fetch-Site': 'same-origin' });
+    }
   }
   await browser.close();
 })().catch(e => { console.error('HARNESS ERROR', String(e).slice(0, 200)); process.exit(2); });

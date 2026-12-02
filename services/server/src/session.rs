@@ -124,9 +124,15 @@ pub fn clear_cookie_value() -> String {
 pub fn strip_token(body: &[u8], state: &AppState) -> Option<(String, Vec<u8>)> {
     let mut v: Value = serde_json::from_slice(body).ok()?;
     let obj = v.as_object_mut()?;
-    let token = obj.remove("token")?.as_str()?.to_owned();
-    if let Ok(claims) = state.decoder.decode(&token) {
-        obj.insert("userId".into(), json!(claims.sub));
+    let token = obj.get("token")?.as_str()?.to_owned();
+    let claims = state.decoder.decode(&token);
+    if let Ok(c) = &claims {
+        obj.insert("userId".into(), json!(c.sub));
+    }
+    // An api-user is a script account and asks for its token: it stays in the answer (besides the cookie). The
+    // website's accounts get theirs only as the HttpOnly cookie.
+    if !claims.as_ref().is_ok_and(|c| bearer_allowed(c.tier.as_deref())) {
+        obj.remove("token");
     }
     Some((token, serde_json::to_vec(&v).ok()?))
 }
