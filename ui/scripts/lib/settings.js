@@ -13,12 +13,6 @@ function escHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function parseJwt(token) {
-  try {
-    return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-  } catch { return null; }
-}
-
 function formatRadius(m) {
   if (m == null) return '—';
   return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : m + ' m';
@@ -33,12 +27,12 @@ export async function initAccountInfo() {
   const wrap = document.getElementById('accountInfoWrap');
   if (!wrap) return;
 
-  // Immediate fallback from JWT — no loading state
-  const jwt = parseJwt(Auth.getToken());
-  if (jwt) {
+  // Immediate fallback from the session claims — no loading state
+  if (Auth.hasSession()) {
     const rows = [];
-    if (jwt.tier)                        rows.push(infoRow(t('settings.account_tier.label'), jwt.tier));
-    if (jwt.role && jwt.role !== 'user') rows.push(infoRow(t('settings.account_role.label'), jwt.role));
+    const tier = Auth.getTier(), role = Auth.getRole();
+    if (tier)                      rows.push(infoRow(t('settings.account_tier.label'), tier));
+    if (role && role !== 'user')   rows.push(infoRow(t('settings.account_role.label'), role));
     if (rows.length) wrap.innerHTML = rows.join('');
   }
 
@@ -59,7 +53,7 @@ export async function initAppLimits() {
   const fields = document.getElementById('appLimitsFields');
   if (!wrap || !fields) return;
 
-  const tier = parseJwt(Auth.getToken())?.tier || 'guest';
+  const tier = Auth.getTier();
   try {
     const info = await Api.getTierInfo(tier);
     const rows = [];
@@ -67,7 +61,7 @@ export async function initAppLimits() {
     if (info.message_radius  != null) rows.push(infoRow(t('settings.message_radius.label'), formatRadius(info.message_radius)));
     if (rows.length) {
       fields.innerHTML = rows.join('');
-      wrap.style.display = '';
+      wrap.classList.remove('d-none');
     }
   } catch { /* silently skip */ }
 }
@@ -81,7 +75,7 @@ export async function initPreferences() {
   const statusEl = document.getElementById('prefStatus');
   if (!wrap || !zoomEl || !favPinsEl || !saveBtn) return;
 
-  wrap.style.display = '';
+  wrap.classList.remove('d-none');
   zoomEl.value    = localStorage.getItem(PREF_MAP_ZOOM) || '17';
   favPinsEl.checked = localStorage.getItem(PREF_FAV_PINS) !== 'false';
 
@@ -143,6 +137,25 @@ export async function initBlockedUsers() {
   }
 }
 
+// ── Sessions ──────────────────────────────────────────────
+export function initSignOutAll() {
+  const wrap = document.getElementById('signOutAllWrap');
+  const btn  = document.getElementById('signOutAllBtn');
+  if (!wrap || !btn) return;
+  wrap.classList.remove('d-none');
+  btn.onclick = async () => {
+    if (!window.confirm(t('settings.signout_all.confirm'))) return;
+    btn.disabled = true;
+    try {
+      await Api.signOutEverywhere();
+      await Auth.logout();
+    } catch (err) {
+      console.error('[Settings] signOutEverywhere failed:', err.message);
+      btn.disabled = false;
+    }
+  };
+}
+
 // ── Danger Zone ───────────────────────────────────────────
 export function initDangerZone() {
   const wrap    = document.getElementById('dangerZoneWrap');
@@ -152,7 +165,7 @@ export function initDangerZone() {
   const confBtn = document.getElementById('confirmDeleteBtn');
   if (!wrap || !openBtn || !modal || !input || !confBtn) return;
 
-  wrap.style.display = '';
+  wrap.classList.remove('d-none');
 
   // Enable confirm button only when nickname matches
   input.addEventListener('input', () => {
@@ -188,6 +201,7 @@ export async function initSettings() {
 
   // No API dependency — show immediately
   initPreferences();
+  initSignOutAll();
   initDangerZone();
 
   // API-dependent sections run in parallel (don't block each other or preferences)

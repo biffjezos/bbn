@@ -37,10 +37,22 @@ export default defineRailway(() => {
 
   // Secrets are never stored in this file: preserve() keeps whatever value
   // Railway already holds. Set them with `railway variable set --stdin`.
-  const JWT_SECRET = preserve();
-  const SERVICE_SECRET = preserve();
+  // Private Ed25519 keys, one per purpose (see docs/deploy/railway.md, "Keys"). Each is set on ONE service only.
+  const USER_TOKEN_SIGNING_KEY = preserve();        // authority: signs login/guest tokens
+  const GATEWAY_ASSERTION_SIGNING_KEY = preserve(); // gateway: signs the per-service identity assertions
+  const SERVICE_KEY_GATEWAY = preserve();           // each calling service signs its service tokens with its own key
+  const SERVICE_KEY_LOCATION = preserve();
+  const SERVICE_KEY_MESSAGES = preserve();
+  const SERVICE_KEY_FAVOURITES = preserve();
   const EMAIL_PEPPER = preserve();
   const OPAQUE_SERVER_SETUP = preserve();
+
+  // Public keys: not secret, but set by scripts/generate-railway-keys.sh together with the private ones, so the file
+  // keeps whatever Railway holds (never edit them here by hand). Key id = purpose or service name.
+  const USER_TOKEN_PUBLIC_KEYS = preserve();
+  const SERVICE_PUBLIC_KEYS = preserve();
+  const GATEWAY_ASSERTION_PUBLIC_KEYS = preserve();
+  const verifyKeys = { USER_TOKEN_PUBLIC_KEYS, SERVICE_PUBLIC_KEYS, GATEWAY_ASSERTION_PUBLIC_KEYS };
 
   const svc = <E extends Record<string, any>>(n: Name, env: E) =>
     service(n, {
@@ -58,12 +70,12 @@ export default defineRailway(() => {
   const mongoEnv = {
     MONGO_URI: db.env.MONGO_URL,
     DB_NAME,
-    JWT_SECRET,
-    SERVICE_SECRET,
+    ...verifyKeys,
   };
 
   const authority = svc("authority", {
     ...mongoEnv,
+    USER_TOKEN_SIGNING_KEY,
     EMAIL_PEPPER,
     OPAQUE_SERVER_SETUP,
     // optional, no default: ObjectId of a user to promote to admin on startup.
@@ -73,13 +85,14 @@ export default defineRailway(() => {
   const users = svc("users", {
     ...mongoEnv,
     OPAQUE_SERVER_SETUP,
-    SELF_PROMOTION_GUARD: "1", // optional; "1" blocks admins changing their own tier/role
+    SELF_PROMOTION_GUARD: "on", // default on; "off" lets admins change their own tier/role (any other value stops the service)
   });
 
   const blocks = svc("blocks", { ...mongoEnv });
 
   const favourites = svc("favourites", {
     ...mongoEnv,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_FAVOURITES,
     LOC_SERVICE_URL: internal("location"),
     LOC_SERVICE_ALLOWED_HOST: host("location"),
     AUTHORITY_SERVICE_URL: internal("authority"),
@@ -88,6 +101,7 @@ export default defineRailway(() => {
 
   const location = svc("location", {
     ...mongoEnv,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_LOCATION,
     FAV_SERVICE_URL: internal("favourites"),
     FAV_SERVICE_ALLOWED_HOST: host("favourites"),
     AUTHORITY_SERVICE_URL: internal("authority"),
@@ -104,6 +118,7 @@ export default defineRailway(() => {
 
   const messages = svc("messages", {
     ...mongoEnv,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_MESSAGES,
     LOC_SERVICE_URL: internal("location"),
     LOC_SERVICE_ALLOWED_HOST: host("location"),
     AUTHORITY_SERVICE_URL: internal("authority"),
@@ -113,8 +128,10 @@ export default defineRailway(() => {
   });
 
   const gateway = svc("gateway", {
-    JWT_SECRET,
-    SERVICE_SECRET,
+    USER_TOKEN_PUBLIC_KEYS,
+    GATEWAY_ASSERTION_PUBLIC_KEYS,
+    GATEWAY_ASSERTION_SIGNING_KEY,
+    SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_GATEWAY,
     CORS_ORIGINS: PUBLIC_ORIGIN, // exact public origin(s), comma separated
     AUTHORITY_SERVICE_URL: internal("authority"),
     AUTHORITY_SERVICE_ALLOWED_HOST: host("authority"),
@@ -140,7 +157,7 @@ export default defineRailway(() => {
   // or with `railway domain`. ASSET_VERSION is intentionally unset: when absent
   // the server falls back to the git commit SHA (an empty value would NOT).
   const server = svc("server", {
-    JWT_SECRET,
+    USER_TOKEN_PUBLIC_KEYS,
     GATEWAY_URL: internal("gateway"),
     GATEWAY_ALLOWED_HOST: host("gateway"),
     // Map tiles (optional; values shown are the code defaults, https only)

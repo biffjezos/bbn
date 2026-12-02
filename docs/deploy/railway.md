@@ -29,13 +29,11 @@ All backends ─► MongoDB (one shared database, `boomboom`)
 
 `railway.ts` marks these as `preserve()`: it never contains their values and keeps whatever Railway holds.
 After the first apply, set each one on every service that needs it (see section 4), e.g.
-`echo "$VALUE" | railway variable set JWT_SECRET --stdin --service gateway --skip-deploys`.
+`echo "$VALUE" | railway variable set EMAIL_PEPPER --stdin --service authority --skip-deploys`.
 (Shared-variable references are not used.) Values:
 
 | Shared variable | Value |
 |---|---|
-| `JWT_SECRET` | `openssl rand -hex 32` (must be identical everywhere) |
-| `SERVICE_SECRET` | `openssl rand -hex 32` |
 | `EMAIL_PEPPER` | `openssl rand -hex 32` (hex, >= 32 bytes) |
 | `OPAQUE_SERVER_SETUP` | see below |
 
@@ -45,7 +43,7 @@ After the first apply, set each one on every service that needs it (see section 
 
 ```bash
 cd services
-JWT_SECRET=x SERVICE_SECRET=x MONGO_URI=x EMAIL_PEPPER=x cargo run -p authority-service
+MONGO_URI=x EMAIL_PEPPER=x cargo run -p authority-service
 ```
 
 > Never rotate `EMAIL_PEPPER` or `OPAQUE_SERVER_SETUP` once users exist.
@@ -69,13 +67,13 @@ All values below come from reading the code; secrets are the only blanks.
 | Service | Port | Mandatory vars (besides `PORT`) | Optional vars |
 |---|---|---|---|
 | authority | 8081 | + `EMAIL_PEPPER` `OPAQUE_SERVER_SETUP` | `ADMIN_BOOTSTRAP_USER_ID` |
-| users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD=1` |
-| blocks | 8086 | `MONGO_URI` `JWT_SECRET` `SERVICE_SECRET` | `DB_NAME` |
+| users | 3002 | + `OPAQUE_SERVER_SETUP` | `SELF_PROMOTION_GUARD` (`on` by default; `off` disables) |
+| blocks | 8086 | `MONGO_URI` + the verify keys (section "Keys") | `DB_NAME` |
 | favourites | 8085 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` | `DB_NAME` |
 | location | 8083 | + `FAV_SERVICE_*` `AUTHORITY_SERVICE_*` | `LOCATION_STORE` (`memory`), `LOCATION_SHARD_SIZE_M` (2000.0), `LOCATION_NEARBY_LIMIT` (200), `LOCATION_TTL_SECS` (600), `LOCATION_UPDATE_INTERVAL_SECS` (15), `LOCATION_UPDATE_DISTANCE_M` (100.0), `LOCATION_SWEEP_INTERVAL_SECS` (300) |
 | messages | 8084 | + `LOC_SERVICE_*` `AUTHORITY_SERVICE_*` `FAV_SERVICE_*` | `DB_NAME` |
-| gateway | 3000 | `JWT_SECRET` `SERVICE_SECRET` `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks | `RUST_LOG` |
-| server | 8080 | `JWT_SECRET` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `CSP_MODE` (`off`/`report`/`enforce`, default `report`, **`enforce` on Railway**: Content-Security-Policy, see `services/server/src/security.rs`), `PASSWORD_MIN_LENGTH` (8–128, default 8: the one password rule for registration and password change), `KEY_FINGERPRINT` (`on`/`off`, default `on`: the optional fingerprint panel in message threads; key pinning and the block after an unexpected key change are always on), `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
+| gateway | 3000 | the gateway keys (section "Keys") `CORS_ORIGINS` + `*_SERVICE_URL`/`*_ALLOWED_HOST` for authority, user, loc, msg, fav, blocks | `RUST_LOG` |
+| server | 8080 | `USER_TOKEN_PUBLIC_KEYS` `GATEWAY_URL` `GATEWAY_ALLOWED_HOST` | `CSP_MODE` (`off`/`report`/`enforce`, default `report`, **`enforce` on Railway**: Content-Security-Policy, see `services/server/src/security.rs`), `PASSWORD_MIN_LENGTH` (8–128, default 8: the one password rule for registration and password change), `KEY_FINGERPRINT` (`on`/`off`, default `on`: the optional fingerprint panel in message threads; key pinning and the block after an unexpected key change are always on), `ASSET_VERSION`, `STATIC_DIR`, `TEMPLATES_DIR`, `I18N_DIR` (`/app/i18n`, set by the Dockerfile), `MAP_TILE_URL` (OpenStreetMap), `MAP_TILE_ATTRIBUTION` (OSM credit), `MAP_TILE_MAX_ZOOM` (19), `MAP_TILE_DARK_FILTER` (`0`) |
 
 - `*_ALLOWED_HOST` is the hostname only (no port) and must equal the host of the matching `*_URL`.
 - `ADMIN_BOOTSTRAP_USER_ID` and `ASSET_VERSION` have no default and are **not set** in the file. Set an empty
@@ -145,19 +143,26 @@ language is adding a folder with a `messages.toml`; it then appears in the langu
 See [`i18n/README.md`](../../i18n/README.md) for the key convention and how to translate.
 
 
-## User-token keys (Ed25519 rollout)
+## Keys (Ed25519 only: no shared secret, no legacy mode)
 
-User tokens were signed with one shared secret (`JWT_SECRET`) that every service held, so any compromised service could mint an admin token. They move to Ed25519: only the **authority** holds a private key; every other service only has public keys. Variables (all optional; nothing set = the old behaviour):
+Every credential between services and every login token is an Ed25519 signature. There is no `JWT_SECRET`, no `SERVICE_SECRET`, no HS256 and no switch to an old mode: a service that lacks a key it needs, or holds a signing key it must not hold, refuses to start with a message naming the variable (`services/auth-adapter/src/config.rs`, `Role`). A compromised service can therefore not mint tokens for anybody else: the only private key that makes login tokens lives on the authority.
 
-| Variable | Where | Meaning |
+| Variable | Where | Value |
 |---|---|---|
-| `USER_TOKEN_PUBLIC_KEYS` | every service that checks tokens (gateway, server, authority, users, location, messages, favourites, blocks) | `kid:base64,...` public keys (32 bytes) that are accepted |
-| `USER_TOKEN_SIGNING_KEY` | **authority only** (secret) | base64 PKCS#8 Ed25519 private key; its public key must be listed in `USER_TOKEN_PUBLIC_KEYS` (checked at start) |
-| `USER_TOKEN_KEY_ID` | authority | key id of the signing key (default `k1`) |
-| `USER_TOKEN_LEGACY_HS256` | all | `off` stops accepting HS256 tokens (set after the longest token lifetime, 24 h by default) |
+| `USER_TOKEN_PUBLIC_KEYS` | **every** service (authority, users, blocks, favourites, location, messages, gateway, server) | `k1:<base64 public key>` |
+| `USER_TOKEN_SIGNING_KEY` | **authority only** (secret) | base64 PKCS#8 private key of `k1`; `USER_TOKEN_KEY_ID` defaults to `k1` |
+| `SERVICE_PUBLIC_KEYS` | authority, users, blocks, favourites, location, messages | `gateway:<pub>,location:<pub>,messages:<pub>,favourites:<pub>` (key id = service name) |
+| `SERVICE_TOKEN_SIGNING_KEY` | gateway, location, messages, favourites, **each its OWN** (secret) | that service's private key |
+| `GATEWAY_ASSERTION_PUBLIC_KEYS` | authority, users, blocks, favourites, location, messages, gateway | `gw1:<pub>` |
+| `GATEWAY_ASSERTION_SIGNING_KEY` | **gateway only** (secret) | private key of `gw1` (`GATEWAY_ASSERTION_KEY_ID` defaults to `gw1`) |
 
-Generate a pair without printing the private key: `cargo run -p bbn-auth --example keygen -- <dir> k1`, then `railway variable set USER_TOKEN_SIGNING_KEY --stdin --service authority < <dir>/k1.private.b64`, delete the file. Order: (1) public keys on **all** services, (2) signing key on the authority, (3) after 24 h `USER_TOKEN_LEGACY_HS256=off`, then `JWT_SECRET` can be removed from every service except where still needed.
-
+- **Login tokens** carry no personal data; the browser never sees them (HttpOnly cookie set by the `server` service). Only the authority issues tokens (a test fails if another service calls `issue_user_token` or `issue_guest_token`).
+- **Service tokens** (`X-Service-Token`): a token signed with one service's key can only name that service, and each internal endpoint names the services that may call it (for example only `location` may post range syncs).
+- **Gateway identity:** the gateway tells a service who the user is with a signed assertion (header `x-hmmly-assertion`, valid 30 s, for exactly that one service). Plain `X-Auth-*` headers are neither sent nor believed. A bad, expired or misaddressed assertion is refused.
+- **Set all keys at once:** run `scripts/generate-railway-keys.sh` on your own computer (Railway CLI logged in and linked, Rust installed): it generates every pair in a private temp directory, sets the variables with `--skip-deploys` and deletes the directory; `--dry-run` only lists what it would set. Keys cannot be generated inside the Docker build or the containers (every image would get a different key, and a container would need a project-wide Railway token to publish it).
+- **One pair by hand** without printing the private key: `cargo run -p bbn-auth --example keygen -- <dir> <kid>` (writes `<kid>.private.b64` with mode 0600 and prints the public `kid:base64` line). Set a private key with `railway variable set NAME --stdin --service X < <dir>/<kid>.private.b64`, then delete the file. Public keys are not secret but are `preserve()`d in `.railway/railway.ts` like the private ones (the script sets them).
+- **Rotation:** a key can be replaced at any time by setting the new public key (listed next to the old one under a new key id) on the receivers, then the new private key on the signer. A service has one signing key, so replacing it makes calls fail for the few seconds the services restart.
+- **First deploy of this scheme:** set ALL the variables first (the previous code ignores them), then merge: everything restarts with the new keys. During the restart window requests may answer 401/502 for a short moment. Everybody is signed out once.
 
 ## Client address for rate limits (`TRUSTED_PROXY_HOPS`)
 

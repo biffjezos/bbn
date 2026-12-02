@@ -13,8 +13,13 @@ use crate::{guards::VerifyResponse, AppState};
 
 // ── Common responses ──────────────────────────────────────────────────────────
 
-pub fn rate_limited() -> axum::response::Response {
-    (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many requests." }))).into_response()
+/// 429 with the wait in whole seconds, in the `Retry-After` header and in the body (`retryAfter`).
+pub fn rate_limited(wait_secs: u64) -> axum::response::Response {
+    let wait = wait_secs.max(1);
+    let body = json!({ "error": "Too many requests.", "code": "RATE_LIMITED", "retryAfter": wait });
+    let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
+    response.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(wait));
+    response
 }
 
 pub fn bad_gw() -> axum::response::Response {
@@ -189,14 +194,13 @@ pub fn auth_hdr(headers: &HeaderMap) -> String {
 // ── Service token ─────────────────────────────────────────────────────────────
 
 pub async fn get_svc_token(state: &AppState) -> Option<String> {
-    state.svc_token_cache.get("gateway", &state.service_secret).await.ok()
+    state.svc_token_cache.get("gateway").await.ok()
 }
 
 // ── Core proxy ────────────────────────────────────────────────────────────────
 //
-// When `identity` is Some, X-Auth-* headers are injected so downstream
-// services can read the pre-verified identity without decoding the JWT or
-// hitting the DB themselves (AuthedByGateway extractor in common).
+// When `identity` is Some, a signed assertion naming the user is added for the one service the request goes to,
+// so that service need not decode the JWT or hit the DB itself (AuthedByGateway extractor in bbn-auth).
 
 pub async fn proxy(
     state:    &AppState,
@@ -228,14 +232,18 @@ pub async fn proxy(
         .header("Content-Type",    "application/json");
 
     if let Some(ref id) = identity {
-        req = req
-            .header("X-Auth-Sub",          &id.sub)
-            .header("X-Auth-Role",         &id.role)
-            .header("X-Auth-Account-Type", &id.account_type)
-            .header("X-Auth-Tier",         &id.tier)
-            .header("X-Auth-TV",           id.tv.to_string())
-            .header("X-Auth-Features",     serde_json::to_string(&id.features).unwrap_or_default())
-            .header("X-Auth-Radii",        serde_json::to_string(&id.radii).unwrap_or_default());
+        // A signed assertion for exactly the service this request goes to (valid 30 s): the only way a service
+        // learns who the user is. No plain identity headers are sent (and none would be believed).
+        let audience = audience_for_url(&url, [&state.authority_url, &state.user_url, &state.loc_url, &state.msg_url, &state.fav_url]);
+        let gi = bbn_auth::GatewayIdentity {
+            sub: id.sub.clone(), role: id.role.clone(), account_type: id.account_type.clone(), tier: id.tier.clone(),
+            tv: id.tv, features: id.features.clone(),
+            radii: bbn_auth::GatewayRadii { nearby_m: id.radii.nearby_m, message_m: id.radii.message_m },
+        };
+        match state.assertions.issue(&gi, audience) {
+            Ok(token) => req = req.header("x-hmmly-assertion", token),
+            Err(e) => { eprintln!("[gateway] assertion: {e}"); return bad_gw(); }
+        }
     }
 
     if let Some(b) = body { req = req.body(b); }
@@ -249,6 +257,37 @@ pub async fn proxy(
             }
         }
         Err(e) => { eprintln!("[gateway] proxy: {e}"); bad_gw() }
+    }
+}
+
+/// The service an internal URL goes to, by the base URL it starts with: the audience of the assertion made for it.
+/// `bases` = [authority, users, location, messages, favourites]; anything else is the blocks service (the SSRF guard
+/// in `proxy` has already refused every URL that is not one of the six).
+pub fn audience_for_url(url: &str, bases: [&String; 5]) -> &'static str {
+    const NAMES: [&str; 5] = [
+        bbn_auth::audience::AUTHORITY,
+        bbn_auth::audience::USERS,
+        bbn_auth::audience::LOCATION,
+        bbn_auth::audience::MESSAGES,
+        bbn_auth::audience::FAVOURITES,
+    ];
+    bases.iter().position(|b| url.starts_with(b.as_str())).map_or(bbn_auth::audience::BLOCKS, |i| NAMES[i])
+}
+
+#[cfg(test)]
+mod audience_tests {
+    use super::audience_for_url;
+
+    #[test]
+    fn every_internal_url_gets_the_audience_of_its_service() {
+        let [a, u, l, m, f] = ["http://authority:8081", "http://users:8082", "http://location:8083", "http://messages:8084", "http://favourites:8085"].map(String::from);
+        let bases = [&a, &u, &l, &m, &f];
+        assert_eq!(audience_for_url("http://authority:8081/tiers/info", bases), "authority");
+        assert_eq!(audience_for_url("http://users:8082/users/me", bases), "users");
+        assert_eq!(audience_for_url("http://location:8083/location", bases), "location");
+        assert_eq!(audience_for_url("http://messages:8084/messages/65f", bases), "messages");
+        assert_eq!(audience_for_url("http://favourites:8085/favourites", bases), "favourites");
+        assert_eq!(audience_for_url("http://blocks:8086/blocks", bases), "blocks");
     }
 }
 
@@ -268,4 +307,25 @@ pub async fn verified_proxy(
         Err(e) => return e,
     };
     proxy(state, method, url, auth_hdr(headers), body, Some(identity)).await
+}
+
+#[cfg(test)]
+mod tests_rate_limited {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_429_carries_retry_after_in_header_and_body() {
+        let r = rate_limited(7);
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(r.headers().get("retry-after").unwrap(), "7");
+        let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((v["code"].as_str(), v["retryAfter"].as_u64()), (Some("RATE_LIMITED"), Some(7)));
+        assert_eq!(v["error"], "Too many requests.");
+    }
+
+    #[tokio::test]
+    async fn the_wait_is_never_below_one_second() {
+        assert_eq!(rate_limited(0).headers().get("retry-after").unwrap(), "1");
+    }
 }

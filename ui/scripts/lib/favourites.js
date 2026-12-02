@@ -23,9 +23,7 @@ function escHtml(str) {
 
 function isRegistered() {
   try {
-    if (typeof Auth?.isRegistered === 'function') return Auth.isRegistered();
-    const payload = JSON.parse(atob(Auth.getToken().split('.')[1]));
-    return ['user','admin','venue_manager'].includes(payload.role);
+    return typeof Auth?.isRegistered === 'function' ? Auth.isRegistered() : ['user','admin','venue_manager'].includes(Auth.getRole());
   } catch { return false; }
 }
 
@@ -39,7 +37,7 @@ function loadingHtml(text = t('favourites.loading.text')) {
 // ── Meeting mode ───────────────────────────────────────────
 
 function getMyId() {
-  try { return JSON.parse(atob(Auth.getToken().split('.')[1])).sub; } catch { return null; }
+  return Auth.getMyId();
 }
 
 
@@ -120,7 +118,7 @@ function favItemHtml(f,isFav,unreadIds=new Set(),blockedIds=new Set()){
   const avatarInner=isVenue?'<i class="bi bi-house-fill"></i>':sexEmoji(f.sex);
 
   return `<div class="fav-item ${isVenue? 'venue' : sexClass(f.sex)}" data-userid="${escHtml(f.userId)}">
-    <a href="${profileHref}" class="fav-avatar ${avatarCls}" style="text-decoration:none">${avatarInner}</a>
+    <a href="${profileHref}" class="fav-avatar ${avatarCls} u-td-none">${avatarInner}</a>
     <div class="flex-grow-1 min-w-0">
       <div class="d-flex align-items-baseline gap-1 flex-wrap">
         <a href="${profileHref}" class="fav-name text-decoration-none text-white">${escHtml(f.nickname)}</a>${ageBadge}
@@ -246,15 +244,15 @@ export function initSearchBar(){
   if(sex==='m') wrap.classList.add('bbn-search--male');
   else if(sex==='f') wrap.classList.add('bbn-search--female');
 
-  wrap.style.display='';
+  wrap.classList.remove('d-none');
 
   input.addEventListener('input',()=>{
-    clear.style.display=input.value?'':'none';
+    clear.classList.toggle('d-none',!input.value);
     clearTimeout(searchDebounce);
     searchDebounce=setTimeout(()=>renderFavourites(),350);
   });
 
   clear.addEventListener('click',()=>{
-    input.value=''; clear.style.display='none'; renderFavourites();
+    input.value=''; clear.classList.add('d-none'); renderFavourites();
   });
 }

@@ -42,33 +42,7 @@
 -->
 <script type="module" src="/scripts/boomboom.js"></script>
 
-<!-- Route guards: redirect unauthorised visitors before page content loads
-<script>
-  (function () {
-    var base       = window.BOOMBOOM_BASE || '';
-    var PROTECTED  = [base + '/messages', base + '/favourites', base + '/profile', base + '/settings'];
-    var ADMIN_ONLY = [base + '/admin'];
-    var path       = window.location.pathname;
-    var isAdmin    = ADMIN_ONLY.some(function(p) { return path.startsWith(p); });
-    var isProt     = PROTECTED.some(function(p)  { return path.startsWith(p); });
-    if (!isAdmin && !isProt) return;
-    var token = sessionStorage.getItem('bbn_token');
-    var valid = false;
-    if (token) {
-      try {
-        var payload = JSON.parse(atob(token.split('.')[1]));
-        if ((payload.exp * 1000) > Date.now()) {
-          valid = isAdmin
-            ? payload.role === 'admin'
-            : ['user', 'admin', 'venue_manager'].includes(payload.role);
-        }
-      } catch (e) {}
-    }
-    if (!valid) { window.location.replace('{{ "/" | relative_url }}'); throw new Error('Auth redirect.'); }
-  })();
-</script>
 
- -->
 
 </body>
 </html>

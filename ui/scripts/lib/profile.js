@@ -14,12 +14,7 @@ function escHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function getJwtField(field) {
-  try { return JSON.parse(atob(Auth.getToken().split('.')[1]))[field] ?? null; }
-  catch { return null; }
-}
-
-function getJwtRole() { return getJwtField('role') || 'user'; }
+function getJwtRole() { return Auth.getRole() || 'user'; }
 
 const ROLE_BADGE = {
   admin:         { cls: 'bg-danger', icon: 'bi-shield-lock-fill', label: () => t('profile.role_admin.label') },
@@ -31,7 +26,7 @@ function roleBadgesHtml(roles) {
     .filter(r => r !== 'user' && ROLE_BADGE[r])
     .map(r => {
       const b = ROLE_BADGE[r];
-      return `<span class="badge ${b.cls} d-inline-flex align-items-center gap-1" style="font-size:0.8rem"><i class="bi ${b.icon}"></i>&nbsp;${b.label()}</span>`;
+      return `<span class="badge ${b.cls} d-inline-flex align-items-center gap-1 u-fs-0-8rem"><i class="bi ${b.icon}"></i>&nbsp;${b.label()}</span>`;
     })
     .join('');
 }
@@ -59,9 +54,9 @@ function tierFeatureHtml(tierInfo) {
   } else {
     items.push(`<li>${t('profile.tier_manage_favourites.text')}</li>`);
     items.push(`<li>${t('profile.tier_message_mutual.text')}</li>`);
-    items.push(`<li style="font-size:0.8rem;opacity:0.7">${t('profile.tier_messaging_rule.text')}</li>`);
+    items.push(`<li class="u-x34">${t('profile.tier_messaging_rule.text')}</li>`);
   }
-  return `<ul class="mb-0 ps-3 text-start" style="font-size:0.85rem">${items.join('')}</ul>`;
+  return `<ul class="mb-0 ps-3 text-start u-fs-0-85rem">${items.join('')}</ul>`;
 }
 
 async function renderMyProfile() {
@@ -103,18 +98,18 @@ async function renderMyProfile() {
         <label class="form-label">${t('profile.venue_name.label')}</label>
         <input type="text" class="form-control" id="editNickname"
           value="${escHtml(current.venueName || current.nickname || '')}" minlength="2" maxlength="64" placeholder="${t('profile.venue_name.placeholder')}" />
-        <div class="mt-1" style="font-size:0.78rem;color:var(--bbn-text-faint)">${t('profile.venue_name.hint')}</div>
+        <div class="mt-1 u-x33">${t('profile.venue_name.hint')}</div>
       </div>
       <div class="mb-4">
         <label class="form-label">${t('profile.address.label')}</label>
-        <div class="form-control-plaintext text-muted-bb small" style="padding-left:0">${escHtml(current.address || '—')}</div>
-        <div class="mt-1" style="font-size:0.78rem;color:var(--bbn-text-faint)">${t('profile.address_fixed.hint')}</div>
+        <div class="form-control-plaintext text-muted-bb small u-pl-0">${escHtml(current.address || '—')}</div>
+        <div class="mt-1 u-x33">${t('profile.address_fixed.hint')}</div>
       </div>` : `
       <div class="mb-3">
         <label class="form-label" for="editNickname">${t('profile.nickname.label')}</label>
         <input type="text" class="form-control" id="editNickname"
           value="${escHtml(current.nickname || '')}" minlength="2" maxlength="32" placeholder="${t('profile.nickname.placeholder')}" />
-        <div class="mt-1" style="font-size:0.78rem;color:var(--bbn-text-faint)">${t('profile.nickname.hint')}</div>
+        <div class="mt-1 u-x33">${t('profile.nickname.hint')}</div>
       </div>
       <div class="row g-3 mb-4">
         <div class="col-6">
@@ -136,8 +131,8 @@ async function renderMyProfile() {
       <div id="profileAlert" class="d-none mb-4"></div>
       <div class="mb-4 d-flex align-items-center gap-2 flex-wrap">
         <span id="tierBadge"
-          class="badge bg-${escHtml(tierCls)} d-inline-flex align-items-center gap-1"
-          style="cursor:pointer;font-size:0.8rem;user-select:none"
+          class="badge bg-${escHtml(tierCls)} d-inline-flex align-items-center gap-1 u-x32"
+         
           tabindex="0" role="button" aria-label="${t('profile.tier_badge.aria')}">
           ${escHtml(tierLabel)}&nbsp;<i class="bi bi-info-circle"></i>
         </span>
@@ -205,7 +200,7 @@ async function renderMyProfile() {
     section.className = 'bbn-profile-form mt-4 pt-4';
     section.style.borderTop = '1px solid var(--bbn-border)';
     section.innerHTML = `
-      <h5 class="heading-serif mb-3" style="font-size:1.1rem">${t('profile.change_password.heading')}</h5>
+      <h5 class="heading-serif mb-3 u-fs-1-1rem">${t('profile.change_password.heading')}</h5>
       <div id="pwAlert" class="d-none mb-3"></div>
       <div class="mb-3"><label class="form-label" for="currentPw">${t('profile.current_password.label')}</label>
         <input type="password" class="form-control" id="currentPw" autocomplete="current-password" /></div>
@@ -258,7 +253,7 @@ async function renderManagerVenueSection(profileWrap) {
   section.id = 'managerVenueSection';
   section.className = 'bbn-profile-form mt-5 pt-4';
   section.style.borderTop = '1px solid var(--bbn-border)';
-  section.innerHTML = `<h5 class="heading-serif mb-3" style="font-size:1.1rem"><i class="bi bi-house-fill me-2"></i>${t('profile.my_venues.heading')}</h5>
+  section.innerHTML = `<h5 class="heading-serif mb-3 u-fs-1-1rem"><i class="bi bi-house-fill me-2"></i>${t('profile.my_venues.heading')}</h5>
     <div id="venueLoading" class="text-muted-bb small">${t('profile.loading.text')}</div>`;
 
   const forms = profileWrap.querySelectorAll('.bbn-profile-form');
@@ -288,7 +283,7 @@ async function renderManagerVenueSection(profileWrap) {
           <input type="text" class="form-control" id="vcName" placeholder="${t('profile.venue_create_name.placeholder')}" maxlength="64" />
         </div>
         <div class="col-12 col-sm-6">
-          <label class="form-label">${t('profile.address.label')} <span class="text-muted-bb" style="font-size:0.78rem">${t('profile.venue_address_display_only.hint')}</span></label>
+          <label class="form-label">${t('profile.address.label')} <span class="text-muted-bb u-fs-0-78rem">${t('profile.venue_address_display_only.hint')}</span></label>
           <input type="text" class="form-control" id="vcAddress" placeholder="${t('profile.venue_address.placeholder')}" maxlength="128" />
         </div>
         <div class="col-6 col-sm-3">
@@ -365,9 +360,9 @@ async function renderManagerVenueSection(profileWrap) {
     card.className = 'bbn-section mb-3';
     card.id = 'venueCard-' + sid;
     card.innerHTML = `
-      <div class="d-flex align-items-center gap-2 flex-wrap" style="cursor:pointer" id="venueCardHeader-${sid}">
+      <div class="d-flex align-items-center gap-2 flex-wrap u-cur-pointer" id="venueCardHeader-${sid}">
         <strong>${escHtml(venue.venueName || '—')}</strong>
-        <span class="badge bg-secondary" style="font-size:0.72rem">${escHtml(venue.tier || 'regular')}</span>
+        <span class="badge bg-secondary u-fs-0-72rem">${escHtml(venue.tier || 'regular')}</span>
         <span class="text-muted-bb small"><i class="bi bi-geo-alt me-1"></i>${escHtml(venue.address || '—')}</span>
         <i class="bi bi-chevron-down ms-auto" id="venueCardChevron-${sid}"></i>
       </div>
@@ -472,11 +467,11 @@ async function renderPublicProfile() {
     const isBlocked = !!profile.blockedByViewer;
     const canMsg    = !(isVenue && profile.canReceiveMessages === false);
     const msgBtnHtml = !canMsg ? '' : isBlocked
-      ? `<span class="btn btn-bbn-pink disabled" aria-disabled="true" style="opacity:0.5"><i class="bi bi-chat-dots me-2"></i>${t('profile.message.button')}</span>`
+      ? `<span class="btn btn-bbn-pink disabled u-op-0-5" aria-disabled="true"><i class="bi bi-chat-dots me-2"></i>${t('profile.message.button')}</span>`
       : `<a href="${threadHref}" class="btn btn-bbn-pink"><i class="bi bi-chat-dots me-2"></i>${t('profile.message.button')}</a>`;
     const blockToggleHtml = isBlocked
-      ? `<button class="btn btn-link text-muted p-0" id="unblockUserBtn" style="font-size:0.875rem;text-decoration:none"><i class="bi bi-slash-circle me-1"></i>${t('profile.unblock.button')}</button>`
-      : `<button class="btn btn-link text-danger p-0" id="blockUserBtn" style="font-size:0.875rem;text-decoration:none"><i class="bi bi-slash-circle me-1"></i>${t('profile.block_user.button')}</button>`;
+      ? `<button class="btn btn-link text-muted p-0 u-x31" id="unblockUserBtn"><i class="bi bi-slash-circle me-1"></i>${t('profile.unblock.button')}</button>`
+      : `<button class="btn btn-link text-danger p-0 u-x31" id="blockUserBtn"><i class="bi bi-slash-circle me-1"></i>${t('profile.block_user.button')}</button>`;
 
     const actionBlock = !viewerIsReg ? `
       <div class="mt-4">
@@ -497,7 +492,7 @@ async function renderPublicProfile() {
           data-userid="${escHtml(userId)}" data-fav="${isFav}">
           <i class="bi bi-star${isFav ? '-fill text-pink' : ''} me-2"></i>${isFav ? t('profile.favourited.button') : t('profile.add_favourite.button')}
         </button>
-        ${isBlocked ? '<span class="badge bg-secondary" style="font-size:0.75rem">' + t('profile.blocked.status') + '</span>' : ''}
+        ${isBlocked ? '<span class="badge bg-secondary u-fs-0-75rem">' + t('profile.blocked.status') + '</span>' : ''}
       </div>
       <div class="mt-3">${blockToggleHtml}</div>`;
 

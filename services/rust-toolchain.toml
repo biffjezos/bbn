@@ -1,2 +1,4 @@
 [toolchain]
-channel = "stable"
+# Exact version, the same as the builder image in services/Dockerfile.* (a moving "stable" would download a new
+# compiler at every build and make builds irreproducible).
+channel = "1.97.0"

@@ -40,8 +40,6 @@ struct Config {
     port:              u16,
     mongo_uri:         String,
     db_name:           String,
-    jwt_secret:        String,
-    service_secret:    String,
     loc_service_url:   Url,
     authority_service_url: Url,
     fav_service_url:   Url,
@@ -73,7 +71,7 @@ fn parse_service_url(raw: &str, name: &str, allowed_host: &str) -> Result<Url, S
 impl Config {
     fn from_env() -> Result<Self, String> {
         let required = [
-            "JWT_SECRET", "SERVICE_SECRET", "MONGO_URI",
+            "MONGO_URI",
             "LOC_SERVICE_URL",   "LOC_SERVICE_ALLOWED_HOST",
             "AUTHORITY_SERVICE_URL", "AUTHORITY_SERVICE_ALLOWED_HOST",
             "FAV_SERVICE_URL",   "FAV_SERVICE_ALLOWED_HOST",
@@ -89,8 +87,6 @@ impl Config {
             port:              env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
             mongo_uri:         env::var("MONGO_URI").unwrap(),
             db_name:           env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
-            jwt_secret:        env::var("JWT_SECRET").unwrap(),
-            service_secret:    env::var("SERVICE_SECRET").unwrap(),
             loc_service_url:   parse_service_url(
                 &env::var("LOC_SERVICE_URL").unwrap(),
                 "LOC_SERVICE_URL",
@@ -116,7 +112,6 @@ impl Config {
 struct AppState {
     db:                Database,
     auth: AuthContext,
-    service_secret:    String,
     loc_service_url:   Url,
     authority_service_url: Url,
     fav_service_url:   Url,
@@ -455,7 +450,7 @@ async fn send_message(
     }
 
     // ── Pair-status (fail closed) ──
-    let svc_token = match state.svc_token_cache.get("messages", &state.service_secret).await {
+    let svc_token = match state.svc_token_cache.get("messages").await {
         Ok(t)  => t,
         Err(e) => { eprintln!("[messages POST] svc token: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     };
@@ -686,15 +681,14 @@ async fn main() {
     let user_buckets     = Arc::new(Mutex::new(HashMap::new()));
 
     let state = AppState {
-        auth: AuthContext::configure(&cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::Role::MESSAGES, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
-        service_secret:    cfg.service_secret,
         loc_service_url:   cfg.loc_service_url,
         authority_service_url: cfg.authority_service_url,
         fav_service_url:   cfg.fav_service_url,
         http:              reqwest::Client::new(),
-        svc_token_cache:   Arc::new(ServiceTokenCache::new()),
+        svc_token_cache:   Arc::new(ServiceTokenCache::from_env(bbn_auth::Role::MESSAGES).unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); })),
         settings,
         user_buckets,
     };

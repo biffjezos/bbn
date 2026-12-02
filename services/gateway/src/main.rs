@@ -2,8 +2,7 @@
 // bOOmbOOm.NOW! — gateway (Rust)
 //
 // Required env vars:
-//   JWT_SECRET              — HS256 signing key (for WS token decode)
-//   SERVICE_SECRET          — inter-service token key
+//   USER_TOKEN_PUBLIC_KEYS, SERVICE_TOKEN_SIGNING_KEY, GATEWAY_ASSERTION_* — see auth-adapter/src/config.rs
 //   AUTHORITY_SERVICE_URL + AUTHORITY_SERVICE_ALLOWED_HOST
 //   USER_SERVICE_URL      + USER_SERVICE_ALLOWED_HOST
 //   LOC_SERVICE_URL       + LOC_SERVICE_ALLOWED_HOST
@@ -62,8 +61,6 @@ fn parse_service_url(raw: &str, name: &str, allowed_host: &str) -> Result<String
 struct Config {
     port:           u16,
     cors_origins:   Vec<String>,
-    jwt_secret:     String,
-    service_secret: String,
     authority_url:  String,
     user_url:       String,
     loc_url:        String,
@@ -81,7 +78,7 @@ impl Config {
             "MSG_SERVICE_URL",       "MSG_SERVICE_ALLOWED_HOST",
             "FAV_SERVICE_URL",       "FAV_SERVICE_ALLOWED_HOST",
             "BLOCKS_SERVICE_URL",    "BLOCKS_SERVICE_ALLOWED_HOST",
-            "JWT_SECRET", "SERVICE_SECRET", "CORS_ORIGINS",
+            "CORS_ORIGINS",
         ];
         let missing: Vec<_> = required.iter().filter(|k| env::var(k).is_err()).collect();
         if !missing.is_empty() {
@@ -91,8 +88,6 @@ impl Config {
             port:          env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000),
             cors_origins:  env::var("CORS_ORIGINS").unwrap()
                 .split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
-            jwt_secret:    env::var("JWT_SECRET").unwrap(),
-            service_secret:env::var("SERVICE_SECRET").unwrap(),
             authority_url: parse_service_url(&env::var("AUTHORITY_SERVICE_URL").unwrap(), "AUTHORITY_SERVICE_URL", &env::var("AUTHORITY_SERVICE_ALLOWED_HOST").unwrap())?,
             user_url:      parse_service_url(&env::var("USER_SERVICE_URL").unwrap(),      "USER_SERVICE_URL",      &env::var("USER_SERVICE_ALLOWED_HOST").unwrap())?,
             loc_url:       parse_service_url(&env::var("LOC_SERVICE_URL").unwrap(),       "LOC_SERVICE_URL",       &env::var("LOC_SERVICE_ALLOWED_HOST").unwrap())?,
@@ -110,7 +105,6 @@ pub struct AppState {
     pub cors_origins:    Vec<String>,
     /// Verifies user tokens (WebSocket handshake). Holds no signing key.
     pub decoder:         bbn_auth::TokenDecoder,
-    pub service_secret:  String,
     pub authority_url:   String,
     pub user_url:        String,
     pub loc_url:         String,
@@ -119,6 +113,8 @@ pub struct AppState {
     pub blocks_url:      String,
     pub http:            reqwest::Client,
     pub svc_token_cache: Arc<ServiceTokenCache>,
+    /// Signs the per-service identity assertions (GATEWAY_ASSERTION_SIGNING_KEY).
+    pub assertions:      bbn_auth::GatewayAssertions,
     pub lim_login:       LiveLimiter,
     pub lim_register:    LiveLimiter,
     pub lim_guest:       LiveLimiter,
@@ -144,7 +140,8 @@ async fn main() {
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
     );
 
-    let svc_cache = Arc::new(ServiceTokenCache::new());
+    let svc_cache = Arc::new(ServiceTokenCache::from_env(bbn_auth::Role::GATEWAY)
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }));
     let http      = reqwest::Client::builder()
         .tcp_keepalive(Duration::from_secs(30))
         .pool_max_idle_per_host(50)
@@ -153,7 +150,7 @@ async fn main() {
 
     // Load initial rate-limit config + body limit from admin_settings
     let mut body_limit_bytes: usize = 65536;
-    if let Ok(svc_tok) = svc_cache.get("gateway", &cfg.service_secret).await {
+    if let Ok(svc_tok) = svc_cache.get("gateway").await {
         if let Ok(resp) = http.get(format!("{}/internal/settings", cfg.user_url))
             .header("X-Service-Token", &svc_tok)
             .timeout(Duration::from_secs(5))
@@ -165,12 +162,14 @@ async fn main() {
         }
     }
 
-    let decoder = bbn_auth::TokenDecoder::from_env(&cfg.jwt_secret)
+    let decoder = bbn_auth::TokenDecoder::from_env(bbn_auth::Role::GATEWAY)
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    let assertions = bbn_auth::GatewayAssertions::from_env()
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let state = AppState {
         cors_origins:    cfg.cors_origins.clone(),
         decoder,
-        service_secret:  cfg.service_secret,
+        assertions,
         authority_url:   cfg.authority_url,
         user_url:        cfg.user_url,
         loc_url:         cfg.loc_url,
@@ -195,7 +194,7 @@ async fn main() {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
             loop {
                 interval.tick().await;
-                let svc_tok = match s2.svc_token_cache.get("gateway", &s2.service_secret).await {
+                let svc_tok = match s2.svc_token_cache.get("gateway").await {
                     Ok(t) => t, Err(_) => continue,
                 };
                 let json = match s2.http
@@ -213,7 +212,8 @@ async fn main() {
                 let get_u64 = |k: &str, d: u64| json[k].as_i64().unwrap_or(d as i64) as u64;
                 macro_rules! refresh {
                     ($lim:expr, $max_k:expr, $win_k:expr, $dm:expr, $dw:expr) => {
-                        *$lim.write().unwrap() = rate::FixedWindow::new(
+                        rate::retune(
+                            &$lim,
                             get_u32($max_k, $dm),
                             Duration::from_secs(get_u64($win_k, $dw)),
                         );
@@ -248,10 +248,13 @@ async fn main() {
         .route("/api/auth/register/finish",  post(auth_register_finish))
         .route("/api/auth/login/start",      post(auth_login_start))
         .route("/api/auth/login/finish",     post(auth_login_finish))
+        .route("/api/auth/logout",           post(auth_logout))
+        .route("/api/auth/session",          get(auth_session))
         // Users
         .route("/api/users/me",                 get(users_get_me).put(users_put_me).delete(users_delete_me))
         .route("/api/users/me/preferences",     get(users_get_preferences).put(users_put_preferences))
         .route("/api/users/me/keys",            get(users_get_keys).put(users_put_keys))
+        .route("/api/users/me/signout-all",     post(users_signout_all))
         .route("/api/users/me/password/start",  post(users_pw_change_start))
         .route("/api/users/me/password/finish", post(users_pw_change_finish))
         .route("/api/users/search",             get(users_search))
@@ -287,6 +290,7 @@ async fn main() {
         .route("/api/admin/users/{id}",              patch(admin_patch_user))
         .route("/api/admin/users/{id}/tier",         patch(admin_patch_tier))
         .route("/api/admin/users/{id}/role",         patch(admin_patch_role))
+        .route("/api/admin/users/{id}/signout",      post(admin_signout_user))
         .route("/api/admin/venues/{id}/manager",     patch(admin_patch_venue_manager))
         .route("/api/admin/tiers",                   get(admin_tiers_list).post(admin_tiers_post))
         .route("/api/admin/tiers/{name}",            put(admin_tiers_put).delete(admin_tiers_delete))

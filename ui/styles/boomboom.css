@@ -1034,3 +1034,6 @@ html:lang(yue), html:lang(zh-HK) {
 }
 /* Thai and Chinese text needs a little more line height than Latin text */
 html:lang(th) body, html:lang(yue) body { line-height: 1.7; }
+
+/* Spinner of the messages page (was an inline <style> block, which the Content-Security-Policy refuses). */
+@keyframes spin { to { transform: rotate(360deg); } }

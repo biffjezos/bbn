@@ -5,7 +5,7 @@
 // ============================================================
 
 use std::env;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use axum::{
     extract::{FromRef, Path, Query, State},
@@ -14,7 +14,7 @@ use axum::{
     routing::{delete, get, patch, post, put},
     Router,
 };
-use bbn_auth::{ApiRejection, AuthContext, AuthError, AuthToken, BbnOpaque, RequireRegistered, ServiceToken, UserTokenParams};
+use bbn_auth::{ApiRejection, AuthContext, AuthError, AuthToken, BbnOpaque, RequireRegistered, ServiceToken};
 use common::{
     mongo::safe_object_id,
 };
@@ -34,14 +34,12 @@ struct Config {
     port:                   u16,
     mongo_uri:              String,
     db_name:                String,
-    jwt_secret:             String,
-    service_secret:         String,
     opaque_server_setup_b64: String,
 }
 
 impl Config {
     fn from_env() -> Result<Self, String> {
-        let required = ["JWT_SECRET", "SERVICE_SECRET", "MONGO_URI", "OPAQUE_SERVER_SETUP"];
+        let required = ["MONGO_URI", "OPAQUE_SERVER_SETUP"];
         let missing: Vec<_> = required.iter().filter(|k| env::var(k).is_err()).collect();
         if !missing.is_empty() {
             return Err(format!(
@@ -53,8 +51,6 @@ impl Config {
             port:                   env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
             mongo_uri:              env::var("MONGO_URI").unwrap(),
             db_name:                env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
-            jwt_secret:             env::var("JWT_SECRET").unwrap(),
-            service_secret:         env::var("SERVICE_SECRET").unwrap(),
             opaque_server_setup_b64: env::var("OPAQUE_SERVER_SETUP").unwrap(),
         })
     }
@@ -67,8 +63,8 @@ struct AppState {
     db:                 Database,
     auth: AuthContext,
     opaque:             Arc<BbnOpaque>,
-    /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
-    user_jwt_ttl_secs:  Arc<RwLock<u64>>,
+    /// SELF_PROMOTION_GUARD (default on): an admin cannot change their own tier or role.
+    self_promotion_guard: bool,
 }
 
 impl FromRef<AppState> for AuthContext {
@@ -79,18 +75,6 @@ impl FromRef<AppState> for Database {
 }
 
 // ── DB document types ─────────────────────────────────────────────────────────
-
-#[derive(Deserialize)]
-struct UserForToken {
-    #[serde(rename = "_id")]
-    id:            mongodb::bson::oid::ObjectId,
-    role:          Option<String>,
-    tier:          Option<String>,
-    #[serde(rename = "accountType")]
-    account_type:  String,
-    #[serde(rename = "tokenVersion")]
-    token_version: Option<i32>,
-}
 
 #[derive(Deserialize)]
 struct SearchUserDoc {
@@ -169,18 +153,27 @@ fn regex_escape(s: &str) -> String {
     }).collect()
 }
 
-fn make_token(user: &UserForToken, auth: &AuthContext, ttl_secs: u64) -> Result<String, String> {
-    auth.issue_user_token(
-        UserTokenParams {
-            sub:          &user.id.to_hex(),
-            role:         match user.role.as_deref() { Some("admin") => "admin", Some("venue_manager") => "venue_manager", _ => "user" },
-            tier:         user.tier.as_deref().unwrap_or("regular"),
-            tv:           user.token_version.unwrap_or(0).max(0) as u32,
-            account_type: &user.account_type,
-            ttl_secs,
-        },
-    )
-    .map_err(|e| e.to_string())
+/// `SELF_PROMOTION_GUARD`: on by default (unset, empty, `on` or `1`), off only with `off` or `0`. Anything else stops the
+/// service at start: a typo (`true`, `yes`) used to read as "off" without a word, and the value was re-read from the
+/// environment on every request.
+fn parse_self_promotion_guard(raw: Option<&str>) -> Result<bool, String> {
+    match raw.map(|r| r.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("on") | Some("1") => Ok(true),
+        Some("off") | Some("0") => Ok(false),
+        Some(other) => Err(format!("SELF_PROMOTION_GUARD must be on, off, 1 or 0, got '{other}'")),
+    }
+}
+
+/// With the guard on, an admin may not change their own tier or role (no self-promotion, and no self-demotion that
+/// could leave the app without an admin).
+fn self_change_forbidden(guard: bool, actor: &str, target: &str) -> bool {
+    guard && actor == target
+}
+
+/// The last admin cannot delete their own account: without any admin, registration stays closed (the first-admin
+/// gate) and nobody could manage tiers, roles or settings. Another admin has to exist first.
+fn may_delete_account(role: &str, admin_count: u64) -> bool {
+    role != "admin" || admin_count > 1
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
@@ -367,6 +360,16 @@ async fn delete_me(
         None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
     };
     let id = &claims.sub;
+
+    if claims.role == "admin" {
+        let admins = match state.db.collection::<Document>("users").count_documents(doc! { "role": "admin" }).await {
+            Ok(n)  => n,
+            Err(e) => { eprintln!("[users/me DELETE] admin count: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        };
+        if !may_delete_account(&claims.role, admins) {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "The last admin cannot delete the account: make another account admin first.", "code": "LAST_ADMIN" }))).into_response();
+        }
+    }
 
     // If this is a venue manager, cascade-delete all linked venues first.
     if claims.role == "venue_manager" {
@@ -863,12 +866,12 @@ async fn admin_get_users(
 async fn admin_get_config(
     _svc: ServiceToken,
     AuthToken(claims): AuthToken,
+    State(state): State<AppState>,
 ) -> impl IntoResponse {
     if claims.role != "admin" {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
-    let guard_active = env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1");
-    Json(json!({ "selfPromotionGuard": guard_active })).into_response()
+    Json(json!({ "selfPromotionGuard": state.self_promotion_guard })).into_response()
 }
 
 // ── Admin settings (admin_settings collection) ────────────────────────────────
@@ -1032,13 +1035,7 @@ async fn admin_put_setting(
         doc! { "key": &key },
         doc! { "$set": { "value": body.value } },
     ).await {
-        Ok(_) => {
-            // Refresh the in-process JWT TTL cache if the relevant key was changed.
-            if key == "jwt_user_ttl_secs" {
-                *state.user_jwt_ttl_secs.write().unwrap() = body.value as u64;
-            }
-            Json(json!({ "ok": true })).into_response()
-        }
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
         Err(e) => { eprintln!("[admin/settings PUT] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
     }
 }
@@ -1090,7 +1087,7 @@ async fn admin_patch_tier(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
-    if env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1") && claims.sub == id {
+    if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own tier.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
     }
 
@@ -1148,7 +1145,7 @@ async fn admin_patch_role(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
 
-    if env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1") && claims.sub == id {
+    if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own role.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
     }
 
@@ -1179,6 +1176,41 @@ async fn admin_patch_role(
     Json(json!({ "ok": true, "tokenVersion": result.token_version.unwrap_or(0) })).into_response()
 }
 
+// ── POST /users/me/signout-all and POST /admin/users/:id/signout ──────────────
+//
+// Bumping the token version invalidates every token of the account at once (every device, every browser). The
+// user does it for themselves; an admin can do it for anybody (for example after a lost device or abuse). An admin
+// signing out their own account is allowed: it promotes nobody.
+
+async fn bump_token_version(state: &AppState, oid: mongodb::bson::oid::ObjectId, who: &str) -> axum::response::Response {
+    match state.db.collection::<TvDoc>("users")
+        .find_one_and_update(doc! { "_id": oid }, doc! { "$inc": { "tokenVersion": 1 } })
+        .projection(doc! { "tokenVersion": 1 })
+        .await
+    {
+        Ok(Some(_)) => Json(json!({ "ok": true })).into_response(),
+        Ok(None)    => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e)      => { eprintln!("[{who} signout] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+    }
+}
+
+async fn signout_all_me(_svc: ServiceToken, RequireRegistered(claims): RequireRegistered, State(state): State<AppState>) -> impl IntoResponse {
+    let Some(oid) = safe_object_id(&claims.sub) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
+    };
+    bump_token_version(&state, oid, "me").await
+}
+
+async fn admin_signout_user(_svc: ServiceToken, AuthToken(claims): AuthToken, State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    if claims.role != "admin" {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+    }
+    let Some(oid) = safe_object_id(&id) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
+    };
+    bump_token_version(&state, oid, "admin").await
+}
+
 // ── PATCH /admin/users/:id ────────────────────────────────────────────────────
 // Atomically update tier and/or role in one request. When an admin patches their
 // own account a fresh JWT is returned so their session stays valid.
@@ -1199,7 +1231,7 @@ async fn admin_patch_user(
     if claims.role != "admin" {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
     }
-    if env::var("SELF_PROMOTION_GUARD").ok().as_deref() == Some("1") && claims.sub == id {
+    if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own tier or role.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
     }
 
@@ -1225,13 +1257,13 @@ async fn admin_patch_user(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "No changes provided." }))).into_response();
     }
 
-    let result = match state.db.collection::<UserForToken>("users")
+    let result = match state.db.collection::<TvDoc>("users")
         .find_one_and_update(
             doc! { "_id": oid },
             doc! { "$set": set_doc, "$inc": { "tokenVersion": 1 } },
         )
         .return_document(ReturnDocument::After)
-        .projection(doc! { "nickname": 1, "sex": 1, "age": 1, "role": 1, "tier": 1, "accountType": 1, "tokenVersion": 1 })
+        .projection(doc! { "tokenVersion": 1 })
         .await
     {
         Ok(Some(u)) => u,
@@ -1251,14 +1283,8 @@ async fn admin_patch_user(
             .await;
     }
 
-    // When admin patches their own account issue a fresh JWT so their session isn't immediately invalidated.
-    if claims.sub == id {
-        let ttl = *state.user_jwt_ttl_secs.read().unwrap();
-        if let Ok(token) = make_token(&result, &state.auth, ttl) {
-            return Json(json!({ "ok": true, "tokenVersion": tv, "token": token })).into_response();
-        }
-    }
-
+    // Only the authority issues tokens. An admin who changes their OWN tier or role is signed out (the token
+    // version moved) and logs in again; no token is returned from here.
     Json(json!({ "ok": true, "tokenVersion": tv })).into_response()
 }
 
@@ -1705,22 +1731,9 @@ async fn users_me_password_finish(
         }
     }
 
-    // Return a fresh JWT with the new tokenVersion
-    let updated = match state.db.collection::<UserForToken>("users")
-        .find_one(doc! { "_id": oid })
-        .projection(doc! { "opaqueRecord": 0 })
-        .await
-    {
-        Ok(Some(u)) => u,
-        Ok(None)    => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
-        Err(e)      => { eprintln!("[users/me/password/finish] re-fetch: {e}"); return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."); }
-    };
-
-    let ttl = *state.user_jwt_ttl_secs.read().unwrap();
-    match make_token(&updated, &state.auth, ttl) {
-        Ok(token) => Json(json!({ "ok": true, "token": token })).into_response(),
-        Err(e)    => { eprintln!("[users/me/password/finish] token: {e}"); pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.") }
-    }
+    // No token comes back from here: only the authority issues tokens, and the app signs the user out after a
+    // password change (the old tokens are revoked by the token version bump).
+    Json(json!({ "ok": true })).into_response()
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -1749,31 +1762,16 @@ async fn main() {
             .unwrap_or_else(|e| { eprintln!("FATAL: OPAQUE_SERVER_SETUP rejected: {e}"); std::process::exit(1); }),
     );
 
-    // Load initial JWT TTL from admin_settings (falls back to 86400 if not yet seeded).
-    let initial_ttl = read_setting(&db, "jwt_user_ttl_secs", 86_400).await as u64;
-    let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
+    let self_promotion_guard = parse_self_promotion_guard(env::var("SELF_PROMOTION_GUARD").ok().as_deref())
+        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
 
     let state = AppState {
-        auth: AuthContext::configure(&cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::Role::USERS, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
         opaque,
-        user_jwt_ttl_secs,
+        self_promotion_guard,
     };
-
-    // Background task: refresh JWT TTL from admin_settings every 60 s.
-    {
-        let state2 = state.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-            interval.tick().await; // skip first tick (already loaded)
-            loop {
-                interval.tick().await;
-                let v = read_setting(&state2.db, "jwt_user_ttl_secs", 86_400).await as u64;
-                *state2.user_jwt_ttl_secs.write().unwrap() = v;
-            }
-        });
-    }
 
     let app = Router::new()
         .route("/health",                    get(health))
@@ -1785,6 +1783,7 @@ async fn main() {
         .route("/users/me/keys",             put(put_keys))
         .route("/users/me/keys",             get(get_keys))
         .route("/users/me/preferences",      get(get_preferences).put(put_preferences))
+        .route("/users/me/signout-all",      post(signout_all_me))
         .route("/users/me/password/start",   post(users_me_password_start))
         .route("/users/me/password/finish",  post(users_me_password_finish))
         .route("/admin/config",              get(admin_get_config))
@@ -1794,6 +1793,7 @@ async fn main() {
         .route("/admin/users/{id}",              patch(admin_patch_user))
         .route("/admin/users/{id}/tier",         patch(admin_patch_tier))
         .route("/admin/users/{id}/role",         patch(admin_patch_role))
+        .route("/admin/users/{id}/signout",      post(admin_signout_user))
         .route("/admin/venues/{id}/manager",     patch(admin_patch_venue_manager))
         .route("/manager/venues",            get(get_manager_venues).post(post_manager_venues))
         .route("/manager/venues/{id}",       put(put_manager_venue).delete(delete_manager_venue))
@@ -1865,5 +1865,33 @@ mod key_write_sites {
         assert_eq!(writes, 2, "unexpected writer of publicKey");
         let uses = prod.matches("key_unchanged_filter(").count();
         assert!(uses >= 3, "both writers must use key_unchanged_filter (definition + 2 uses), found {uses}");
+    }
+}
+
+#[cfg(test)]
+mod admin_safety_tests {
+    use super::{may_delete_account, parse_self_promotion_guard as parse, self_change_forbidden};
+
+    #[test]
+    fn the_guard_is_on_by_default_and_a_typo_stops_the_service() {
+        for on in [None, Some(""), Some("1"), Some("on"), Some(" ON ")] { assert_eq!(parse(on), Ok(true), "{on:?}"); }
+        for off in [Some("0"), Some("off"), Some("OFF")] { assert_eq!(parse(off), Ok(false), "{off:?}"); }
+        for bad in ["true", "yes", "false", "2", "of"] { assert!(parse(Some(bad)).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn an_admin_cannot_change_themselves_with_the_guard_on() {
+        assert!(self_change_forbidden(true, "a1", "a1"));
+        assert!(!self_change_forbidden(true, "a1", "u2"), "changing someone else is fine");
+        assert!(!self_change_forbidden(false, "a1", "a1"), "guard off: the old behaviour");
+    }
+
+    #[test]
+    fn the_last_admin_cannot_delete_the_account() {
+        assert!(!may_delete_account("admin", 1));
+        assert!(!may_delete_account("admin", 0));
+        assert!(may_delete_account("admin", 2));
+        assert!(may_delete_account("user", 1));
+        assert!(may_delete_account("venue_manager", 0));
     }
 }

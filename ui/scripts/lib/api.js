@@ -9,11 +9,18 @@ import { passwordNew } from './password-normalize.js';
 const DEBUG = true;
 const API_BASE = '/api';
 
+// Seconds to wait from a Retry-After header (whole seconds), kept within 1..120; null when absent or not a number.
+export function retryAfterSeconds(header) {
+    const n = Number.parseInt(header ?? '', 10);
+    return Number.isFinite(n) ? Math.min(120, Math.max(1, n)) : null;
+}
+
 async function apiFetch(path, options = {}, _retries = 1) {
-    const token = window.Auth?.getToken?.();
+    // The login token is an HttpOnly cookie the browser sends by itself; this header is the CSRF marker the
+    // server requires on every request that changes something.
     const headers = {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'X-Requested-With': 'bbn',
         ...(options.headers || {}),
     };
 
@@ -45,6 +52,7 @@ async function apiFetch(path, options = {}, _retries = 1) {
         const err = new Error(apiErrorMessage(data, `HTTP ${res.status}`));
         err.status = res.status;
         err.data = data;
+        if (res.status === 429) err.retryAfter = retryAfterSeconds(res.headers.get('Retry-After'));
         if (res.status === 403 && data.required) {
             document.dispatchEvent(new CustomEvent('bbn:tier-gate', { detail: data }));
         }
@@ -126,9 +134,8 @@ export const Api = {
         const body = { stateToken: startRes.stateToken, credentialFinalization: proof.finalization, registrationUpload };
         const keys = window.BBNCrypto ? await apiFetch('/users/me/keys') : null;
         if (keys?.encryptedPrivateKey && keys.publicKey) {
-            let account;
-            try { account = JSON.parse(atob(window.Auth.getToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; }
-            catch { throw new Error(t('profile.password_failed.error')); }
+            const account = window.Auth?.getMyId?.();
+            if (!account) throw new Error(t('profile.password_failed.error'));
             try {
                 body.encryptedPrivateKey = await window.BBNCrypto.rewrap({
                     encBlob: keys.encryptedPrivateKey,
@@ -148,7 +155,9 @@ export const Api = {
     updateMe: (fields) => apiFetch('/users/me', { method: 'PUT', body: JSON.stringify(fields) }),
     deleteMe: () => apiFetch('/users/me', { method: 'DELETE' }),
     getProfile: (userId) => apiFetch(`/users/${encodeURIComponent(userId)}/profile`),
-    saveKeys: (publicKey, encryptedPrivateKey, token) => apiFetch('/users/me/keys', { method: 'PUT', body: JSON.stringify({ publicKey, encryptedPrivateKey }), ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) }),
+    saveKeys: (publicKey, encryptedPrivateKey) => apiFetch('/users/me/keys', { method: 'PUT', body: JSON.stringify({ publicKey, encryptedPrivateKey }) }),
+    session: () => apiFetch('/session'),
+    logout: () => apiFetch('/auth/logout', { method: 'POST', body: '{}' }),
     getMyKeys: () => apiFetch('/users/me/keys'),
     getPreferences: () => apiFetch('/users/me/preferences'),
     updatePreferences: (prefs) => apiFetch('/users/me/preferences', { method: 'PUT', body: JSON.stringify(prefs) }),
@@ -206,6 +215,8 @@ export const Api = {
         const qs = new URLSearchParams({ by: 'role', q: 'venue_manager' });
         return apiFetch(`/admin/users?${qs.toString()}`);
     },
+    signOutEverywhere: () => apiFetch('/users/me/signout-all', { method: 'POST', body: '{}' }),
+    adminSignOutUser: (userId) => apiFetch(`/admin/users/${encodeURIComponent(userId)}/signout`, { method: 'POST', body: '{}' }),
     adminPatchUser: (userId, changes) => apiFetch(`/admin/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: JSON.stringify(changes) }),
     adminReassignVenueManager: (venueId, newManagerId) => apiFetch(`/admin/venues/${encodeURIComponent(venueId)}/manager`, { method: 'PATCH', body: JSON.stringify({ managerId: newManagerId }) }),
     adminListTiers: () => apiFetch('/admin/tiers'),

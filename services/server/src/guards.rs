@@ -46,7 +46,7 @@ impl AuthContext {
 // ── Cookie helpers ────────────────────────────────────────────
 
 /// Extract the value of a named cookie from the `Cookie` request header.
-fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     let raw = headers.get("cookie")?.to_str().ok()?;
     raw.split(';').find_map(|part| {
         let part = part.trim();

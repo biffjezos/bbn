@@ -14,13 +14,13 @@
   <div class="container-fluid px-4 px-md-5 py-2">
 
     <!-- Search bar (visible only to registered users, toggled by favourites.js) -->
-    <div id="favSearchWrap" style="display:none" class="mb-3">
+    <div id="favSearchWrap" class="mb-3 d-none">
       <div class="input-group">
         <span class="input-group-text bbn-search-icon"><i class="bi bi-search"></i></span>
         <input type="text" id="favSearch" class="form-control bbn-search-input"
                placeholder="{{ t(key='favourites.search.placeholder') }}"
                autocomplete="off" autocorrect="off" spellcheck="false">
-        <button class="btn btn-bbn-ghost" id="favSearchClear" title="{{ t(key='favourites.search_clear.tooltip') }}" style="display:none">
+        <button class="btn btn-bbn-ghost d-none" id="favSearchClear" title="{{ t(key='favourites.search_clear.tooltip') }}">
           <i class="bi bi-x-lg"></i>
         </button>
       </div>

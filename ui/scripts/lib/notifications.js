@@ -32,7 +32,7 @@ function showBanners(notifications) {
   // Notification rendering
   container.innerHTML = notifications.map((n) => {
     const body = esc(addedText(n));
-    return `<div class="alert alert-info alert-dismissible d-flex align-items-center gap-2 mb-0 rounded-0" role="alert" data-notif-id="${esc(n.id)}" data-from-user-id="${esc(n.fromUserId)}" style="border-left:none;border-right:none;border-top:none">
+    return `<div class="alert alert-info alert-dismissible d-flex align-items-center gap-2 mb-0 rounded-0 u-x30" role="alert" data-notif-id="${esc(n.id)}" data-from-user-id="${esc(n.fromUserId)}">
         <i class="bi bi-star-fill flex-shrink-0"></i>
         <span>${body}</span>
         <button type="button" class="btn-close ms-auto flex-shrink-0" aria-label="${esc(t('notifications.dismiss.aria'))}"></button>

@@ -3,7 +3,7 @@
 // The OPAQUE protocol itself (messages, one-time login state, identifier derivation) is the
 // `hmmly-auth` library, reached only through `bbn_auth::BbnOpaque`. What stays here is bbn's:
 // input validation, the first-account registration gate, guest-to-account merge and the
-// account document. JWT_SECRET / EMAIL_PEPPER / OPAQUE_SERVER_SETUP are unchanged env vars.
+// account document. EMAIL_PEPPER / OPAQUE_SERVER_SETUP are unchanged env vars.
 
 use axum::{
     extract::State,
@@ -13,7 +13,7 @@ use axum::{
     Router,
 };
 use base64::prelude::*;
-use bbn_auth::{ApiRejection, ServiceToken, UserTokenParams};
+use bbn_auth::{ApiRejection, AuthToken, ServiceToken, UserTokenParams};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime};
 use rand::Rng;
 use serde::Deserialize;
@@ -368,6 +368,23 @@ async fn auth_login_finish(
     Json(json!({ "token": token, "nickname": user.nickname, "sex": user.sex.as_deref().unwrap_or(""), "tier": tier, "role": role, "accountType": user.account_type })).into_response()
 }
 
+// ── POST /auth/logout ─────────────────────────────────────────────────────────
+//
+// Revokes THIS token (its id goes on the deny list until the token would have expired anyway). Called by the
+// public server's logout, with the user's own token as bearer. Guests and tokens without an id have nothing
+// to revoke.
+
+pub async fn auth_logout(svc: ServiceToken, AuthToken(claims): AuthToken, State(state): State<AppState>) -> impl IntoResponse {
+    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    if let (Some(jti), true) = (&claims.jti, bbn_auth::REGISTERED_ROLES.contains(&claims.role.as_str())) {
+        if let Err(e) = state.auth.revocations().revoke(jti, claims.exp).await {
+            eprintln!("[authority/logout] revoke: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
 // ── Router ────────────────────────────────────────────────────────────────────
 
 pub fn router() -> Router<AppState> {
@@ -377,4 +394,5 @@ pub fn router() -> Router<AppState> {
         .route("/auth/register/finish", post(auth_register_finish))
         .route("/auth/login/start",     post(auth_login_start))
         .route("/auth/login/finish",    post(auth_login_finish))
+        .route("/auth/logout",          post(auth_logout))
 }

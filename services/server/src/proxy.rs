@@ -1,8 +1,9 @@
 // ============================================================
 // server — reverse proxy for /api/* and /ws/*
 //
-// Pure pass-through: no auth logic, no request transformation,
-// no response modification. See specs/services/server/proxy.yaml.
+// A pass-through with one exception, the session cookie (see session.rs): the browser's HttpOnly cookie becomes
+// the gateway's `Authorization: Bearer`, the token of the authority's login/register/guest answers moves into the
+// cookie, and changing requests must pass the CSRF check. Nothing else is transformed.
 // ============================================================
 
 use axum::{
@@ -14,7 +15,7 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 
-use crate::AppState;
+use crate::{guards::extract_cookie, session, AppState};
 
 /// Hop-by-hop headers that must not be forwarded.
 const HOP_HEADERS: &[&str] = &[
@@ -44,6 +45,12 @@ pub async fn proxy_api(
     let url = format!("{}{}", state.gateway_url, path_and_query);
     let method = req.method().clone();
     let headers = req.headers().clone();
+    let path = original_uri.path().to_owned();
+
+    if !session::csrf_ok(&method, &headers) {
+        return session::forbidden();
+    }
+    let cookie_token = extract_cookie(&headers, session::COOKIE_NAME);
 
     let body = match axum::body::to_bytes(req.into_body(), 10 * 1024 * 1024).await {
         Ok(b) => b,
@@ -57,10 +64,16 @@ pub async fn proxy_api(
     let mut proxy_req = state.http_client.request(rq_method, &url);
 
     for (name, value) in headers.iter() {
-        if HOP_HEADERS.contains(&name.as_str()) {
+        // The cookie stays here: the gateway gets the token as a bearer header.
+        if HOP_HEADERS.contains(&name.as_str()) || name.as_str() == "cookie" {
             continue;
         }
         proxy_req = proxy_req.header(name.as_str(), value.as_bytes());
+    }
+    if !headers.contains_key("authorization") {
+        if let Some(token) = &cookie_token {
+            proxy_req = proxy_req.header("authorization", format!("Bearer {token}"));
+        }
     }
 
     if !body.is_empty() {
@@ -72,14 +85,29 @@ pub async fn proxy_api(
             let status =
                 StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
             let resp_headers = resp.headers().clone();
-            let body = resp.bytes().await.unwrap_or_default();
+            let mut body = resp.bytes().await.unwrap_or_default();
+
+            // Login, register and guest: the token goes into the HttpOnly cookie and out of the JSON.
+            let mut set_cookie = None;
+            if status.is_success() && session::is_token_issuing_path(&path) {
+                match session::strip_token(&body, &state) {
+                    Some((token, stripped)) => {
+                        set_cookie = Some(session::set_cookie_value(&token));
+                        body = stripped.into();
+                    }
+                    None => tracing::error!("token-issuing answer without a token: {path}"),
+                }
+            }
 
             let mut builder = Response::builder().status(status);
             for (name, value) in resp_headers.iter() {
-                if HOP_HEADERS.contains(&name.as_str()) {
+                if HOP_HEADERS.contains(&name.as_str()) || (set_cookie.is_some() && name == "content-length") {
                     continue;
                 }
                 builder = builder.header(name, value);
+            }
+            if let Some(c) = set_cookie {
+                builder = builder.header("set-cookie", c).header("cache-control", "no-store");
             }
             builder
                 .body(Body::from(body))
@@ -90,6 +118,19 @@ pub async fn proxy_api(
             StatusCode::BAD_GATEWAY.into_response()
         }
     }
+}
+
+/// The browser never holds the token, so its first message `{type:"auth"}` gets the cookie's token filled in here
+/// (an `auth` message is always overwritten: whatever token the page put there is ignored). Any other first
+/// message passes unchanged and the gateway refuses it.
+pub fn with_cookie_token(first: &str, token: Option<&str>) -> String {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(first) else { return first.to_owned() };
+    let Some(obj) = v.as_object_mut() else { return first.to_owned() };
+    if obj.get("type").and_then(|t| t.as_str()) != Some("auth") {
+        return first.to_owned();
+    }
+    obj.insert("token".into(), serde_json::Value::String(token.unwrap_or_default().to_owned()));
+    v.to_string()
 }
 
 // ── WebSocket proxy ──────────────────────────────────────
@@ -114,16 +155,27 @@ pub async fn proxy_ws(
         path_and_query,
     );
 
+    // A WebSocket handshake is not covered by the CSRF header: the Origin must be this site.
+    if !session::origin_matches_host(&headers) {
+        return session::forbidden();
+    }
+    let cookie_token = extract_cookie(&headers, session::COOKIE_NAME);
+
     // Forward the browser's Origin header so the gateway origin check passes
     let origin = headers
         .get("origin")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_owned());
 
-    ws.on_upgrade(move |socket| tunnel_ws(socket, upstream_url, origin))
+    ws.on_upgrade(move |socket| tunnel_ws(socket, upstream_url, origin, cookie_token))
 }
 
-async fn tunnel_ws(client: axum::extract::ws::WebSocket, upstream_url: String, origin: Option<String>) {
+async fn tunnel_ws(
+    client: axum::extract::ws::WebSocket,
+    upstream_url: String,
+    origin: Option<String>,
+    cookie_token: Option<String>,
+) {
     use axum::extract::ws::Message as AMsg;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Message as TMsg;
@@ -150,8 +202,13 @@ async fn tunnel_ws(client: axum::extract::ws::WebSocket, upstream_url: String, o
     let (mut up_tx, mut up_rx) = upstream.split();
 
     let client_to_upstream = async {
+        let mut first = true;
         while let Some(Ok(msg)) = client_rx.next().await {
             let t = match msg {
+                AMsg::Text(s) if first => {
+                    first = false;
+                    TMsg::Text(with_cookie_token(s.as_str(), cookie_token.as_deref()).into())
+                }
                 AMsg::Text(s) => TMsg::Text(s.to_string().into()),
                 AMsg::Binary(b) => TMsg::Binary(b.to_vec().into()),
                 AMsg::Ping(p) => TMsg::Ping(p.to_vec().into()),
@@ -183,5 +240,26 @@ async fn tunnel_ws(client: axum::extract::ws::WebSocket, upstream_url: String, o
     tokio::select! {
         _ = client_to_upstream => {}
         _ = upstream_to_client => {}
+    }
+}
+
+#[cfg(test)]
+mod tests_ws_auth {
+    use super::with_cookie_token;
+
+    #[test]
+    fn the_auth_message_gets_the_cookie_token_and_the_pages_own_is_ignored() {
+        let out = with_cookie_token(r#"{"type":"auth","token":"from-page"}"#, Some("from-cookie"));
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((v["type"].as_str(), v["token"].as_str()), (Some("auth"), Some("from-cookie")));
+        let none: serde_json::Value = serde_json::from_str(&with_cookie_token(r#"{"type":"auth"}"#, None)).unwrap();
+        assert_eq!(none["token"].as_str(), Some(""), "no cookie: an empty token, which the gateway refuses");
+    }
+
+    #[test]
+    fn other_messages_pass_unchanged() {
+        for m in [r#"{"type":"send","to":"x"}"#, "not json", "[1,2]"] {
+            assert_eq!(with_cookie_token(m, Some("t")), m);
+        }
     }
 }

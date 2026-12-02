@@ -1,9 +1,9 @@
 <!-- Delete account confirm (triggered from /settings danger zone) -->
 <div class="modal fade" id="deleteConfirmModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered" style="max-width:400px">
-    <div class="modal-content" style="border-color:var(--bbn-danger-border) !important">
-      <div class="modal-header" style="border-bottom-color:var(--bbn-danger-border) !important">
-        <h5 class="modal-title" style="-webkit-text-fill-color:var(--bbn-danger-text);background:none;color:var(--bbn-danger-text)">
+  <div class="modal-dialog modal-dialog-centered u-mw-400px">
+    <div class="modal-content u-border-color-var-bbn-danger-border">
+      <div class="modal-header u-border-bottom-color-var-bbn-danger-border">
+        <h5 class="modal-title u-x13">
           {{ t(key="delete.modal.heading") }}
         </h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
@@ -17,7 +17,7 @@
         <input type="text" class="form-control" id="deleteNicknameInput"
           autocomplete="off" placeholder="{{ t(key='delete.nickname.placeholder') }}" />
       </div>
-      <div class="modal-footer" style="border-top-color:var(--bbn-danger-border) !important">
+      <div class="modal-footer u-border-top-color-var-bbn-danger-border">
         <button type="button" class="btn btn-bbn-ghost" data-bs-dismiss="modal">{{ t(key="delete.cancel.button") }}</button>
         <button type="button" class="btn btn-bbn-danger" id="confirmDeleteBtn" disabled>{{ t(key="delete.confirm.button") }}</button>
       </div>

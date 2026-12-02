@@ -15,7 +15,7 @@ export const PWAInstall = (() => {
     const btn      = document.getElementById('installBtn');
     const fallback = document.getElementById('installFallback');
     if (btn)      btn.disabled = false;
-    if (fallback) fallback.style.display = 'none';
+    if (fallback) fallback.classList.add('d-none');
   }
 
   function init() {
@@ -30,19 +30,19 @@ export const PWAInstall = (() => {
     window.addEventListener('appinstalled', () => {
       deferredPrompt = null;
       const sec = document.getElementById('installSection');
-      if (sec) sec.style.display = 'none';
+      if (sec) sec.classList.add('d-none');
     });
 
     (document.readyState === 'loading' ? (fn) => document.addEventListener('DOMContentLoaded', fn) : (fn) => fn())(() => {
       if (_isIOS) {
         const hint = document.getElementById('iosInstallHint');
-        if (hint) hint.style.display = '';
+        if (hint) hint.classList.remove('d-none');
       } else if (_isFirefox && _isMobile) {
         const ffHint = document.getElementById('firefoxInstallHint');
-        if (ffHint) ffHint.style.display = '';
+        if (ffHint) ffHint.classList.remove('d-none');
       } else if (_isMobile) {
         const sec = document.getElementById('installSection');
-        if (sec) sec.style.display = '';
+        if (sec) sec.classList.remove('d-none');
         if (deferredPrompt) _activateInstallBtn();
       }
 
@@ -54,7 +54,7 @@ export const PWAInstall = (() => {
           await deferredPrompt.userChoice;
           deferredPrompt = null;
           const sec = document.getElementById('installSection');
-          if (sec) sec.style.display = 'none';
+          if (sec) sec.classList.add('d-none');
         });
       }
     });

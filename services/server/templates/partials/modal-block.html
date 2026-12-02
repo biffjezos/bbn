@@ -1,9 +1,9 @@
 <!-- Block user modal (triggered from map pin, public profile, message thread) -->
 <div class="modal fade" id="blockModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered" style="max-width:360px">
-    <div class="modal-content" style="border-color:var(--bbn-danger-border) !important">
-      <div class="modal-header" style="border-bottom-color:var(--bbn-danger-border) !important">
-        <h5 class="modal-title" style="color:var(--bbn-danger-text)">{{ t(key="block.modal.heading") }}</h5>
+  <div class="modal-dialog modal-dialog-centered u-mw-360px">
+    <div class="modal-content u-border-color-var-bbn-danger-border">
+      <div class="modal-header u-border-bottom-color-var-bbn-danger-border">
+        <h5 class="modal-title u-c-var-bbn-danger-text">{{ t(key="block.modal.heading") }}</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
@@ -20,7 +20,7 @@
         </select>
         <div id="blockError" class="alert alert-danger mt-3 d-none"></div>
       </div>
-      <div class="modal-footer" style="border-top-color:var(--bbn-danger-border) !important">
+      <div class="modal-footer u-border-top-color-var-bbn-danger-border">
         <button type="button" class="btn btn-bbn-ghost" data-bs-dismiss="modal">{{ t(key="block.cancel.button") }}</button>
         <button type="button" class="btn btn-bbn-danger" id="blockConfirmBtn">
           <i class="bi bi-slash-circle me-2"></i>{{ t(key="block.confirm.button") }}

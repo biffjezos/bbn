@@ -1,5 +1,6 @@
 # ── Build stage ───────────────────────────────────────────────
-FROM rust:latest AS builder
+# Compiler pinned to the same version as services/rust-toolchain.toml (tag + digest; the builder is not shipped).
+FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS builder
 WORKDIR /build
 COPY services/Cargo.toml services/Cargo.lock services/rust-toolchain.toml ./
 COPY services/common ./common
@@ -30,5 +31,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates libssl3 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /build/target/release/gateway /usr/local/bin/gateway
+# Run as an unprivileged user: a flaw in the service must not give root inside the container.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+USER 10001:10001
 EXPOSE 8080
 CMD ["/usr/local/bin/gateway"]

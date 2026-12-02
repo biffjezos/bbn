@@ -58,8 +58,6 @@ struct Config {
     port:              u16,
     mongo_uri:         String,
     db_name:           String,
-    jwt_secret:        String,
-    service_secret:    String,
     loc_service_url:   String,
     authority_service_url: String,
 }
@@ -67,7 +65,7 @@ struct Config {
 impl Config {
     fn from_env() -> Result<Self, String> {
         let required = [
-            "JWT_SECRET", "SERVICE_SECRET", "MONGO_URI",
+            "MONGO_URI",
             "LOC_SERVICE_URL",       "LOC_SERVICE_ALLOWED_HOST",
             "AUTHORITY_SERVICE_URL", "AUTHORITY_SERVICE_ALLOWED_HOST",
         ];
@@ -82,8 +80,6 @@ impl Config {
             port:              env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
             mongo_uri:         env::var("MONGO_URI").unwrap(),
             db_name:           env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
-            jwt_secret:        env::var("JWT_SECRET").unwrap(),
-            service_secret:    env::var("SERVICE_SECRET").unwrap(),
             loc_service_url:   parse_service_url(
                 &env::var("LOC_SERVICE_URL").unwrap(),
                 "LOC_SERVICE_URL",
@@ -104,7 +100,6 @@ impl Config {
 struct AppState {
     db:                Database,
     auth: AuthContext,
-    service_secret:    String,
     loc_service_url:   String,
     authority_service_url: String,
     http:              reqwest::Client,
@@ -215,7 +210,7 @@ async fn get_message_radius(state: &AppState, tier: &str) -> Option<f64> {
         return None;
     }
 
-    let svc_token = state.svc_token_cache.get("favourites", &state.service_secret).await.ok()?;
+    let svc_token = state.svc_token_cache.get("favourites").await.ok()?;
 
     let resp = state.http
         .get(format!("{}/tiers/radius/message/{tier}", state.authority_service_url))
@@ -311,7 +306,7 @@ async fn get_favourites(
 
     // Check online status — degrade gracefully if location-service is unreachable
     let online_set: HashSet<String> = async {
-        let svc_token = state.svc_token_cache.get("favourites", &state.service_secret).await
+        let svc_token = state.svc_token_cache.get("favourites").await
             .map_err(|e| anyhow::anyhow!(e))?;
         let fav_ids: Vec<&str> = entries.iter().map(|e| e.favourite_user_id.as_str()).collect();
         let resp = state.http
@@ -794,14 +789,13 @@ async fn main() {
     }
 
     let state = AppState {
-        auth: AuthContext::configure(&cfg.jwt_secret, &cfg.service_secret, db.clone())
+        auth: AuthContext::configure(bbn_auth::Role::FAVOURITES, db.clone())
             .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
         db,
-        service_secret:    cfg.service_secret,
         loc_service_url:   cfg.loc_service_url,
         authority_service_url: cfg.authority_service_url,
         http:              reqwest::Client::new(),
-        svc_token_cache:   Arc::new(ServiceTokenCache::new()),
+        svc_token_cache:   Arc::new(ServiceTokenCache::from_env(bbn_auth::Role::FAVOURITES).unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); })),
         radius_cache:      Arc::new(RwLock::new(HashMap::new())),
     };
 

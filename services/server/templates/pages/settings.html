@@ -14,7 +14,7 @@
   <div class="container-fluid px-4 px-md-5 py-4">
 
     <!-- Account Info -->
-    <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">{{ t(key="settings.account.heading") }}</h2>
+    <h2 class="h5 mb-3 u-x11">{{ t(key="settings.account.heading") }}</h2>
     <div id="accountInfoWrap" class="mb-5">
       {% if ssr_me %}
       {% if ssr_me.email %}<p class="small mb-1"><span class="text-muted-bb">{{ t(key="settings.email.label") }}</span> {{ ssr_me.email }}</p>{% endif %}
@@ -26,15 +26,15 @@
     </div>
 
     <!-- App Limits (read-only) -->
-    <div id="appLimitsWrap" class="mb-5" style="display:none">
-      <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">{{ t(key="settings.limits.heading") }}</h2>
+    <div id="appLimitsWrap" class="mb-5 d-none">
+      <h2 class="h5 mb-3 u-x11">{{ t(key="settings.limits.heading") }}</h2>
       <div id="appLimitsFields"></div>
     </div>
 
     <!-- Language -->
     {% if languages | length > 1 %}
-    <div class="mb-5" style="max-width:400px">
-      <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">{{ t(key="settings.language.heading") }}</h2>
+    <div class="mb-5 u-mw-400px">
+      <h2 class="h5 mb-3 u-x11">{{ t(key="settings.language.heading") }}</h2>
       <select class="form-select" id="settingsLangSelect" data-lang-select aria-label="{{ t(key='settings.language.heading') }}">
         {% for l in languages %}<option value="{{ l.code }}"{% if l.code == lang %} selected{% endif %}>{{ l.name }}</option>
         {% endfor %}
@@ -44,12 +44,12 @@
     {% endif %}
 
     <!-- Preferences (user-editable, stored locally) -->
-    <div id="preferencesWrap" class="mb-5" style="display:none">
-      <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">{{ t(key="settings.preferences.heading") }}</h2>
-      <div style="max-width:400px">
+    <div id="preferencesWrap" class="mb-5 d-none">
+      <h2 class="h5 mb-3 u-x11">{{ t(key="settings.preferences.heading") }}</h2>
+      <div class="u-mw-400px">
 
         <div class="mb-3">
-          <label class="form-label" for="prefMapZoom">{{ t(key="settings.map_zoom.label") }} <span class="text-muted-bb" style="font-size:0.8rem;font-weight:400">(1 – 19)</span></label>
+          <label class="form-label" for="prefMapZoom">{{ t(key="settings.map_zoom.label") }} <span class="text-muted-bb u-x12">(1 – 19)</span></label>
           <input type="number" class="form-control" id="prefMapZoom" min="1" max="19">
         </div>
 
@@ -66,13 +66,24 @@
     </div>
 
     <!-- Blocked Users -->
-    <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">{{ t(key="settings.blocked.heading") }}</h2>
+    <h2 class="h5 mb-3 u-x11">{{ t(key="settings.blocked.heading") }}</h2>
     <div id="blocksWrap" class="mb-5"></div>
 
+    <!-- Sessions -->
+    <div class="mt-5 d-none" id="signOutAllWrap">
+      <h2 class="h5 mb-3 u-x11">{{ t(key="settings.signout_all.heading") }}</h2>
+      <div class="u-x10">
+        <p class="text-muted-bb small mb-3">{{ t(key="settings.signout_all.text") }}</p>
+        <button class="btn btn-bbn-ghost" id="signOutAllBtn">
+          <i class="bi bi-box-arrow-right me-2"></i>{{ t(key="settings.signout_all.button") }}
+        </button>
+      </div>
+    </div>
+
     <!-- Danger Zone -->
-    <div class="mt-5" id="dangerZoneWrap" style="display:none">
-      <h2 class="h5 mb-3" style="color:var(--bbn-text-faint);letter-spacing:0.05em;text-transform:uppercase;font-size:0.78rem">{{ t(key="settings.danger.heading") }}</h2>
-      <div style="border:1px solid var(--bbn-danger,#e05);border-radius:var(--bbn-radius,12px);padding:1.25rem">
+    <div class="mt-5 d-none" id="dangerZoneWrap">
+      <h2 class="h5 mb-3 u-x11">{{ t(key="settings.danger.heading") }}</h2>
+      <div class="u-x10">
         <p class="text-muted-bb small mb-3">{{ t(key="settings.danger.text") }}</p>
         <button class="btn btn-bbn-danger" id="deleteAccountBtn">
           <i class="bi bi-trash3 me-2"></i>{{ t(key="settings.delete_account.button") }}

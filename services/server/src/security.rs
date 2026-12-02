@@ -51,6 +51,17 @@ pub struct SecurityConfig {
     pub mode: CspMode,
     /// Origin pattern of the map tiles, e.g. `https://tile.openstreetmap.org`.
     pub tile_origin: String,
+    /// Secret part of the report address (`/csp-report?k=...`), new at every start. Reports without it are refused,
+    /// so only a browser that was served this policy can file one (see [`csp_report`]).
+    pub report_key: String,
+}
+
+/// 128 random bits as hex, for [`SecurityConfig::report_key`].
+pub fn new_report_key() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// `https://{s}.tile.example.org/{z}/{x}/{y}.png` -> `https://*.tile.example.org`
@@ -87,8 +98,9 @@ pub fn csp_policy(cfg: &SecurityConfig, host: &str) -> String {
     [
         "default-src 'self'".to_string(),
         "script-src 'self' 'wasm-unsafe-eval'".to_string(),
-        // Inline style attributes are still used by the pages; scripts are what matter for the policy.
-        "style-src 'self' 'unsafe-inline'".to_string(),
+        // No inline styles: the pages use classes (ui/styles/utilities.css); a test fails if a style attribute or
+        // a <style> element comes back. Scripts may still set styles through the CSSOM (el.style.x = ...).
+        "style-src 'self'".to_string(),
         format!("img-src {}", img.join(" ")),
         "font-src 'self'".to_string(),
         format!("connect-src {}", connect.join(" ")),
@@ -99,7 +111,7 @@ pub fn csp_policy(cfg: &SecurityConfig, host: &str) -> String {
         "base-uri 'self'".to_string(),
         "form-action 'self'".to_string(),
         "frame-ancestors 'none'".to_string(),
-        "report-uri /csp-report".to_string(),
+        format!("report-uri /csp-report?k={}", cfg.report_key),
     ]
     .join("; ")
 }
@@ -175,7 +187,27 @@ pub fn parse_report(body: &[u8]) -> Option<(String, String)> {
     Some((clean(directive), origin_only(blocked)))
 }
 
-pub async fn csp_report(_headers: HeaderMap, body: Bytes) -> StatusCode {
+/// Equal without leaking where they differ.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A report counts only with the current key from the policy (the browser copies it from the policy it was served)
+/// and a report content type; everything else gets 404 as if the address did not exist. The key is readable by
+/// every visitor, so this keeps out blind posts, not someone who loads the page; size and log caps still apply.
+pub async fn csp_report(
+    State(key): State<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    if !q.get("k").is_some_and(|k| same_secret(k, &key)) {
+        return StatusCode::NOT_FOUND;
+    }
+    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !(ct.starts_with("application/csp-report") || ct.starts_with("application/reports+json") || ct.starts_with("application/json")) {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE;
+    }
     if body.len() <= 8 * 1024 && allow_log() {
         if let Some((directive, blocked)) = parse_report(&body) {
             eprintln!("[csp] violated={directive} blocked={blocked}");
@@ -189,7 +221,7 @@ mod tests {
     use super::*;
 
     fn cfg(mode: CspMode) -> SecurityConfig {
-        SecurityConfig { mode, tile_origin: "https://tile.openstreetmap.org".into() }
+        SecurityConfig { mode, tile_origin: "https://tile.openstreetmap.org".into(), report_key: "k1".into() }
     }
 
     #[test]
@@ -213,7 +245,7 @@ mod tests {
         assert!(directive("connect-src").contains("wss://boom.up.railway.app"));
         assert!(!directive("connect-src").contains("ws://"), "no plain ws outside local development");
         assert!(directive("img-src").contains("https://tile.openstreetmap.org"));
-        assert!(p.contains("report-uri /csp-report"));
+        assert!(p.contains("report-uri /csp-report?k=k1"));
     }
 
     #[test]
@@ -260,6 +292,68 @@ mod tests {
             i += 1;
         }
         found
+    }
+
+    /// The policy has no 'unsafe-inline' for styles, so the browser drops every style attribute and <style> element.
+    /// This keeps them out of the templates and out of the HTML the scripts build, and checks that every `u-*` class
+    /// used there is defined (a typo would silently lose its styling).
+    /// The login token lives only in the HttpOnly cookie: no script may read, store or send it.
+    #[test]
+    fn scripts_never_touch_the_login_token() {
+        let mut scripts = Vec::new();
+        walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
+        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
+        assert!(scripts.len() > 5, "found no scripts: this check would pass without checking anything");
+        let mut problems = Vec::new();
+        for f in &scripts {
+            let text = std::fs::read_to_string(f).unwrap();
+            let name = f.display().to_string();
+            for bad in ["getToken", "refreshToken", "bbn_tok=", "Authorization", ".split('.')[1]", "token: window.Auth"] {
+                if text.contains(bad) {
+                    problems.push(format!("{name}: {bad}"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "scripts must not handle the token: {problems:#?}");
+    }
+
+    #[test]
+    fn no_inline_styles_and_every_utility_class_exists() {
+        let mut files = Vec::new();
+        walk(&repo("templates"), &["html"], &mut files);
+        let mut scripts = Vec::new();
+        walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
+        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
+        assert!(files.len() > 5 && scripts.len() > 5, "found no templates or scripts: this check would pass without checking anything");
+        files.extend(scripts);
+        let css = std::fs::read_to_string(repo("../../ui/styles/utilities.css")).unwrap();
+        let defined: std::collections::HashSet<String> = css
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+            .filter_map(|w| w.strip_prefix('.')).map(str::to_string).collect();
+        assert!(defined.len() > 40, "utilities.css defines only {} classes", defined.len());
+        let mut problems = Vec::new();
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            let name = f.display().to_string();
+            if text.contains(" style=\"") || text.contains(" style='") { problems.push(format!("{name}: style attribute")); }
+            if text.contains("<style") { problems.push(format!("{name}: <style> element")); }
+            if text.contains("setAttribute('style'") || text.contains("setAttribute(\"style\"") { problems.push(format!("{name}: setAttribute('style')")); }
+            for (i, _) in text.match_indices("u-") {
+                let before = text[..i].chars().next_back().unwrap_or(' ');
+                if before.is_ascii_alphanumeric() || before == '-' || before == '_' { continue; } // part of another word
+                let word: String = text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+                if word.len() > 3 && word.chars().nth(2).is_some_and(|c| c.is_ascii_alphanumeric()) && !defined.contains(&word)
+                    && (word.starts_with("u-fs-") || word.starts_with("u-mw-") || word.starts_with("u-x") || word.starts_with("u-c-") || word.starts_with("u-td-")
+                        || word.starts_with("u-border") || word.starts_with("u-minw") || word.starts_with("u-minh") || word.starts_with("u-lh-")
+                        || word.starts_with("u-pl-") || word.starts_with("u-cur-") || word.starts_with("u-op-")) {
+                    problems.push(format!("{name}: class {word} is not defined in utilities.css"));
+                }
+            }
+        }
+        let base = std::fs::read_to_string(repo("templates/base.html")).unwrap();
+        let (a, b) = (base.find("/styles/boomboom.css"), base.find("/styles/utilities.css"));
+        assert!(matches!((a, b), (Some(a), Some(b)) if a < b), "base.html must load utilities.css AFTER boomboom.css");
+        assert!(problems.is_empty(), "inline styles are refused by the policy:\n  {}", problems.join("\n  "));
     }
 
     #[test]
@@ -312,6 +406,41 @@ mod tests {
             }
         }
         assert!(problems.is_empty(), "the page would violate its own Content-Security-Policy:\n  {}", problems.join("\n  "));
+    }
+
+    /// Every service image builds with the compiler pinned in `rust-toolchain.toml` (an exact version, tag and
+    /// digest, never `latest` or a moving `stable`) and runs as an unprivileged user, not as root.
+    #[test]
+    fn service_images_are_pinned_and_do_not_run_as_root() {
+        let toolchain = std::fs::read_to_string(repo("../rust-toolchain.toml")).unwrap();
+        let version = toolchain
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("channel"))
+            .and_then(|l| l.split('"').nth(1))
+            .expect("channel in rust-toolchain.toml")
+            .to_string();
+        assert!(version.split('.').count() == 3 && version.split('.').all(|p| p.parse::<u32>().is_ok()),
+            "rust-toolchain.toml must name an exact version, got {version:?}");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(repo("..")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if !name.starts_with("Dockerfile.") { continue; }
+            seen += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            let from: Vec<&str> = text.lines().filter(|l| l.starts_with("FROM ")).collect();
+            assert!(from.len() == 2, "{name}: expected a builder and a runtime stage, found {from:?}");
+            assert!(from[0].contains(&format!("FROM rust:{version}-bookworm@sha256:")),
+                "{name}: the builder must be rust:{version}-bookworm pinned by digest, got {:?}", from[0]);
+            assert!(!text.contains("rust:latest") && !text.contains(":latest"), "{name} uses a moving tag");
+            let user = text.lines().rev().find_map(|l| l.strip_prefix("USER "));
+            let user = user.unwrap_or_else(|| panic!("{name}: no USER line, the container would run as root"));
+            assert!(user.trim() != "root" && user.trim() != "0" && !user.trim().starts_with("0:"),
+                "{name}: runs as {user}");
+            let user_line = text.find("\nUSER ").unwrap();
+            assert!(text.find("\nCMD").unwrap() > user_line, "{name}: USER must come before CMD");
+        }
+        assert!(seen >= 8, "found only {seen} Dockerfiles: this check would pass without checking anything");
     }
 
     /// What the server image copies must be in the repository: an ignore rule (the old `ui/vendor/`
@@ -403,5 +532,30 @@ mod tests {
         let modern = br#"[{"type":"csp-violation","body":{"effectiveDirective":"img-src","blockedURL":"inline","documentURL":"https://boom.up.railway.app/"}}]"#;
         assert_eq!(parse_report(modern), Some(("img-src".into(), "inline".into())));
         assert_eq!(parse_report(b"not json"), None);
+    }
+
+    async fn report(key_in_url: Option<&str>, ct: &str) -> StatusCode {
+        let mut q = std::collections::HashMap::new();
+        if let Some(k) = key_in_url { q.insert("k".to_string(), k.to_string()); }
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_str(ct).unwrap());
+        csp_report(State("secret".into()), axum::extract::Query(q), h, Bytes::from_static(b"{}")).await
+    }
+
+    #[tokio::test]
+    async fn a_report_needs_the_current_key_and_a_report_content_type() {
+        assert_eq!(report(None, "application/csp-report").await, StatusCode::NOT_FOUND);
+        assert_eq!(report(Some("wrong"), "application/csp-report").await, StatusCode::NOT_FOUND);
+        assert_eq!(report(Some("secre"), "application/csp-report").await, StatusCode::NOT_FOUND);
+        assert_eq!(report(Some("secret"), "text/plain").await, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(report(Some("secret"), "application/csp-report").await, StatusCode::NO_CONTENT);
+        assert_eq!(report(Some("secret"), "application/reports+json").await, StatusCode::NO_CONTENT);
+    }
+
+    #[test]
+    fn the_report_key_is_random_hex() {
+        let (a, b) = (new_report_key(), new_report_key());
+        assert_eq!(a.len(), 32);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()) && a != b);
     }
 }

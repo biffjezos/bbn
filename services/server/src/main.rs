@@ -7,7 +7,7 @@
 // Required env vars:
 //   GATEWAY_URL            — full URL of the gateway service
 //   GATEWAY_ALLOWED_HOST   — hostname validation for GATEWAY_URL
-//   JWT_SECRET             — legacy HS256 key (optional once USER_TOKEN_LEGACY_HS256=off; see auth-adapter/src/config.rs)
+//   USER_TOKEN_PUBLIC_KEYS — Ed25519 public keys of the login tokens (see auth-adapter/src/config.rs)
 //
 // Optional env vars:
 //   PORT          — listen port (default 8080)
@@ -32,6 +32,7 @@ mod guards;
 mod i18n;
 mod proxy;
 mod security;
+mod session;
 
 use std::{collections::HashMap, env, path::Path as FsPath, sync::Arc, time::Duration};
 
@@ -365,9 +366,7 @@ async fn main() {
     let gateway_url = env::var("GATEWAY_URL").expect("GATEWAY_URL is required");
     let gateway_host =
         env::var("GATEWAY_ALLOWED_HOST").expect("GATEWAY_ALLOWED_HOST is required");
-    // JWT_SECRET is the legacy HS256 secret: optional once USER_TOKEN_LEGACY_HS256=off (see bbn-auth config).
-    let jwt_secret = env::var("JWT_SECRET").unwrap_or_default();
-    let decoder = bbn_auth::TokenDecoder::from_env(&jwt_secret)
+    let decoder = bbn_auth::TokenDecoder::from_env(bbn_auth::Role::SERVER)
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
     let port: u16 = env::var("PORT")
         .unwrap_or_else(|_| "8080".into())
@@ -381,6 +380,7 @@ async fn main() {
     let security_cfg = security::SecurityConfig {
         mode: csp_mode,
         tile_origin: security::origin_of_tile_url(&map.tile_url),
+        report_key: security::new_report_key(),
     };
     let password_min_length = parse_password_min_length(env::var("PASSWORD_MIN_LENGTH").ok().as_deref())
         .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
@@ -424,6 +424,8 @@ async fn main() {
         .route("/health", get(health))
         .route("/i18n/{file}", get(i18n_json))
         // API proxy — all methods
+        .route("/api/session", get(session::session))
+        .route("/api/auth/logout", post(session::logout))
         .route("/api/{*rest}", any(proxy::proxy_api))
         // WebSocket proxy
         .route("/ws/{*rest}", get(proxy::proxy_ws))
@@ -445,7 +447,7 @@ async fn main() {
         .nest_service("/styles", ServeDir::new(format!("{static_dir}/styles")))
         .nest_service("/vendor", ServeDir::new(format!("{static_dir}/vendor")))
         // CSP violation reports (size-limited and rate-limited, logs directive + origin only)
-        .route("/csp-report", post(security::csp_report))
+        .route("/csp-report", post(security::csp_report).with_state(security_cfg.report_key.clone()))
         // Root-level static files
         .route_service(
             "/service-worker.js",
