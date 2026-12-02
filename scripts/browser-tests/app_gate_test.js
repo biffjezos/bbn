@@ -20,10 +20,13 @@ const gw = http.createServer((q, r) => {
     const send = (o, s = 200) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
     const u = q.url.split('?')[0], closedBody = { error: 'The app is closed.', code: 'APP_CLOSED' };
     if (u === '/api/auth/status') return send({ mode });
-    if (u === '/api/auth/session') return mode === 'open' ? send({ sub: 'x' }) : send(closedBody, 401);
+    const bearer = (q.headers.authorization || '').replace('Bearer ', '');
+    let role = null; try { role = JSON.parse(Buffer.from(bearer.split('.')[1], 'base64url').toString()).role; } catch { /* no token */ }
+    const tokenOk = mode === 'open' || (mode === 'lockdown' && role === 'admin');
+    if (u === '/api/auth/session') return tokenOk ? send({ sub: 'x' }) : send(closedBody, 401);
     if (u === '/api/auth/guest') return mode === 'open' ? send({ token: jwt({ sub: 'guest-1', role: 'guest', tier: 'guest', account_type: 'guest' }) }) : send(closedBody, 403);
-    if (u === '/api/auth/login/finish') return send({ token: jwt({ sub: '65f000000000000000000001', role: 'user', tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm' });
-    if (u === '/api/users/me') return mode === 'open' ? send({ nickname: 'Biff' }) : send(closedBody, 401);
+    if (u === '/api/auth/login/finish') { const admin = q.headers['x-test-admin'] === '1'; return send({ token: jwt({ sub: '65f000000000000000000001', role: admin ? 'admin' : 'user', tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm' }); }
+    if (u === '/api/users/me') return tokenOk ? send({ nickname: 'Biff' }) : send(closedBody, 401);
     send({ ok: true });
   });
 }).listen(GW);
@@ -36,15 +39,50 @@ const gw = http.createServer((q, r) => {
   const b = await chromium.launch(); let f = 0;
   const check = (n, ok, info = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (info ? '  ' + info : '')); if (!ok) f++; };
   try {
-    for (const [m, field, banner] of [['open', false, false], ['setup', true, true], ['closed', false, true], ['lockdown', false, true]]) {
+    // what each state offers: [mode, admin-code field, login offered, register offered, guest location, notice]
+    for (const [m, field, login, register, geo, banner] of [['open', false, true, true, true, false], ['setup', true, false, true, false, true], ['closed', false, false, false, false, true], ['lockdown', false, true, false, false, true]]) {
       mode = m;
       const ctx = await b.newContext(); const p = await ctx.newPage();
+      await p.addInitScript(() => {
+        window.__geoCalls = 0;
+        Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition() { window.__geoCalls++; }, watchPosition() { window.__geoCalls++; return 1; }, clearWatch() {} }, configurable: true });
+      });
       await p.goto(base + '/');
       await p.waitForFunction(() => window.Auth && document.getElementById('regAdminCodeGroup'), null, { timeout: 15000 });
-      await p.waitForTimeout(800);
-      const st = await p.evaluate(() => ({ field: !document.getElementById('regAdminCodeGroup').classList.contains('d-none'), banner: document.querySelector('.bbn-app-closed-banner')?.textContent || null }));
+      await p.waitForTimeout(1200);
+      const st = await p.evaluate(() => {
+        const visible = sel => [...document.querySelectorAll(sel)].some(el => !el.classList.contains('d-none') && el.offsetParent !== null);
+        const tryOpen = id => { const el = document.getElementById(id); window.bootstrap.Modal.getOrCreateInstance(el).show(); return new Promise(r => setTimeout(() => { const shown = el.classList.contains('show'); window.bootstrap.Modal.getInstance(el)?.hide(); r(shown); }, 400)); };
+        return Promise.all([tryOpen('loginModal'), tryOpen('registerModal')]).then(([loginOpens, registerOpens]) => ({
+          field: !document.getElementById('regAdminCodeGroup').classList.contains('d-none'),
+          banner: document.querySelector('.bbn-app-closed-banner')?.textContent || null,
+          loginButton: visible('[data-bs-target="#loginModal"]'), registerButton: visible('[data-bs-target="#registerModal"]'),
+          loginOpens, registerOpens, geoCalls: window.__geoCalls, status: document.getElementById('statusText')?.textContent || '',
+        }));
+      });
       check(`${m}: admin-code field ${field ? 'shown' : 'hidden'}`, st.field === field, JSON.stringify(st));
-      check(`${m}: closed notice ${banner ? 'shown' : 'not shown'}`, banner ? !!st.banner && st.banner.length > 10 : st.banner === null, String(st.banner));
+      check(`${m}: notice ${banner ? 'shown' : 'not shown'}`, banner ? !!st.banner && st.banner.length > 10 && (m !== 'closed' || !/administrator/.test(st.banner)) : st.banner === null, String(st.banner));
+      check(`${m}: login ${login ? 'offered' : 'not offered'} (button ${st.loginButton}, modal opens ${st.loginOpens})`, st.loginButton === login && st.loginOpens === login);
+      check(`${m}: register ${register ? 'offered' : 'not offered'} (button ${st.registerButton}, modal opens ${st.registerOpens})`, st.registerButton === register && st.registerOpens === register);
+      check(`${m}: location ${geo ? 'starts' : 'does not start'} (geolocation calls ${st.geoCalls}, status "${st.status}")`, geo ? st.geoCalls > 0 : (st.geoCalls === 0 && st.status !== 'locating…'));
+      await ctx.close();
+    }
+    // a signed-in admin in lockdown: the admin notice, and the closed notice never flashes while the page loads
+    mode = 'lockdown';
+    {
+      const ctx = await b.newContext(); const p = await ctx.newPage();
+      await p.goto(base + '/');
+      await p.waitForTimeout(800);
+      await p.evaluate(() => fetch('/api/auth/login/finish', { method: 'POST', headers: { 'X-Requested-With': 'bbn', 'X-Test-Admin': '1' }, body: '{}' }));
+      await p.addInitScript(() => {
+        window.__banners = [];
+        new MutationObserver(() => { const el = document.querySelector('.bbn-app-closed-banner'); if (el && !window.__banners.includes(el.textContent)) window.__banners.push(el.textContent); }).observe(document, { childList: true, subtree: true });
+      });
+      await p.goto(base + '/');
+      await p.waitForFunction(() => window.Auth?.isRegistered?.(), null, { timeout: 15000 });
+      await p.waitForTimeout(800);
+      const seen = await p.evaluate(() => window.__banners);
+      check('admin in lockdown sees only the admin notice (no flash of the closed notice)', seen.length === 1 && /ADMIN_SETUP_CODE/.test(seen[0]), JSON.stringify(seen));
       await ctx.close();
     }
     // forced logout

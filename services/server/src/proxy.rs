@@ -47,7 +47,22 @@ pub async fn proxy_api(
     let headers = req.headers().clone();
     let path = original_uri.path().to_owned();
 
-    if !session::csrf_ok(&method, &headers) {
+    // The API is closed: only /api/health is open. A request with a bearer token (a script) must come from an
+    // api-user account; every other request must come from the website's own pages (and, if it changes something,
+    // pass the CSRF check, which protects the cookie).
+    let bearer = headers.get("authorization").is_some();
+    if path != "/api/health" {
+        if bearer {
+            let token = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|a| a.strip_prefix("Bearer ")).map(str::trim);
+            match token.and_then(|t| state.decoder.decode(t).ok()) {
+                Some(c) if session::bearer_allowed(c.tier.as_deref()) => {}
+                _ => return session::api_access_required(),
+            }
+        } else if !session::from_website(&headers) {
+            return session::website_only();
+        }
+    }
+    if !bearer && !session::csrf_ok(&method, &headers) {
         return session::forbidden();
     }
     let cookie_token = extract_cookie(&headers, session::COOKIE_NAME);
@@ -156,7 +171,7 @@ pub async fn proxy_ws(
     );
 
     // A WebSocket handshake is not covered by the CSRF header: the Origin must be this site.
-    if !session::origin_matches_host(&headers) {
+    if !session::websocket_from_website(&headers) {
         return session::forbidden();
     }
     let cookie_token = extract_cookie(&headers, session::COOKIE_NAME);

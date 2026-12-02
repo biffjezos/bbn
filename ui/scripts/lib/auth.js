@@ -5,6 +5,7 @@
 import { Api } from './api.js';
 import { adoptSavedLanguage, currentLanguageForAccount, t } from './i18n.js';
 import { validateNewPassword } from './password-policy.js';
+import { guestAllowed } from './app-state.js';
 
 const LEGACY_TOKEN_KEY  = 'bbn_token'; // the token used to live here; it now exists only in an HttpOnly cookie
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
@@ -126,10 +127,13 @@ export const Auth = (() => {
                 return;
             }
             clearUserStorage();
+            // A closed app has no guests: nothing is requested, nothing starts (the notice explains).
+            if (!guestAllowed()) return;
             await Auth.initGuest();
         },
 
         async initGuest(_retry = false) {
+            if (!guestAllowed()) return;
             _sex = null;
             _nickname = null;
             _guestId = getOrCreateGuestId();

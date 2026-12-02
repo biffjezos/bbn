@@ -13,7 +13,7 @@ Not part of CI: they need Chromium (`require('playwright')` works in the Claude 
 | `app_gate_test.js` | the four app states in the browser: admin-code field, closed notice, forced logout on APP_CLOSED | `cargo build -p server` |
 | `profile_test.js` | own and other users' profile pages render, spinner centred on laptop and phone | `cargo build -p server` |
 | `meet_test.js` | tracked people (compass) stored per account, survive logout/login, never shown to another account | nothing |
-| `cookie_session_test.js` | Step 10: token only in an HttpOnly cookie, `/api/session`, CSRF refusals, logout (real server binary + stub gateway) | `cargo build -p server` |
+| `cookie_session_test.js` | Step 10 and the closed API (health open, website-only, api-user bearer): token only in an HttpOnly cookie, `/api/session`, CSRF refusals, logout (real server binary + stub gateway) | `cargo build -p server` |
 | `keys030_test.js` | hmmly-keys v0.3.0 vectors W1/W7, re-wrap flags, timing | a clone of hmmly-keys: `HMMLY_KEYS_DESIGN_B1=<clone>/docs/design-b1.md` |
 | `reg_key_test.js` | `register_finish_with_key` export key equals the login export key | `HARNESS=<path of the built bbn-auth example opaque_harness>` |
 | `style_shots.js` | screenshots of every page and modal (before/after comparison) and `style-src` violations; `OUT=dir node style_shots.js` | the local server (below) |

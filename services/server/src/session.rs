@@ -73,6 +73,44 @@ pub fn origin_matches_host(headers: &HeaderMap) -> bool {
     }
 }
 
+/// The one tier whose bearer tokens may be used from scripts (a regular account plus script access).
+pub const API_TIER: &str = "api-user";
+
+/// May a request that carries its token as an `Authorization` header (the way a script does) go on? Only for the
+/// api-user tier; the website itself never sends that header, it uses the HttpOnly cookie.
+pub fn bearer_allowed(tier: Option<&str>) -> bool {
+    tier == Some(API_TIER)
+}
+
+/// Does the request look like it comes from this website's own pages? Browsers set these headers themselves and a
+/// page cannot change them; a script can send anything, so this keeps out casual use, not a determined imitator.
+/// `Sec-Fetch-Site` decides when the browser sends it (only `same-origin` counts), else `Origin`, else `Referer`.
+pub fn from_website(headers: &HeaderMap) -> bool {
+    if let Some(site) = header_str(headers, "sec-fetch-site") {
+        return site == "same-origin";
+    }
+    let host_matches = |authority: &str| {
+        ["host", "x-forwarded-host"].iter().any(|n| header_str(headers, n).is_some_and(|h| authority.eq_ignore_ascii_case(h)))
+    };
+    if let Some(origin) = header_str(headers, "origin") {
+        return origin_authority(origin).is_some_and(host_matches);
+    }
+    header_str(headers, "referer").and_then(origin_authority).is_some_and(host_matches)
+}
+
+/// WebSocket handshakes: browsers always send `Origin`, and it must be this site.
+pub fn websocket_from_website(headers: &HeaderMap) -> bool {
+    header_str(headers, "origin").is_some() && origin_matches_host(headers)
+}
+
+pub fn website_only() -> Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "This API can only be used through the website.", "code": "WEBSITE_ONLY" }))).into_response()
+}
+
+pub fn api_access_required() -> Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "API access with a token needs an API-user account.", "code": "API_ACCESS_REQUIRED" }))).into_response()
+}
+
 pub fn set_cookie_value(token: &str) -> String {
     format!("{COOKIE_NAME}={token}; HttpOnly; Secure; SameSite=Strict; Path=/")
 }
@@ -86,9 +124,15 @@ pub fn clear_cookie_value() -> String {
 pub fn strip_token(body: &[u8], state: &AppState) -> Option<(String, Vec<u8>)> {
     let mut v: Value = serde_json::from_slice(body).ok()?;
     let obj = v.as_object_mut()?;
-    let token = obj.remove("token")?.as_str()?.to_owned();
-    if let Ok(claims) = state.decoder.decode(&token) {
-        obj.insert("userId".into(), json!(claims.sub));
+    let token = obj.get("token")?.as_str()?.to_owned();
+    let claims = state.decoder.decode(&token);
+    if let Ok(c) = &claims {
+        obj.insert("userId".into(), json!(c.sub));
+    }
+    // An api-user is a script account and asks for its token: it stays in the answer (besides the cookie). The
+    // website's accounts get theirs only as the HttpOnly cookie.
+    if !claims.as_ref().is_ok_and(|c| bearer_allowed(c.tier.as_deref())) {
+        obj.remove("token");
     }
     Some((token, serde_json::to_vec(&v).ok()?))
 }
@@ -110,6 +154,9 @@ fn no_store(mut r: Response) -> Response {
 /// out, revoked or whose account is gone reads as "not authenticated" and its cookie is removed. If the gateway cannot
 /// answer, the locally checked claims are returned (they only steer the UI: every data call is verified again).
 pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if !from_website(&headers) {
+        return website_only();
+    }
     let unauthenticated = |clear: bool| {
         let r = no_store(Json(json!({ "authenticated": false })).into_response());
         if clear { with_cookie(r, &clear_cookie_value()) } else { r }
@@ -146,6 +193,9 @@ pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
 /// JavaScript cannot remove an HttpOnly cookie, so the server does. If the revocation call fails the cookie is
 /// removed anyway (the user's intent) and the failure is logged: the token then lives until it expires.
 pub async fn logout(State(state): State<Arc<AppState>>, method: Method, headers: HeaderMap) -> Response {
+    if !from_website(&headers) {
+        return website_only();
+    }
     if !csrf_ok(&method, &headers) {
         return forbidden();
     }
@@ -224,5 +274,36 @@ mod tests {
         assert!(is_token_issuing_path("/api/auth/guest"));
         assert!(!is_token_issuing_path("/api/auth/login/start"));
         assert!(!is_token_issuing_path("/api/users/me"));
+    }
+
+    #[test]
+    fn only_the_websites_own_pages_count_as_the_website() {
+        let host = ("host", "boom.example");
+        let w = |extra: &[(&str, &str)]| from_website(&h(&[&[host][..], extra].concat()));
+        assert!(w(&[("sec-fetch-site", "same-origin")]));
+        assert!(!w(&[("sec-fetch-site", "cross-site")]) && !w(&[("sec-fetch-site", "same-site")]) && !w(&[("sec-fetch-site", "none")]));
+        // a browser that sends Sec-Fetch-Site is judged by it alone, whatever else is claimed
+        assert!(!w(&[("sec-fetch-site", "cross-site"), ("origin", "https://boom.example")]));
+        // without it: Origin, then Referer
+        assert!(w(&[("origin", "https://boom.example")]) && !w(&[("origin", "https://evil.example")]) && !w(&[("origin", "null")]));
+        assert!(w(&[("referer", "https://boom.example/profile/")]) && !w(&[("referer", "https://evil.example/boom.example")]));
+        // curl: nothing at all
+        assert!(!w(&[]));
+    }
+
+    #[test]
+    fn websocket_handshakes_need_an_origin_that_is_this_site() {
+        let host = ("host", "boom.example");
+        assert!(websocket_from_website(&h(&[host, ("origin", "https://boom.example")])));
+        assert!(!websocket_from_website(&h(&[host])));
+        assert!(!websocket_from_website(&h(&[host, ("origin", "https://evil.example")])));
+    }
+
+    #[test]
+    fn a_bearer_token_is_for_api_users_only() {
+        assert!(bearer_allowed(Some("api-user")));
+        for t in [None, Some("regular"), Some("premium"), Some("unrestricted"), Some("guest"), Some("API-USER"), Some("")] {
+            assert!(!bearer_allowed(t), "{t:?}");
+        }
     }
 }

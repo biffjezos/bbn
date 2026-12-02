@@ -22,7 +22,7 @@ const gw = http.createServer((q, r) => {
     const send = (o, s = 200) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
     if (q.url === '/api/auth/session') return revoked ? send({ error: 'Token revoked.', code: 'TOKEN_REVOKED' }, 401) : send({ sub: 'x' });
     if (q.url === '/api/auth/guest') return send({ token: jwt({ sub: 'guest-1', role: 'guest', tier: 'guest', account_type: 'guest' }), expiresIn: 900000 });
-    if (q.url === '/api/auth/login/finish') return send({ token: jwt({ sub: '65f000000000000000000001', role: 'admin', tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm', tier: 'regular', role: 'admin', accountType: 'user' });
+    if (q.url === '/api/auth/login/finish') { const tier = q.headers['x-test-tier'] || 'regular'; return send({ token: jwt({ sub: '65f000000000000000000001', role: 'admin', tier, account_type: 'user' }), nickname: 'Biff', sex: 'm', tier, role: 'admin', accountType: 'user' }); }
     send({ ok: true });
   });
 }).listen(GW);
@@ -85,6 +85,27 @@ const gw = http.createServer((q, r) => {
     await p.evaluate(async () => { await window.Auth.logout(); });
     const g = await p.evaluate(() => fetch('/api/session').then(r => r.json()));
     check('Auth.logout ends in a guest session', g.authenticated && g.role === 'guest', JSON.stringify(g));
+    // only an api-user gets its token in the login answer (a script account asks for it); the website's accounts never do
+    const loginBody = tier => fetch(base + '/api/auth/login/finish', { method: 'POST', headers: { 'content-type': 'application/json', 'X-Requested-With': 'bbn', 'Sec-Fetch-Site': 'same-origin', 'X-Test-Tier': tier }, body: '{}' }).then(r => r.json());
+    const lb1 = await loginBody('api-user'), lb2 = await loginBody('regular');
+    check('an api-user gets its token in the login answer', typeof lb1.token === 'string' && lb1.token.length > 40 && !!lb1.userId);
+    check('an ordinary account does not (cookie only)', lb2.token === undefined && !!lb2.userId);
+    // the API is closed: only /api/health is open; scripts need an api-user bearer token; everything else must come from the site
+    const raw = (p_, headers = {}, method = 'GET') => fetch(base + p_, { method, headers: { 'content-type': 'application/json', ...headers } });
+    const same = { 'Sec-Fetch-Site': 'same-origin' };
+    check('/api/health is open to everybody', (await raw('/api/health')).status === 200);
+    const noEvidence = await raw('/api/config/client');
+    check('a script without browser headers is refused (WEBSITE_ONLY)', noEvidence.status === 403 && (await noEvidence.json()).code === 'WEBSITE_ONLY');
+    check('the website\'s own request (same-origin) passes', (await raw('/api/config/client', same)).status === 200);
+    check('a cross-site request is refused', (await raw('/api/config/client', { 'Sec-Fetch-Site': 'cross-site' })).status === 403);
+    const ordinary = jwt({ sub: '65f000000000000000000001', role: 'user', tier: 'regular', account_type: 'user' });
+    const apiUser = jwt({ sub: '65f000000000000000000002', role: 'user', tier: 'api-user', account_type: 'user' });
+    const asBearer = t => raw('/api/users/me', { Authorization: `Bearer ${t}` });
+    const r1 = await asBearer(ordinary);
+    check('a bearer token of an ordinary account is refused (API_ACCESS_REQUIRED)', r1.status === 403 && (await r1.json()).code === 'API_ACCESS_REQUIRED');
+    check('a garbage bearer token is refused', (await asBearer('garbage')).status === 403);
+    check('an api-user bearer token passes without browser headers', (await asBearer(apiUser)).status === 200);
+    check('an api-user may also call a closed entry point with its token', (await raw('/api/config/client', { Authorization: `Bearer ${apiUser}` })).status === 200);
     // logout clears the cookie
     const out = await p.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'bbn' } }).then(r => r.status));
     const after = (await ctx.cookies()).find(c => c.name === 'bbn_tok');

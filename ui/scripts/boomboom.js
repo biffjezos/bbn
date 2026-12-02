@@ -5,6 +5,7 @@
 
 // ------------------ Imports ------------------
 import { Api } from './lib/api.js';
+import { loadAppState, getAppMode, loginAllowed, registerAllowed } from './lib/app-state.js';
 import { Auth } from './lib/auth.js';
 import { promptBlock } from './lib/blocks.js';
 import { BBNCrypto } from './lib/crypto.js';
@@ -42,21 +43,42 @@ function getRole() {
   return Auth.getRole();
 }
 
-// The state of the app (authority gate): "setup" shows the admin-code field in the register form; "setup", "closed" and
-// "lockdown" show a notice. Bootstrap classes only.
-async function applyAppStatus() {
-  let mode = 'open';
-  try { mode = (await Api.authStatus())?.mode || 'open'; } catch { return; }
+// The UI follows the state of the app (app-state.js): only what works is offered. Bootstrap classes only.
+// Shown AFTER the session is known, so a signed-in admin does not see a notice that is not meant for them.
+function renderAppState() {
+  const mode = getAppMode();
   document.getElementById('regAdminCodeGroup')?.classList.toggle('d-none', mode !== 'setup');
+  applyModeToTriggers();
   const container = $('notifBanner');
   if (!container) return;
   container.querySelector('.bbn-app-closed-banner')?.remove();
-  if (mode === 'open') return;
+  if (mode === null || mode === 'open') return;
+  const text = mode === 'setup' ? t('app.setup_pending.notice')
+    : mode === 'closed' ? t('app.unavailable.notice')
+    : Auth.getRole() === 'admin' ? t('app.setup_code_still_set.notice')
+    : t('app.closed.notice');
   const div = document.createElement('div');
   div.className = 'alert alert-warning mb-0 rounded-0 text-center bbn-app-closed-banner';
   div.setAttribute('role', 'alert');
-  div.textContent = mode === 'setup' ? t('app.setup_pending.notice') : t('app.closed.notice');
+  div.textContent = text;
   container.appendChild(div);
+}
+
+// Login and register buttons exist only where the state allows them (also the ones built later, and the ones in
+// page content); a modal that is not allowed does not open at all.
+function applyModeToTriggers() {
+  document.querySelectorAll('[data-bs-target="#loginModal"]').forEach(el => el.classList.toggle('d-none', !loginAllowed()));
+  document.querySelectorAll('[data-bs-target="#registerModal"]').forEach(el => el.classList.toggle('d-none', !registerAllowed()));
+}
+function guardModals() {
+  [['loginModal', loginAllowed], ['registerModal', registerAllowed]].forEach(([id, allowed]) => {
+    document.getElementById(id)?.addEventListener('show.bs.modal', (e) => { if (!allowed()) e.preventDefault(); });
+  });
+}
+
+async function refreshAppState() {
+  await loadAppState();
+  renderAppState();
 }
 
 function showRateLimitBanner(retryAfter) {
@@ -145,6 +167,7 @@ function syncOffcanvas(isReg) {
 function applyAuthState(isReg) {
   buildDesktopNav(isReg);
   syncOffcanvas(isReg);
+  applyModeToTriggers();
 }
 
 // ------------------ Auth Hooks ------------------
@@ -227,6 +250,7 @@ function wireAuthForms() {
       btn.disabled = true;
       try {
         await Auth.register({ email, nickname, password, age, sex, adminSetupCode });
+        await refreshAppState(); // the first admin changes the state of the app
         bootstrap.Modal.getInstance(document.getElementById('registerModal'))?.hide();
       } catch (err) {
         errorEl.textContent = err.message || t('app.register_failed.error');
@@ -322,11 +346,12 @@ async function initApp() {
   // Wire login/register forms immediately — must not wait for auth,
   // as guests use these forms before auth completes
   wireAuthForms();
-  applyAppStatus();
-  document.addEventListener('bbn:app-closed', applyAppStatus);
+  guardModals();
+  document.addEventListener('bbn:app-closed', refreshAppState);
 
   // Set __authReady BEFORE initGeo — geo.js checks instanceof Promise
-  window.__authReady = Auth.init();
+  // The state of the app is known before the session and the location start; the notice comes after the session.
+  window.__authReady = (async () => { await loadAppState(); await Auth.init(); renderAppState(); })();
 
   initGeo();
   GeoState.pushLocation = pushLocation;
