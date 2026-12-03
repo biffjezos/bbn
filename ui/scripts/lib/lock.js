@@ -3,6 +3,7 @@
 // ============================================================
 
 import { t } from './i18n.js';
+import { getSessionState, markLocked, markUnlocked, refreshSessionState } from './session-state.js';
 
 const DEBUG = window.location.search.includes('dbg');
 
@@ -33,7 +34,7 @@ loadLockConfig();
 let _inactivityTimer = null;
 let _hiddenTimer = null;
 let _modal = null;
-let _locked = false;
+const isLocked = () => getSessionState() === 'locked';
 
 // ── Modal ─────────────────────────────────────────────────
 function getModal() {
@@ -57,8 +58,8 @@ function setLockTexts(kind) {
 // ── Lock ──────────────────────────────────────────────────
 export function lock() {
   if (window.Auth && !window.Auth.isRegistered()) return;  // Fixed: Check if Auth is defined
-  if (_locked) return;
-  _locked = true;
+  if (isLocked()) return;
+  markLocked();
   clearInactivityTimer();
   window.BBNCrypto?.lock();
   // Lock the session on the server too: from now on it refuses everything until the password is proven again.
@@ -74,7 +75,7 @@ export function lock() {
 
 // ── Unlock ────────────────────────────────────────────────
 export function unlock() {
-  _locked = false;
+  markUnlocked();
   loadLockConfig().then(resetInactivityTimer);
   resetInactivityTimer();
   // Blur focused element before hiding modal — prevents aria-hidden warning
@@ -114,7 +115,7 @@ function resetInactivityTimer() {
 // Reset timer on user activity
 ['mousemove', 'keydown', 'pointerdown', 'scroll', 'touchstart'].forEach(function (evt) {
   document.addEventListener(evt, function () {
-    if (!_locked) resetInactivityTimer();
+    if (!isLocked()) resetInactivityTimer();
   }, { passive: true });
 });
 
@@ -133,7 +134,7 @@ document.addEventListener('visibilitychange', function () {
       clearTimeout(_hiddenTimer);
       _hiddenTimer = null;
     }
-    if (!_locked) { keepKey(INACTIVITY_LOCK_MS, true); resetInactivityTimer(); }
+    if (!isLocked()) { keepKey(INACTIVITY_LOCK_MS, true); resetInactivityTimer(); }
   }
 });
 
@@ -209,7 +210,6 @@ export function initUnlockButton() {
   if (logoutBtn) logoutBtn.addEventListener('click', function () {
     if (pwInput) pwInput.value = '';
     clearError();
-    _locked = false;
     window.Auth.logout();
     const modal = getModal();
     if (modal) modal.hide();
@@ -218,8 +218,8 @@ export function initUnlockButton() {
 
 // ── requireUnlocked() ─────────────────────────────────────
 export function requireUnlocked(kind = 'session') {
-  if (window.BBNCrypto?.isUnlocked()) { _locked = false; return true; }
-  _locked = true;
+  if (window.BBNCrypto?.isUnlocked()) return true;
+  // Only the key is closed: the session itself stays as it is (see session-state.js), so no state change here.
   setLockTexts(kind);
   const modal = getModal();
   if (modal) modal.show();
@@ -233,7 +233,7 @@ export function wireAuthHooks() {
   const _origOnLogin = window.Auth.onLogin;
   window.Auth.onLogin = function (data) {
     if (_origOnLogin) _origOnLogin(data);
-    _locked = false;
+    refreshSessionState();
     resetInactivityTimer();
   };
   const _origOnLogout = window.Auth.onLogout;
@@ -241,6 +241,6 @@ export function wireAuthHooks() {
     if (_origOnLogout) _origOnLogout();
     clearInactivityTimer();
     if (_hiddenTimer) { clearTimeout(_hiddenTimer); _hiddenTimer = null; }
-    _locked = false;
+    refreshSessionState();
   };
 }

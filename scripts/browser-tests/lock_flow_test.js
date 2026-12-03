@@ -90,7 +90,11 @@ const srv = http.createServer((q, r) => {
     };
     const L = await import('/scripts/lib/lock.js');
     L.initUnlockButton();
+    const S = await import('/scripts/lib/session-state.js');
+    const stateEvents = []; window.addEventListener('bbn:session-state', e => stateEvents.push(e.detail.state));
+    ok('the session state starts as in (signed in, not locked)', S.getSessionState() === 'in');
     L.lock();
+    ok('lock(): the one owner says locked, with exactly one event', S.getSessionState() === 'locked' && stateEvents.join() === 'locked', stateEvents.join());
     ok('lock(): the key is dropped here AND the server is told', order.includes('crypto.lock') && order.includes('api.lock'), order.join());
     ok('lock(): the password dialog is shown', shown.includes('show'));
     order.length = 0;
@@ -98,6 +102,7 @@ const srv = http.createServer((q, r) => {
     document.getElementById('lockUnlockBtn').click();
     await new Promise(r => setTimeout(r, 300));
     ok('unlock = reauth, then the fresh login secret to the worker, then the key blob, then unlock', order.join() === 'api.reauth,setSession(EXPORT-2,ACCT-1),getMyKeys,unlock(BLOB,PUB)', order.join());
+    ok('after unlock the state is in again (one more event)', S.getSessionState() === 'in' && stateEvents.join() === 'locked,in', stateEvents.join());
     ok('after unlock the dialog is hidden and the password field is cleared', shown.includes('hide') && document.getElementById('lockPassword').value === '');
 
     // wrong password: no worker call, a clear message, nothing else
@@ -110,6 +115,15 @@ const srv = http.createServer((q, r) => {
     const err = document.getElementById('lockError');
     ok('wrong password: the error is shown (the password-wrong text, not "sign in again")', !err.classList.contains('d-none') && err.textContent === 'lock.password_wrong.error', err.textContent);
     ok('the dialog stays open and the account is not logged out', !order.includes('logout'));
+
+    // only the KEY is closed (after a login): asking for the password is not a locked session
+    L.unlock(); stateEvents.length = 0; unlockedNow = false; shown.length = 0;   // (the case above ended locked)
+    ok('requireUnlocked() with a closed key asks for the password', L.requireUnlocked('camera') === false && shown.includes('show'));
+    ok('...and the session stays in: no state change, no event', S.getSessionState() === 'in' && stateEvents.length === 0, stateEvents.join());
+    window.Auth.isRegistered = () => false;
+    ok('nobody signed in is out, whatever was locked before', S.getSessionState() === 'out');
+    window.Auth.isRegistered = () => true;
+    shown.length = 0; L.unlock();   // reset for the next case
 
     // the server says SESSION_LOCKED (locked in another tab): the dialog opens
     document.getElementById('lockError').classList.add('d-none');
