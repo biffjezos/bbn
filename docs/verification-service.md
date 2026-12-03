@@ -37,14 +37,22 @@ its assertion made for this service; no database access through the auth layer).
 settings (per IP, a check is two requests; default 60 per hour, raise it while testing).
 
 ### Mode and verification after registration
-Admin setting `verification_mode` (group security, default 1): **0** off (nobody is asked), **1** required to register,
-**2** after registration (registering needs no check; the user clicks the avatar on their own profile page and gets
-the same pop-up). The page reads it as `verificationMode` (`off` / `required` / `later`) from `GET /api/config/client`;
-anything unreadable counts as `required`. A pass obtained after registration goes to `POST /api/auth/verification`
-(gateway -> authority, registered accounts only): the authority accepts it ONCE (`used_attestations`, one document per
-`jti`, unique `_id`, TTL index) and sets `users.verifiedAt`; the page only ever sees `verified: true/false` (own
-account and public profiles). The headshot is stored the same way as at registration (only while the account is unlocked).
-A pass proves a live person was present, not that the account's owner passed it: it cannot be made without a live capture.
+The env variable **`VERIFICATION_MODE`** on the verification service decides how the check is used: **`required`** (the
+default when unset: a person must pass it to register), **`later`** (registering needs no check; the person verifies
+afterwards by clicking the avatar on their own profile page, the same pop-up) or **`off`** (nobody is asked). Any other
+value stops the service at start with a clear message (a typo never switches the check on or off by accident).
+That service is the single source of truth. The gateway asks it (`GET /verify/mode`, gateway service token only), keeps
+the answer in memory and asks again every 60 seconds, so a registration never causes a lookup and a change reaches the
+page within a minute of the service restarting with the new value. If the service cannot be reached, or answers
+anything but one of the three words, the gateway keeps the last good value (before the first answer: `required`). The
+page reads it as `verificationMode` from `GET /api/config/client`, which the gateway serves from that kept copy; the
+register form reads it each time it opens, and anything unreadable counts as `required`. There is no admin setting for
+it any more (two sources would disagree).
+A pass obtained after registration goes to `POST /api/auth/verification` (gateway -> authority, registered accounts
+only): the authority accepts it ONCE (`used_attestations`, one document per `jti`, unique `_id`, TTL index) and sets
+`users.verifiedAt`; the page only ever sees `verified: true/false` (own account and public profiles). The headshot is
+stored the same way as at registration (only while the account is unlocked). A pass proves a live person was present, not
+that the account's owner passed it: it cannot be made without a live capture.
 
 ### Known limits (say them in the privacy text)
 - The service must see the frames to check them: "only the verifier process sees the footage, in memory, never

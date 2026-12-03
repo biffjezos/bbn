@@ -12,6 +12,7 @@
 // ============================================================
 
 mod guards;
+mod mode;
 mod handlers;
 mod proxy;
 mod rate;
@@ -21,7 +22,7 @@ mod ws;
 use std::{
     collections::HashMap,
     env,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 
@@ -126,6 +127,9 @@ pub struct AppState {
     pub lim_msg:         LiveLimiter,
     /// The live human check (per client address): a check is two requests.
     pub lim_verify:      LiveLimiter,
+    /// How the live human check is used (off / required / later): asked from the verification service, kept here and
+    /// refreshed every minute (see mode.rs); `required` until the first answer.
+    pub verification_mode: Arc<RwLock<String>>,
     pub health_cache:    Arc<Mutex<Option<HealthCache>>>,
     pub send_buckets:    SendBuckets,
 }
@@ -196,9 +200,28 @@ async fn main() {
         lim_api:      live_lim(120, Duration::from_secs(60)),
         lim_msg:      live_lim(30,  Duration::from_secs(60)),
         lim_verify:   live_lim(60,  Duration::from_secs(3600)),
+        verification_mode: Arc::new(RwLock::new(mode::DEFAULT.to_string())),
         health_cache:    Arc::new(Mutex::new(None)),
         send_buckets:    Arc::new(Mutex::new(HashMap::new())),
     };
+
+    // Background: the live human check's mode belongs to the verification service (VERIFICATION_MODE there). Asked for at
+    // start and then every 60 s, kept in memory, so a registration never causes a lookup; a failed answer keeps the
+    // last good value.
+    {
+        let s3 = state.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                interval.tick().await;
+                let Ok(token) = s3.svc_token_cache.get("gateway").await else { continue };
+                let fetched = mode::fetch(&s3.http, &s3.verify_url, &token).await;
+                if mode::store(&s3.verification_mode, fetched) {
+                    println!("[gateway] verification mode is now {}", mode::current(&s3.verification_mode));
+                }
+            }
+        });
+    }
 
     // Background: refresh rate limiters from admin_settings every 60 s
     {
@@ -392,5 +415,18 @@ mod verify_limit_tests {
         let headshot = body.find(["/verify/", "headshot"].concat().as_str()).expect("it deletes the headshot");
         let account = body.find(["format!(\"{}/users/", "me\""].concat().as_str()).expect("it deletes the account");
         assert!(headshot < account, "the headshot must be deleted before the account");
+    }
+
+    // Guard: the mode is served from the copy kept in memory; the page's config request never causes a lookup.
+    // (Patterns are assembled so this test cannot satisfy itself.)
+    #[test]
+    fn the_mode_is_served_from_memory_and_looked_up_only_by_the_background_task() {
+        let handlers = include_str!("handlers.rs");
+        let start = handlers.find(["pub async fn config_", "client("].concat().as_str()).expect("the config handler");
+        let body = &handlers[start..start + handlers[start..].find("\n}\n").unwrap()];
+        assert!(body.contains(&["mode::current(&s.", "verification_mode)"].concat()), "the config must use the kept mode");
+        assert!(!body.contains(&["mode::", "fetch("].concat()), "a request must never ask the verification service");
+        let main = include_str!("main.rs");
+        assert_eq!(main.matches(&["mode::", "fetch(&s3."].concat()).count(), 1, "exactly one place asks, the background task");
     }
 }

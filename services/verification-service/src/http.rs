@@ -12,7 +12,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use bbn_auth::{CalleeContext, FromGateway};
+use bbn_auth::{CalleeContext, FromGateway, GatewayService};
 use hmmly_keys_core::seal;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -23,6 +23,7 @@ use crate::{
     channel::{self, ChannelError, MAX_FRAMES, MAX_SEALED_FRAME, MIN_FRAMES},
     detect::{Challenge, Detector, Reason, Verdict},
     session::{self, OpenError, Sessions},
+    mode::Mode,
     store::Store,
 };
 
@@ -49,6 +50,8 @@ pub struct Core {
     pub sessions: Sessions,
     /// The sealed headshots (ciphertext only), in their own database.
     pub store: Store,
+    /// VERIFICATION_MODE: how the check is used (the gateway reads it from here and keeps it).
+    pub mode: Mode,
     pub pose: Arc<dyn PoseCheck>,
     pub attester: Arc<dyn Attester>,
     pub busy: Arc<Semaphore>,
@@ -69,6 +72,7 @@ impl axum::extract::FromRef<AppState> for CalleeContext {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { Json(json!({ "status": "ok", "service": "verification" })) }))
+        .route("/verify/mode", get(get_mode))
         .route("/verify/session", post(open_session))
         .route("/verify/frames", post(check_frames).layer(DefaultBodyLimit::max(MAX_BODY)))
         .route("/verify/headshot", get(get_headshot).put(put_headshot).delete(delete_headshot).layer(DefaultBodyLimit::max(MAX_HEADSHOT_BODY)))
@@ -91,6 +95,17 @@ fn respond(reply: Reply) -> Response {
         }
     }
     res
+}
+
+// ── GET /verify/mode ─────────────────────────────────────────────────────────
+
+/// Only the gateway may ask (a service token, no user): it keeps the answer and asks again every minute.
+async fn get_mode(State(s): State<AppState>, _gateway: GatewayService) -> Response {
+    respond(mode_answer(&s.core))
+}
+
+pub fn mode_answer(s: &Core) -> Reply {
+    (StatusCode::OK, json!({ "mode": s.mode.name() }))
 }
 
 // ── POST /verify/session ──────────────────────────────────────────────────────
@@ -325,7 +340,7 @@ mod tests {
 
     fn core(v: Verdict) -> (Core, Arc<FakePose>) {
         let pose = FakePose::new(v);
-        (Core { sessions: Sessions::default(), store: Store::memory(), pose: pose.clone(), attester: Arc::new(FakeAttester), busy: Arc::new(Semaphore::new(MAX_PARALLEL_CHECKS)) }, pose)
+        (Core { sessions: Sessions::default(), store: Store::memory(), mode: Mode::Required, pose: pose.clone(), attester: Arc::new(FakeAttester), busy: Arc::new(Semaphore::new(MAX_PARALLEL_CHECKS)) }, pose)
     }
 
     const PASS: Verdict = Verdict { passed: true, reason: Reason::Passed };
@@ -536,5 +551,24 @@ mod tests {
     #[test]
     fn the_headshot_body_rejects_unknown_fields() {
         assert!(serde_json::from_str::<HeadshotBody>(r#"{"sealed":"x","extra":1}"#).is_err());
+    }
+
+    #[test]
+    fn the_mode_endpoint_answers_with_the_configured_word() {
+        let (mut c, _) = core(PASS);
+        for (mode, word) in [(Mode::Required, "required"), (Mode::Later, "later"), (Mode::Off, "off")] {
+            c.mode = mode;
+            let (st, out) = mode_answer(&c);
+            assert_eq!((st, out["mode"].clone()), (StatusCode::OK, json!(word)));
+        }
+    }
+
+    // Guard: the mode endpoint is for the gateway's service token only (pieces assembled so this test cannot satisfy itself).
+    #[test]
+    fn the_mode_endpoint_is_gateway_only() {
+        let src = include_str!("http.rs");
+        let start = src.find(["async fn get_", "mode("].concat().as_str()).expect("the handler");
+        let head = &src[start..start + 140];
+        assert!(head.contains(&["_gateway: ", "GatewayService"].concat()), "get_mode lost its gateway-only extractor: {head}");
     }
 }

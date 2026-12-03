@@ -81,6 +81,25 @@ const PAGES = ['/scripts/keys-client/VERSION', '/scripts/keys-client/SRI', '/scr
   const left = await page.evaluate(() => new Promise(res => { const r = indexedDB.open('bbn-crypto', 1); r.onsuccess = () => { const g = r.result.transaction('session').objectStore('session').get('unlocked'); g.onsuccess = () => res(!!g.result); }; }));
   ok('and the expired record is deleted', left === false);
 
+  // how long: it follows the inactivity limit, never a fixed long time
+  await crypto_(`await B.setSession(a.ek, 'acct-p'); await B.unlock(a.blob, 'pw-one-two', a.pub); return 1;`, { ek, blob: made.blob, pub: made.pub });
+  const left2 = await page.evaluate(() => new Promise(res => { const r = indexedDB.open('bbn-crypto', 1); r.onsuccess = () => { const g = r.result.transaction('session').objectStore('session').get('unlocked'); g.onsuccess = () => res(g.result.expiresAt - Date.now()); }; }));
+  ok('by default the kept key lasts about 15 minutes (not hours)', left2 > 13 * 60 * 1000 && left2 <= 15 * 60 * 1000, Math.round(left2 / 1000) + ' s');
+  await crypto_('B.keepUnlocked(120000); await new Promise(r => setTimeout(r, 400)); return 1;');
+  await goto();
+  ok('keepUnlocked(2 min): still unlocked after a page change', await unlocked());
+  await crypto_('B.keepUnlocked(10000); await new Promise(r => setTimeout(r, 400)); return 1;');
+  await page.waitForTimeout(10500);   // the page is frozen/closed: no timer of the app runs, only the clock passes
+  await goto();
+  ok('keepUnlocked(10 s) and the time passes: NOT restored (no timer had to run)', !(await unlocked()));
+  await crypto_(`await B.setSession(a.ek, 'acct-p'); await B.unlock(a.blob, 'pw-one-two', a.pub); B.keepUnlocked(5); await new Promise(r => setTimeout(r, 400)); return 1;`, { ek, blob: made.blob, pub: made.pub });
+  const left3 = await page.evaluate(() => new Promise(res => { const r = indexedDB.open('bbn-crypto', 1); r.onsuccess = () => { const g = r.result.transaction('session').objectStore('session').get('unlocked'); g.onsuccess = () => res(g.result.expiresAt - Date.now()); }; }));
+  ok('a tiny keep is raised to the 10 second minimum (never zero or negative)', left3 > 5000 && left3 <= 10000, Math.round(left3 / 1000) + ' s');
+  // the lock module tells the worker (patterns assembled so this test cannot satisfy itself)
+  const lockSrc = await page.evaluate(async () => (await fetch('/scripts/lib/lock.js')).text());
+  ok('lock.js keeps the key for the inactivity limit while active', lockSrc.includes(['keepKey(', 'INACTIVITY_LOCK_MS)'].join('')));
+  ok('lock.js shortens it to the hidden limit when the tab is hidden', lockSrc.includes(['keepKey(', 'HIDE_LOCK_MS, true)'].join('')));
+
   let fail = 0;
   for (const r of results) { console.log(r.c ? 'PASS' : 'FAIL', r.n, r.c ? '' : '— ' + r.x); if (!r.c) fail++; }
   await b.close(); srv.close();

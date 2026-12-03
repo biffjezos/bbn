@@ -123,6 +123,11 @@ const BBNCrypto = {
     return r.publicKeyB64;
   },
 
+  // How long the unlocked key may be kept across page changes, from now (the page's inactivity / hidden-tab limits).
+  keepUnlocked(ms) {
+    send('keepUnlocked', { ms }).catch(() => {});
+  },
+
   // The headshot (JPEG bytes) sealed so that only this account's owner can open it; returns base64 text.
   async sealHeadshot(jpegBytes) {
     let bin = '';

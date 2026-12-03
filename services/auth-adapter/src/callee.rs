@@ -51,6 +51,27 @@ impl FromRef<CalleeContext> for Arc<Verifier<Service>> {
     }
 }
 
+/// A valid service token of the gateway and nothing else: for calls that belong to no user (for example "which mode
+/// are you in?"). No other service's token is accepted, and no identity is asked for.
+pub struct GatewayService;
+
+impl<S> FromRequestParts<S> for GatewayService
+where
+    CalleeContext: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = ApiRejection;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
+        let ctx = CalleeContext::from_ref(state);
+        let ServiceAuth(caller) = ServiceAuth::from_request_parts(parts, &ctx).await?;
+        if caller.sub != "gateway" {
+            return Err(ApiRejection(AuthError::Denied("CALLER_NOT_ALLOWED")));
+        }
+        Ok(Self)
+    }
+}
+
 /// The identity the gateway vouches for (a guest or an account), for this service only.
 pub struct FromGateway(pub GatewayIdentity);
 

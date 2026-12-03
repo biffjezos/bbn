@@ -116,7 +116,12 @@ async function deriveSharedKey(theirPublicKeyB64) {
 // CryptoKey it already is (nobody can read its bytes), with the public key and the account id, for at most
 // KEEP_UNLOCKED_MS. It is deleted on lock, on logout and when it has expired. The export key, the password and the
 // headshot key are NEVER stored: after a lock the person signs in again, as before.
-const KEEP_UNLOCKED_MS = 2 * 60 * 60 * 1000;
+// How long: it follows the person's own inactivity limit. The default is the default inactivity limit; the page extends it
+// while the person is active and shortens it to the hidden-tab limit when the tab is hidden (keepUnlocked), so a tab
+// that the browser freezes or closes cannot keep the key alive past those limits (no timer has to run for that).
+const KEEP_UNLOCKED_MS = 15 * 60 * 1000;
+const KEEP_MIN_MS = 10 * 1000, KEEP_MAX_MS = 2 * 60 * 60 * 1000;   // the minimum is the lock module's own minimum limit
+let _keptPublicB64 = null;
 const IDB_NAME = 'bbn-crypto', IDB_STORE = 'session', IDB_ID = 'unlocked';
 
 function idbOpen() {
@@ -143,9 +148,11 @@ async function rememberUnlocked(publicKeyB64) {
   try {
     if (!_privateKey || !_account || !publicKeyB64) return;
     await idbDo('readwrite', (s) => s.put({ account: _account, privateKey: _privateKey, publicKeyB64, expiresAt: Date.now() + KEEP_UNLOCKED_MS }, IDB_ID));
+    _keptPublicB64 = publicKeyB64;
   } catch { /* the person then signs in again after a page change: never fatal */ }
 }
 async function forgetUnlocked() {
+  _keptPublicB64 = null;
   try { await idbDo('readwrite', (s) => s.delete(IDB_ID)); } catch { /* nothing to forget */ }
 }
 async function restoreUnlocked() {
@@ -156,6 +163,7 @@ async function restoreUnlocked() {
     _publicKey  = await crypto.subtle.importKey('raw', b642buf(rec.publicKeyB64), ECDH_PARAMS, true, []);
     _privateKey = rec.privateKey;
     _account    = rec.account;
+    _keptPublicB64 = rec.publicKeyB64;
   } catch { _privateKey = null; _publicKey = null; /* nothing restored: locked */ }
 }
 // Every command waits for this, so a page that starts asks the restored worker, never a half-started one.
@@ -269,6 +277,15 @@ const CMD = {
       _privateKey = null; _publicKey = null; wipeSealKeys();
       return { ok: false, reason: 'bad_blob' };
     } finally { if (pkcs8) wipe(pkcs8); }
+  },
+
+  // The page tells how long the unlocked key may be kept from now (its inactivity limit while the person is active,
+  // its hidden-tab limit while the tab is hidden). Nothing happens when there is no unlocked key.
+  async keepUnlocked({ ms }) {
+    if (!_privateKey || !_account || !_keptPublicB64) return {};
+    const keep = Math.min(KEEP_MAX_MS, Math.max(KEEP_MIN_MS, Number(ms) || KEEP_UNLOCKED_MS));
+    await idbDo('readwrite', (s) => s.put({ account: _account, privateKey: _privateKey, publicKeyB64: _keptPublicB64, expiresAt: Date.now() + keep }, IDB_ID)).catch(() => {});
+    return {};
   },
 
   lock() {

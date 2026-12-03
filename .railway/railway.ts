@@ -58,6 +58,9 @@ export default defineRailway(() => {
   // scripts/create-attestation-key.sh; never write a value here (an apply would replace the real key with it).
   const ATTESTATION_SIGNING_KEY = preserve();
   const ATTESTATION_PUBLIC_KEYS = preserve();
+  // How the live human check is used: required (default when unset) / later / off. Set it in the Railway dashboard on the
+  // verification service; preserve() keeps your value when this file is applied.
+  const VERIFICATION_MODE = preserve();
   const verifyKeys = { USER_TOKEN_PUBLIC_KEYS, SERVICE_PUBLIC_KEYS, GATEWAY_ASSERTION_PUBLIC_KEYS };
 
   const svc = <E extends Record<string, any>>(n: Name, env: E) =>
@@ -107,6 +110,7 @@ export default defineRailway(() => {
     VERIFICATION_DB_NAME: "verification",
     ATTESTATION_SIGNING_KEY,
     ATTESTATION_PUBLIC_KEYS,
+    VERIFICATION_MODE,
     RUST_LOG: "info",
   });
 

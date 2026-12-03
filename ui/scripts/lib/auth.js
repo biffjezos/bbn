@@ -123,6 +123,17 @@ export const Auth = (() => {
                 _nickname = sessionStorage.getItem(STORAGE_NICK_KEY);
                 _sex = sessionStorage.getItem(STORAGE_SEX_KEY);
                 _isUser = true;
+                // A session restored by the cookie in a fresh tab has nothing in this tab's storage: ask the account
+                // (the menu would show a dash and look signed out).
+                if (!_nickname) {
+                    try {
+                        const me = await Api.getMe();
+                        _nickname = me?.nickname || null;
+                        _sex = me?.sex || _sex;
+                        if (_nickname) sessionStorage.setItem(STORAGE_NICK_KEY, _nickname);
+                        if (_sex) sessionStorage.setItem(STORAGE_SEX_KEY, _sex);
+                    } catch { /* the menu keeps its dash; nothing else depends on it */ }
+                }
                 Auth.onLogin?.({ nickname: _nickname, sex: _sex });
                 await Auth.onNeedsUnlock?.();
                 return;

@@ -941,7 +941,6 @@ async fn seed_default_settings(db: &Database) {
         ("http_body_limit_bytes",      65536,    "requests",    "HTTP body limit (bytes)",          "Maximum allowed request body size at the gateway. Requires restart.", true),
         ("lock_inactivity_secs",       900,      "security",    "Auto-lock: inactivity (s)",        "Seconds without any activity before the encryption key is locked and the unlock dialog appears. Default: 900 (15 min). Allowed: 10-86400.", false),
         ("lock_hidden_secs",           300,      "security",    "Auto-lock: tab hidden (s)",        "Seconds after the tab or app is hidden (tab switch, screen off) before the encryption key is locked. Default: 300 (5 min). Allowed: 10-86400.", false),
-        ("verification_mode",          1,        "security",    "Live human check",                 "How the live human check (camera and a hand or eye challenge) is used. 0 = off: nobody is asked. 1 = required to register (default). 2 = after registration: registering needs no check, the user verifies later by clicking the avatar on their own profile page. Default: 1.", false),
         ("ip_location_fallback",       1,        "security",    "IP-based location fallback",       "1 = when the browser cannot give a position (no permission or no location service), the visitor's approximate position is looked up from their IP address with a third-party service (ipwho.org, iplocate.io or api.ipapi.is, one at a time, in random order). 0 = no third-party service is ever called: such users send no position and are not shown on the map. Default: 1 (on).", false),
         ("meet_max_targets",           5,        "meeting",     "Max tracked people per user",      "Upper limit of favourites a user can track at once with the compass (distance pill on the map). It is only a maximum: users track nobody until they choose to, and one person is enough to use the tracker. Default: 5. Allowed: 1-50.", false),
     ];
@@ -1034,9 +1033,6 @@ async fn admin_put_setting(
     if body.value < 0 {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "value must be non-negative." }))).into_response();
     }
-    if key == "verification_mode" && !matches!(body.value, 0..=2) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "verification_mode must be 0 (off), 1 (required to register) or 2 (after registration)." }))).into_response();
-    }
     if key == "ip_location_fallback" && !matches!(body.value, 0 | 1) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "ip_location_fallback must be 0 (off) or 1 (on)." }))).into_response();
     }
@@ -1081,19 +1077,9 @@ async fn client_config(
     let meet_max   = read_setting(&state.db, "meet_max_targets", 5).await.clamp(MEET_MAX_MIN, MEET_MAX_MAX);
     // Anything but an explicit 0 means on (the default), so a missing or odd value never switches it off by accident.
     let ip_fallback = read_setting(&state.db, "ip_location_fallback", 1).await != 0;
-    let verification = verification_mode_name(read_setting(&state.db, "verification_mode", 1).await);
-    Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden, "meetMaxTargets": meet_max, "ipLocationFallback": ip_fallback, "verificationMode": verification })).into_response()
+    Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden, "meetMaxTargets": meet_max, "ipLocationFallback": ip_fallback })).into_response()
 }
 
-/// The setting as the page knows it. Anything that is not exactly 0 or 2 means "required" (the default), so a missing
-/// or odd value never switches the check off by accident.
-fn verification_mode_name(value: i64) -> &'static str {
-    match value {
-        0 => "off",
-        2 => "later",
-        _ => "required",
-    }
-}
 
 
 /// GET /internal/settings — returns all admin settings as flat JSON (service token auth).
@@ -1933,26 +1919,6 @@ mod admin_safety_tests {
     }
 }
 
-#[cfg(test)]
-mod verification_mode_tests {
-    use super::verification_mode_name as name;
-
-    #[test]
-    fn the_three_modes_and_the_safe_default() {
-        assert_eq!((name(0), name(1), name(2)), ("off", "required", "later"));
-        for odd in [-1, 3, 7, 100, i64::MAX, i64::MIN] {
-            assert_eq!(name(odd), "required", "{odd}");
-        }
-    }
-
-    #[test]
-    fn the_setting_exists_with_the_right_default_and_is_validated() {
-        let src = include_str!("main.rs");
-        let key = ["\"verification", "_mode\""].concat();
-        assert!(src.contains(&format!("({key},          1,")), "default 1 = required");
-        assert!(src.contains(&["key == ", &key, " && !matches!(body.value, 0..=2)"].concat()), "values outside 0..=2 are refused");
-    }
-}
 
 #[cfg(test)]
 mod me_view_tests {
@@ -1970,5 +1936,18 @@ mod me_view_tests {
     #[test]
     fn an_account_that_never_verified_shows_no() {
         assert_eq!(me_view(&doc! { "nickname": "n" })["verified"], json!(false));
+    }
+}
+
+#[cfg(test)]
+mod verification_mode_moved_tests {
+    // The mode of the live human check is NOT an admin setting any more: the verification service owns it
+    // (env VERIFICATION_MODE) and the gateway serves it to the page. A second source would disagree with the first.
+    #[test]
+    fn the_users_service_has_no_verification_mode_setting_and_does_not_put_one_in_the_public_config() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        assert!(!prod.contains(&["\"verification", "_mode\""].concat()), "the setting must not come back");
+        assert!(!prod.contains(&["\"verification", "Mode\""].concat()), "the public config gets the mode from the gateway");
     }
 }

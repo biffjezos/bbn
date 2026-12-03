@@ -9,6 +9,7 @@ mod attest;
 mod channel;
 mod detect;
 mod http;
+mod mode;
 mod session;
 mod store;
 
@@ -28,6 +29,7 @@ async fn main() {
     let port: u16 = env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
     let auth = CalleeContext::configure(Role::VERIFICATION).unwrap_or_else(|e| die("keys", e));
     let detector = detect::Detector::load().unwrap_or_else(|e| die("pose models", e));
+    let mode = mode::Mode::from_env().unwrap_or_else(|e| die("mode", e));
     let attester = attest::from_env().unwrap_or_else(|e| die("attestation", e));
     // The sealed headshots live in their OWN database: another variable and name than the account data.
     let uri = env::var("VERIFICATION_MONGO_URI").unwrap_or_else(|_| die("store", "VERIFICATION_MONGO_URI is not set".into()));
@@ -39,6 +41,7 @@ async fn main() {
         core: Arc::new(http::Core {
             sessions: session::Sessions::default(),
             store,
+            mode,
             pose: Arc::new(detector),
             attester: Arc::from(attester),
             busy: Arc::new(Semaphore::new(http::MAX_PARALLEL_CHECKS)),
