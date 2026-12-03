@@ -5,6 +5,8 @@
 ## State
 - dev has hardening steps 1-10 (PR #130), the admin setup code (#131) and the closed API (#135) merged and deployed; details in SESSION-ARCHIVE.md. Branch `claude/amazing-rubin-gt41gd` carries the live human check (below) and is NOT yet in a PR (open it to `dev` only when the owner asks).
 
+## PR: biffjezos/bbn#140 to dev opened 2026-12-03 (baseline b4fea61, gate ALLOW); owner merges.
+
 ## CURRENT WORK: LIVE HUMAN CHECK (owner 2026-12-02), branch `claude/amazing-rubin-gt41gd`, PR to `dev` opened when the app was ready; the owner merges, tests and sets the keys. Step 4 (LATER, after the merge): only verified accounts may use the API / log in / register; open question: do existing accounts have to verify at their next login?
 - BUILT (steps 1-3): Verify button + modal, camera flow (22 frames + 1 headshot frame, camera off before upload), sealed frame channel (hmmly-keys v0.4.1 HPKE, context = session/count/position), `verification-service` (RAM sessions, tract pose detector with 4 embedded ONNX models, HTTP logic, sealed headshot store in its OWN database `VERIFICATION_MONGO_URI`), gateway routes (guests ok, `verify_rate_*`, own body limits, headshot deleted BEFORE the account), `Role::VERIFICATION` + `FromGateway`, hmmly-auth v0.4.0 (Attested tokens: key proof for the browser, pinned in `<meta name="verification-keys">`; pass for the authority with the headshot SHA-256; jti is now the library's claim, guests have none), headshot sealing key DERIVED from the account key in the crypto worker (`headshot/v1`, never stored, wiped on lock/logout), `Permissions-Policy camera=(self)`. Details: `docs/verification-service.md`. Every guard has a mutation check; browser tests in `scripts/browser-tests/` (README table).
 - NOT DONE / UNTESTED: detector accuracy on real webcams (tune `services/verification-service/src/detect/thresholds.rs`); the Mongo store and the whole stack are not integration-tested (no MongoDB in the sandbox); the authority does NOT consume or require the pass yet (step 4; needs an atomic `UsedTokens` store); the vendored OPAQUE browser client is still hmmly-auth v0.3.3 (the agent has not announced a wasm change for v0.4.0); native review of the new texts (de/th/vi/yue).
@@ -30,6 +32,7 @@
 7. **Library follow-ups:** hmmly-auth will add optional revocation AFTER this merge (owner agreed); once it ships, send it the measured per-request cost of the revocation lookup. hmmly-keys works ONLY on its own repo and will not review bbn code (owner rule); its priority is security.
 
 ## Owner decisions (do not re-litigate)
+- First-admin camera exception KEPT (2026-12-03): waived only while the app is closed with no admin (SetupOpen) and the setup code matched; guard test pins it.
 - Non-unique nicknames are intentional. Fix code issues, not usage/design choices.
 - A contact's key never changes: pin + hard block, no "accept"; fingerprint panel optional (`KEY_FINGERPRINT`, default on). No recovery, no `OPAQUE_SERVER_SETUP` backup. All crypto text must say: reviewed by AI agents only.
 - No legacy code or old keys anywhere (2026-12-02). Safari reload needing sign-in accepted. IP location fallback is an admin setting, default on.
@@ -45,3 +48,4 @@
 
 - NEXT SESSION: requests for re-auth/lock mark (hmmly-auth) and unlock/wipe (hmmly-keys) were sent 2026-12-03; wait for tags, build the e2e harness against the live test env, then the `session-state` module, authority `/auth/reauth/*` + `/auth/lock`, remove the kept-key patch.
 - hmmly-keys v0.5.0 released 2026-12-03 (commit 901357d, wasm sha256 962414a4...daa7): stateless unwrap_private_key(blob,password,exportKey,account); wrap/unwrap now ZERO their secret inputs (pass .slice() copies); lock pattern = importKey pkcs8 non-extractable + fill(0). Not vendored yet. hmmly-auth re-auth/lock-mark tag still awaited. Gate session session_012jdduDWB1b9aPiFfoZmQoM: send it the diff before every push.
+- 2026-12-03: three-state model IMPLEMENTED server side + page (docs/session-states.md 'Implementation status'): hmmly-auth v0.5.0 pinned, /auth/lock, /auth/reauth/*, session_states, SESSION_LOCKED at the gateway, Api.reauth + lock.js. NOT done: single session-state page module, live e2e (needs merge+deploy), WS close on server lock. Gate rule: send diff before every push.

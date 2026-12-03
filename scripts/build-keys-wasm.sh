@@ -22,7 +22,7 @@
 # ============================================================
 set -euo pipefail
 
-HMMLY_KEYS_REF="${HMMLY_KEYS_REF:-v0.4.1}"
+HMMLY_KEYS_REF="${HMMLY_KEYS_REF:-v0.5.0}"
 REPO="https://github.com/biffjezos/hmmly-keys"
 
 # binaryen release the library pins (scripts/toolchain.env). The SHA-256 was computed from the downloaded

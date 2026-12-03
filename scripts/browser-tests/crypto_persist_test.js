@@ -43,8 +43,12 @@ const PAGES = ['/scripts/keys-client/VERSION', '/scripts/keys-client/SRI', '/scr
     r.onsuccess = () => { const g = r.result.transaction('session').objectStore('session').get('unlocked'); g.onsuccess = () => res(g.result && { keys: Object.keys(g.result).sort(), extractable: g.result.privateKey.extractable, type: g.result.privateKey.type, usages: g.result.privateKey.usages }); g.onerror = () => rej(g.error); };
     r.onerror = () => rej(r.error);
   }));
-  ok('stored: only account, privateKey, publicKeyB64, expiresAt', JSON.stringify(stored?.keys) === JSON.stringify(['account', 'expiresAt', 'privateKey', 'publicKeyB64']), JSON.stringify(stored?.keys));
+  ok('stored: only account, privateKey, publicKeyB64, sealPublicB64 (public), expiresAt', JSON.stringify(stored?.keys) === JSON.stringify(['account', 'expiresAt', 'privateKey', 'publicKeyB64', 'sealPublicB64']), JSON.stringify(stored?.keys));
   ok('stored private key is NON-extractable', stored && stored.extractable === false && stored.type === 'private', JSON.stringify(stored));
+  // The headshot can be SEALED after a page change (public sealing key kept), but not OPENED (private key never kept).
+  const seal = await crypto_(`const r = await B.sealHeadshot(new Uint8Array([1, 2, 3, 4])); let opened = 'opened'; try { await B.openHeadshot(r); } catch (e) { opened = String(e && e.message || e); } return { sealed: typeof r === 'string' || !!(r && (r.sealedB64 || r.length)), opened };`);
+  ok('after a page change a headshot can still be sealed (public sealing key kept)', seal.sealed, JSON.stringify(seal));
+  ok('after a page change a headshot can NOT be opened (private sealing key is never stored)', seal.opened === 'NO_SEALING_KEY', seal.opened);
 
   // lock: gone, also after the next page change
   await crypto_('B.lock(); await new Promise(r => setTimeout(r, 300)); return 1;');

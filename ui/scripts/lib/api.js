@@ -67,6 +67,10 @@ async function apiFetch(path, options = {}, _retries = 1) {
         if (res.status === 403 && data.required) {
             document.dispatchEvent(new CustomEvent('bbn:tier-gate', { detail: data }));
         }
+        if (res.status === 403 && data.code === 'SESSION_LOCKED') {
+            // The server says this session is locked (locked in another tab, or by the timers): the page asks for the password.
+            document.dispatchEvent(new CustomEvent('bbn:session-locked'));
+        }
         if (res.status === 401 && (data.code === 'TOKEN_REVOKED' || data.code === 'TOKEN_INVALID')) {
             window.Auth?.logout?.();
         }
@@ -86,7 +90,7 @@ export const Api = {
 
     // Resolves to the server's answer plus `exportKey` (base64, the OPAQUE export key of the new record). The
     // caller hands it to the crypto worker and must not store it anywhere else.
-    register: async ({ email, nickname, password, age, sex, adminSetupCode }) => {
+    register: async ({ email, nickname, password, age, sex, adminSetupCode, attestation }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
         const regRequest = await opaque.registerStart(password);
@@ -97,7 +101,7 @@ export const Api = {
         const { upload: regUpload, exportKey } = await opaque.registerFinish(password, startRes.registrationResponse);
         const data = await apiFetch('/auth/register/finish', {
             method: 'POST',
-            body: JSON.stringify({ emailHash, registrationUpload: regUpload, nickname, age: Number(age), sex, ...(adminSetupCode ? { adminSetupCode } : {}) }),
+            body: JSON.stringify({ emailHash, registrationUpload: regUpload, nickname, age: Number(age), sex, ...(adminSetupCode ? { adminSetupCode } : {}), ...(attestation ? { attestation } : {}) }),
         });
         return { ...data, exportKey };
     },
@@ -123,6 +127,34 @@ export const Api = {
             }),
         });
         return { ...data, exportKey: finishData.exportKey };
+    },
+
+    // Lock this session on the server: every later request is refused (SESSION_LOCKED) until reauth() succeeds.
+    lock: () => apiFetch('/auth/lock', { method: 'POST', body: '{}', quiet: true }),
+
+    // Unlock = prove the password again for THIS session's own account (OPAQUE login without the email: the server
+    // takes the account from the session). On success the server unlocks the session and sets the fresh cookie.
+    // Resolves to { exportKey } (base64): the caller hands it to the crypto worker to open the account key.
+    // Throws Error('WRONG_PASSWORD') for a wrong password (the client proof fails, or the server refuses it).
+    reauth: async (password) => {
+        const opaque = window.OpaqueClient;
+        const pw = passwordNew(password);
+        const request = await opaque.loginStart(pw);
+        const startRes = await apiFetch('/auth/reauth/start', { method: 'POST', body: JSON.stringify({ credentialRequest: request }), quiet: true });
+        let finishData;
+        try { finishData = await opaque.loginFinish(pw, startRes.credentialResponse); }
+        catch { throw new Error('WRONG_PASSWORD'); }   // a wrong password cannot open the OPAQUE envelope
+        try {
+            await apiFetch('/auth/reauth/finish', {
+                method: 'POST',
+                body: JSON.stringify({ stateToken: startRes.stateToken, credentialFinalization: finishData.finalization }),
+                quiet: true,
+            });
+        } catch (e) {
+            if (e?.data?.code === 'INVALID_CURRENT_PASSWORD') throw new Error('WRONG_PASSWORD');
+            throw e;
+        }
+        return { exportKey: finishData.exportKey };
     },
 
     // Changing the password requires proof of the current one (OPAQUE login),

@@ -28,7 +28,7 @@ pub const CSRF_HEADER_VALUE: &str = "bbn";
 
 /// The authority answers whose `token` moves into the cookie.
 pub fn is_token_issuing_path(path: &str) -> bool {
-    matches!(path, "/api/auth/guest" | "/api/auth/register/finish" | "/api/auth/login/finish")
+    matches!(path, "/api/auth/guest" | "/api/auth/register/finish" | "/api/auth/login/finish" | "/api/auth/reauth/finish")
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

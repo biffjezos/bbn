@@ -136,7 +136,7 @@ fn the_revocation_hook_fails_closed_when_the_database_cannot_answer() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let store = MongoVersions { db: db().await };
-        assert!(store.token_revoked(&"a".repeat(32)).await.is_err());
+        assert!(store.token_status(&"a".repeat(32)).await.is_err());
     });
 }
 

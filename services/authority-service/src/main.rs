@@ -204,7 +204,7 @@ async fn main() {
     };
 
     // The deny list of logged-out tokens expires by itself (TTL index).
-    if let Err(e) = state.auth.revocations().ensure_index().await {
+    if let Err(e) = state.auth.sessions().ensure_index().await {
         eprintln!("FATAL: {e}");
         std::process::exit(1);
     }

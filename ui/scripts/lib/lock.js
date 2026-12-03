@@ -51,6 +51,9 @@ export function lock() {
   _locked = true;
   clearInactivityTimer();
   window.BBNCrypto?.lock();
+  // Lock the session on the server too: from now on it refuses everything until the password is proven again.
+  // Failing to reach the server leaves the lock on this page, which is the safe direction.
+  window.Api?.lock?.().catch(() => {});
   if (DEBUG) console.log('[Lock] Keys locked.');
   // Blur focused element before showing modal — prevents aria-hidden warning
   if (document.activeElement) document.activeElement.blur();
@@ -123,6 +126,9 @@ document.addEventListener('visibilitychange', function () {
   }
 });
 
+// The server refused a request because this session is locked: show the password dialog.
+document.addEventListener('bbn:session-locked', () => lock());
+
 // ── Unlock button ─────────────────────────────────────────
 export function initUnlockButton() {
   const unlockBtn = document.getElementById('lockUnlockBtn');
@@ -147,7 +153,13 @@ export function initUnlockButton() {
     clearError();
     if (unlockBtn) { unlockBtn.disabled = true; unlockBtn.textContent = t('lock.unlocking.status'); }
     try {
-      if (DEBUG) console.log('[Lock] Fetching encrypted key blob from server…');
+      // 1. Prove the password again for this session (unlocks it on the server). Works after a reload, in a new tab and
+      //    after a browser restart: the account comes from the session, nothing needs to survive in the page.
+      const account = window.Auth?.getMyId?.();
+      if (!account) throw new Error('NEEDS_LOGIN');
+      const { exportKey } = await window.Api.reauth(password);
+      await window.BBNCrypto.setSession(exportKey, account);
+      // 2. Open the account key with the password and the fresh login secret.
       const keys = await window.Api.getMyKeys();
       if (DEBUG) console.log('[Lock] Key blob received, encryptedPrivateKey:', !!keys.encryptedPrivateKey, 'publicKey:', !!keys.publicKey);
 
@@ -155,8 +167,7 @@ export function initUnlockButton() {
         if (DEBUG) console.log('[Lock] Unwrapping the private key…');
         const r = await window.BBNCrypto.unlock(keys.encryptedPrivateKey, password, keys.publicKey);
         if (!r.ok) {
-          // needs_login: the page was reloaded and the crypto worker lost this session's secrets.
-          throw new Error(r.reason === 'needs_login' ? t('lock.needs_login.error') : t('lock.password_wrong.error'));
+          throw new Error(t('lock.password_wrong.error'));
         }
         if (r.newBlob) {
           // The blob had weaker parameters than today's: it was re-wrapped, opened again and compared in the worker.
@@ -176,7 +187,7 @@ export function initUnlockButton() {
       unlock();
     } catch (e) {
       if (DEBUG) console.warn('[Lock] Unlock failed:', e.message);
-      showError(e.message === 'NEEDS_LOGIN' ? t('lock.needs_login.error') : (e.message || t('lock.unlock_failed.error')));
+      showError(e.message === 'NEEDS_LOGIN' ? t('lock.needs_login.error') : e.message === 'WRONG_PASSWORD' ? t('lock.password_wrong.error') : (e.message || t('lock.unlock_failed.error')));
     } finally {
       if (unlockBtn) { unlockBtn.disabled = false; unlockBtn.innerHTML = '<i class="bi bi-unlock me-2"></i>' + t('lock.unlock.button'); }
     }

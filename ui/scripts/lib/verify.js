@@ -9,7 +9,7 @@
 
 import { t } from './i18n.js';
 import { Api } from './api.js';
-import { verificationMode } from './app-state.js';
+import { verificationMode, getAppMode } from './app-state.js';
 
 // The verification service chooses the challenge; this only maps its id to the text.
 const CHALLENGES = {
@@ -58,34 +58,39 @@ export function takeHeadshot() {
 // so every error ends in one bare warning (no error object: it could carry data).
 export async function storeHeadshotAfterRegistration() {
   const bytes = takeHeadshot();
-  if (!bytes) return;
+  if (!bytes) return false;
   try {
     const sealed = await window.BBNCrypto.sealHeadshot(bytes);
     await Api.putHeadshot(sealed);
+    return true;
   } catch {
     console.warn('[Verify] headshot not stored');
+    return false;
   } finally {
     bytes.fill(0);
   }
 }
 
-// Verify later, from the own profile: the headshot is stored only if the account key is unlocked (it cannot be
-// sealed otherwise; then it is dropped), then the attestation is handed to the server. It throws when the server
-// refuses; the attestation is never logged or stored here.
+// Verify later, from the own profile: a headshot is ALWAYS stored with a verification. It is sealed to the account's
+// public sealing key (kept with the unlocked key), so it is stored even after a page change. When it cannot be stored
+// (account locked, no sealing key, server refusal) this throws BEFORE the pass is handed in, so the pass stays unused
+// and nothing is verified without its headshot. The attestation is never logged or stored here.
 export async function completeAccountVerification(proof) {
   await window.BBNCrypto?.ready?.();   // the lock state is known only once the worker has answered
-  if (window.BBNCrypto?.isUnlocked?.()) await storeHeadshotAfterRegistration();
-  else clearHeadshot();
+  if (!(await storeHeadshotAfterRegistration())) throw new Error('HEADSHOT_NOT_STORED');
   await Api.verifyAccount(proof);
 }
 
 // What the registration form needs, from the admin setting. Fail closed: "required" until the setting is read.
 let regMode = 'required';
-export const verificationRequiredForRegistration = () => regMode === 'required';
+// The first admin registers with the setup code while the app is closed (mode "setup"): there are no guest tokens
+// then, so the camera check cannot even start; the setup code is the proof. Everybody else follows the mode.
+const checkNeeded = () => regMode === 'required' && getAppMode() !== 'setup';
+export const verificationRequiredForRegistration = () => checkNeeded();
 
 function applyRegistrationMode() {
   const submit = document.getElementById('regSubmitBtn');
-  if (regMode === 'required') {
+  if (checkNeeded()) {
     if (submit) submit.disabled = !attestation;
     return;
   }

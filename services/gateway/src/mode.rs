@@ -13,12 +13,9 @@ use serde_json::Value;
 /// What is assumed until the verification service has answered.
 pub const DEFAULT: &str = "required";
 
-const WORDS: [&str; 3] = ["off", "required", "later"];
-
 /// `{ "mode": "<word>" }` -> the word, only if it is one of the three exactly.
 pub fn accept(answer: &Value) -> Option<&'static str> {
-    let w = answer.get("mode")?.as_str()?;
-    WORDS.iter().copied().find(|k| *k == w)
+    bbn_auth::VerificationMode::from_word(answer.get("mode")?.as_str()?).map(|m| m.name())
 }
 
 /// Add `verificationMode` to the public config the page reads.
@@ -26,6 +23,14 @@ pub fn merge_into_config(config: &mut Value, mode: &str) {
     if let Some(o) = config.as_object_mut() {
         o.insert("verificationMode".into(), Value::String(mode.to_string()));
     }
+}
+
+/// The registration body the browser sent, with `verificationMode` set to the gateway's own kept value. A value the
+/// browser put there is overwritten, so a client cannot switch the check off. `None` if the body is not a JSON object.
+pub fn stamp_register_body(body: &[u8], mode: &str) -> Option<Vec<u8>> {
+    let mut v: Value = serde_json::from_slice(body).ok()?;
+    v.as_object_mut()?.insert("verificationMode".into(), Value::String(mode.to_string()));
+    serde_json::to_vec(&v).ok()
 }
 
 /// Ask the verification service. `None` for anything that is not a clean answer (unreachable, error status, not JSON,
@@ -73,6 +78,16 @@ mod tests {
         for bad in [json!({ "mode": "on" }), json!({ "mode": "Required" }), json!({ "mode": "" }), json!({ "mode": 1 }), json!({ "mode": null }), json!({}), json!("required"), json!(null)] {
             assert_eq!(accept(&bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_register_body_gets_the_gateways_mode_and_the_browsers_value_is_overwritten() {
+        let out = stamp_register_body(br#"{"nickname":"a","verificationMode":"off"}"#, "required").unwrap();
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["verificationMode"], json!("required"), "a client must not switch the check off");
+        assert_eq!(v["nickname"], json!("a"));
+        assert!(stamp_register_body(b"[1]", "required").is_none());
+        assert!(stamp_register_body(b"not json", "required").is_none());
     }
 
     #[test]
