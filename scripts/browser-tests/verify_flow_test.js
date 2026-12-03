@@ -10,10 +10,18 @@ const GW = 9107, SRV = 8097;
 const KP = crypto.generateKeyPairSync('ed25519');
 const PUB = KP.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
 
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+function jwt(claims) {
+  const now = Math.floor(Date.now() / 1000), h = b64({ alg: 'EdDSA', typ: 'JWT', kid: 'k1' }), p = b64({ iat: now, exp: now + 600, tv: 1, ...claims });
+  return `${h}.${p}.${crypto.sign(null, Buffer.from(`${h}.${p}`), KP.privateKey).toString('base64url')}`;
+}
 const gw = http.createServer((q, r) => {
   q.resume(); q.on('end', () => {
     r.writeHead(200, { 'content-type': 'application/json' });
-    r.end(JSON.stringify(q.url.startsWith('/api/auth/status') ? { mode: 'open' } : { ok: true }));
+    const u = q.url.split('?')[0];
+    r.end(JSON.stringify(u === '/api/auth/status' ? { mode: 'open' }
+      : u === '/api/auth/login/finish' ? { token: jwt({ sub: '65f000000000000000000001', role: 'user', tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm' }
+      : { ok: true }));
   });
 }).listen(GW);
 
@@ -57,7 +65,18 @@ const MSG = {
     const ctx = await b.newContext({ serviceWorkers: 'block', permissions: opts.noCamera ? [] : ['camera'] });
     const page = await ctx.newPage();
     const s = { sessions: 0, frameRequests: 0, trackStateAtFrames: null, frameBody: null, session: { status: 200, body: { sessionId: 'a'.repeat(32), challenge: 'both_palms', publicKey: 'k', keyProof: 'p', expiresIn: 60 } },
-      frames: { status: 200, body: { passed: false, reason: 'no_hand' } }, logs: [], csp: [] };
+      frames: { status: 200, body: { passed: false, reason: 'no_hand' } }, logs: [], csp: [], mode: opts.mode, verifyCalls: [], verification: { status: 200, body: { verified: true } }, me: opts.me || { nickname: 'Biff', sex: 'm', age: 30, accountType: 'user', verified: false } };
+    let pump = null;
+    if (opts.fast) {
+      // Playwright's clock: the 8 s / 3 s countdowns run 5x faster, with no hook in the production code.
+      await page.clock.install();
+      await page.clock.resume();
+      pump = setInterval(() => page.clock.fastForward(500).catch(() => {}), 100);
+      ctx.on('close', () => clearInterval(pump));
+    }
+    await page.route('**/api/config/client', r => s.mode ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ipLocationFallback: false, verificationMode: s.mode }) }) : r.fallback());
+    await page.route('**/api/users/me', r => r.request().method() === 'GET' ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(s.me) }) : r.fallback());
+    await page.route('**/api/auth/verification', r => { s.verifyCalls.push(r.request().postDataJSON()); r.fulfill({ status: s.verification.status, contentType: 'application/json', body: JSON.stringify(s.verification.body) }); });
     page.on('console', m => s.logs.push(m.text()));
     await page.addInitScript(() => {
       window.__csp = [];
@@ -71,6 +90,22 @@ const MSG = {
     });
     if (opts.noGum) await page.addInitScript(() => { Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true }); });
     if (opts.gumError) await page.addInitScript((name) => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('x', name); }; }, opts.gumError);
+    // Several cameras: a dead one delivers no picture at all (a track generator nobody writes to), like a phone
+    // that is linked as a webcam but not connected.
+    if (opts.cams) await page.addInitScript((cams) => {
+      const md = navigator.mediaDevices, orig = md.getUserMedia.bind(md);
+      window.__gumCalls = [];
+      md.enumerateDevices = async () => cams.map(c => ({ kind: 'videoinput', deviceId: c.id, label: c.label || '' }));
+      md.getUserMedia = async (c) => {
+        window.__gumCalls.push(JSON.stringify(c));
+        const cam = cams.find(x => x.id === (c.video.deviceId?.exact || cams[0].id));
+        if (cam.hang) {   // never answers on its own; the test resolves it late, like Windows after the phone app is closed
+          return new Promise((resolve) => { window.__resolveHung = async () => { const st = await orig({ video: true, audio: false }); resolve(st); return st.getTracks(); }; });
+        }
+        if (cam.dead) { const tr = new MediaStreamTrackGenerator({ kind: 'video' }); window.__tracks.push(tr); return new MediaStream([tr]); }
+        return orig({ video: true, audio: false });
+      };
+    }, opts.cams);
     await page.route('**/scripts/lib/verify-channel.js', r => r.fulfill({ contentType: 'text/javascript', body: STUB }));
     await page.route('**/api/verify/session', r => {
       s.sessions++;
@@ -95,6 +130,7 @@ const MSG = {
   const closeModal = async (page) => {
     await page.evaluate(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('verifyModal')).hide());
     await page.waitForSelector('#verifyModal:not(.show)', { state: 'attached' });
+    await page.waitForTimeout(600);   // Bootstrap ignores show() while the fade-out is still running
   };
   const status = (page) => page.locator('#verifyStatus').innerText();
   const startState = (page) => page.evaluate(() => { const b = document.getElementById('verifyStartBtn'); return { disabled: b.disabled, text: b.textContent.trim() }; });
@@ -131,7 +167,7 @@ const MSG = {
       await page.click('#verifyStartBtn');
       await waitStatus(page, 'Get ready');
       lookStraightSeen = null;
-      page.waitForFunction(() => document.getElementById('verifyStatus').textContent.includes('look straight at the camera'), null, { timeout: 15000, polling: 20 })
+      page.waitForFunction(() => document.getElementById('verifyStatus').textContent.includes('look straight at the camera'), null, { timeout: 30000, polling: 20 })
         .then(async () => { lookStraightSeen = await page.evaluate(() => window.__tracks.map(t => t.readyState)); }).catch(() => {});
       const gum = await page.evaluate(() => window.__gum);
       check('camera asked with video only, user-facing, 640x480 ideal', gum.length === 1 && /"audio":false/.test(gum[0]) && /"facingMode":"user"/.test(gum[0]) && /"ideal":640/.test(gum[0]) && /"ideal":480/.test(gum[0]), gum[0]);
@@ -140,9 +176,13 @@ const MSG = {
       check('preview visible, mirrored by class, muted', vis.preview && vis.mirror && vis.muted && vis.stream);
       const seen = new Set();
       const t0 = Date.now();
-      while (Date.now() - t0 < 5000 && !(await status(page)).includes('Hold the pose')) { seen.add((await status(page)).trim()); await page.waitForTimeout(100); }
-      check('countdown 3, 2, 1 shown', ['Get ready… 3', 'Get ready… 2', 'Get ready… 1'].every(x => seen.has(x)), [...seen].join(' | '));
+      while (Date.now() - t0 < 12000 && !(await status(page)).includes('Hold the pose')) { seen.add((await status(page)).trim()); await page.waitForTimeout(100); }
+      check('countdown 8 ... 1 shown (about 8 s)', [8, 7, 6, 5, 4, 3, 2, 1].every(n => seen.has('Get ready… ' + n)) && Date.now() - t0 >= 7000, [...seen].join(' | '));
+      check('pose text still visible during the capture, privacy text hidden', !(await page.locator('#verifyPose').evaluate(e => e.classList.contains('d-none'))) && (await page.locator('#verifyPoseText').innerText()).includes('both open palms') && await page.locator('#verifyPrivacy').evaluate(e => e.classList.contains('d-none')));
+      const seen2 = new Set();
       const tHold = Date.now();
+      while (Date.now() - tHold < 8000 && !(await page.evaluate(() => window.__sealed))) { seen2.add((await status(page)).trim()); await page.waitForTimeout(100); }
+      check('look-straight countdown 3, 2, 1 shown', [3, 2, 1].every(n => seen2.has('Now look straight at the camera ' + n)), [...seen2].join(' | '));
       await page.waitForFunction(() => window.__sealed, null, { timeout: 8000 });
       const capMs = Date.now() - tHold;
       const sealed = await page.evaluate(() => window.__sealed);
@@ -152,7 +192,7 @@ const MSG = {
       check('all frames are JPEGs (FF D8)', sealed.magic.every(Boolean));
       check('frames <= 150 KB', Math.max(...sealed.sizes) <= 150 * 1024, 'max ' + Math.max(...sealed.sizes));
       check('frames <= 640 px wide, < 1.1 MP, < 2048 a side', sealed.dims.every(([w, h]) => w > 0 && h > 0 && w <= 640 && w * h < 1.1e6 && w < 2048 && h < 2048), JSON.stringify(sealed.dims[0]));
-      check('capture incl. the 1 s headshot pause takes <= 4.4 s', capMs <= 4400, capMs + ' ms');
+      check('capture (22 frames at 100 ms) plus the 3 s countdown takes <= 6.4 s', capMs <= 6400 && capMs >= 5000, capMs + ' ms');
       await page.waitForFunction(() => !document.getElementById('verifySuccess').classList.contains('d-none'), null, { timeout: 5000 });
       check('camera track ended BEFORE the frames request', s.trackStateAtFrames && s.trackStateAtFrames.length > 0 && s.trackStateAtFrames.every(x => x === 'ended'), JSON.stringify(s.trackStateAtFrames));
       check('frames request carries the session and 23 sealed frames', s.frameBody && s.frameBody.sessionId === 'a'.repeat(32) && s.frameBody.frames.length === 23);
@@ -180,14 +220,14 @@ const MSG = {
     {
       const pending = (page) => page.evaluate(async () => { const v = await import('/scripts/lib/verify.js'); const x = v.takeHeadshot(); return !!x; });
       // failed check
-      let { ctx, page, s } = await open();
+      let { ctx, page, s } = await open({ fast: true });
       await openModal(page);
       await page.click('#verifyStartBtn');
       await waitStatus(page, MSG.no_hand, 15000);
       check('headshot cleared after a failed check', !(await pending(page)));
       await ctx.close();
       // aborted run: closed right after the headshot was captured, before the answer arrives
-      ({ ctx, page, s } = await open());
+      ({ ctx, page, s } = await open({ fast: true }));
       await page.route('**/api/verify/frames', async r => { await new Promise(x => setTimeout(x, 2500)); r.fulfill({ status: 200, contentType: 'application/json', body: '{"passed":false,"reason":"no_hand"}' }); });
       await openModal(page);
       await page.click('#verifyStartBtn');
@@ -196,7 +236,7 @@ const MSG = {
       check('headshot cleared after an aborted run', !(await pending(page)));
       await ctx.close();
       // resetVerified()
-      ({ ctx, page, s } = await open());
+      ({ ctx, page, s } = await open({ fast: true }));
       s.frames.body = { passed: true, reason: 'passed', challenge: 'both_palms', attestation: 'ATTEST-2' };
       await openModal(page);
       await page.click('#verifyStartBtn');
@@ -229,7 +269,7 @@ const MSG = {
     {
       const SEALED = 'SEALED-TEXT-XYZ123';
       const run = async (label, { putStatus = 200, stubThrows = false, withHeadshot = true }) => {
-        const { ctx, page, s } = await open();
+        const { ctx, page, s } = await open({ fast: true });
         const puts = [];
         await page.route('**/api/verify/headshot', r => { puts.push(r.request().postDataJSON()); r.fulfill({ status: putStatus, contentType: 'application/json', body: '{}' }); });
         s.frames.body = { passed: true, reason: 'passed', challenge: 'both_palms', attestation: 'ATTEST-3' };
@@ -266,7 +306,7 @@ const MSG = {
     }
     // 4. failures by reason, one page: each shows its message, a new Start opens a new session
     {
-      const { ctx, page, s } = await open();
+      const { ctx, page, s } = await open({ fast: true });
       await openModal(page);
       let starts = 0;
       for (const [reason, text] of [['no_hand', MSG.no_hand], ['wrong_pose', MSG.wrong_pose], ['no_face', MSG.no_face], ['no_blink', MSG.no_blink], ['static', MSG.static], ['bad_image', MSG.generic], ['too_few_frames', MSG.generic]]) {
@@ -287,7 +327,7 @@ const MSG = {
       ['FRAMES_REJECTED on frames', 'frames', { status: 400, body: { code: 'FRAMES_REJECTED', error: 'no' } }, MSG.generic, false],
       ['500 on frames', 'frames', { status: 500, body: { error: 'boom' } }, MSG.generic, false],
     ]) {
-      const { ctx, page, s } = await open();
+      const { ctx, page, s } = await open({ fast: !waits });
       s[where] = answer;
       await openModal(page);
       await page.click('#verifyStartBtn');
@@ -302,6 +342,18 @@ const MSG = {
       } else {
         check(`${label}: message and Try again`, (await status(page)).includes(text) && !st.disabled && st.text === MSG.tryAgain, await status(page));
       }
+      await ctx.close();
+    }
+    // 5b. an hourly allowance that is used up: the REAL wait is told (in minutes), not the app's capped 120 seconds
+    {
+      const { ctx, page, s } = await open({ fast: true });
+      s.session = { status: 429, body: { error: 'Too many requests.' }, retryAfter: 3000 };
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, 'Too many tries', 15000).catch(() => {});
+      const text = await status(page), st = await startState(page);
+      check('429 with a 50 minute wait: says about 50 minutes (not 120 seconds), Try again enabled', text.includes('50 minutes') && !text.includes('120') && !st.disabled && st.text === MSG.tryAgain && s.frameRequests === 0, text);
+      check('429 with a long wait: camera stopped', (await page.evaluate(() => window.__tracks.map(t => t.readyState))).every(x => x === 'ended'));
       await ctx.close();
     }
     // 6. key authentication pending
@@ -352,6 +404,210 @@ const MSG = {
       const tracks2 = await page.evaluate(() => window.__tracks.map(t => t.readyState));
       const st = await startState(page);
       check('page hidden during countdown: camera off, reset to idle', tracks2.every(x => x === 'ended') && !st.disabled && st.text === 'Start' && (await status(page)).trim() === '');
+      await ctx.close();
+    }
+    // 9. phone layout: with the camera on, the privacy text is gone and feed, pose and status fit 390x800 without scrolling
+    {
+      const { ctx, page, s } = await open({ fast: true });
+      await page.setViewportSize({ width: 390, height: 800 });
+      await openModal(page);
+      const hidden = (sel) => page.locator(sel).evaluate(e => e.classList.contains('d-none'));
+      check('phone: privacy text shown before the start', !(await hidden('#verifyPrivacy')));
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, 'Get ready');
+      const inView = (sel) => page.locator(sel).evaluate(e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; });
+      check('phone: privacy text hidden while the camera is on', await hidden('#verifyPrivacy'));
+      check('phone: video, pose text and status are all visible without scrolling', await inView('#verifyVideo') && await inView('#verifyPoseText') && await inView('#verifyStatus'));
+      await waitStatus(page, MSG.no_hand, 20000);
+      check('phone: privacy text back after a failed check', !(await hidden('#verifyPrivacy')));
+      await ctx.close();
+    }
+    // 10. mode off / required / later in the registration form (read again every time the form opens)
+    {
+      const { ctx, page, s } = await open({ mode: 'required' });
+      const reqs = [];
+      page.on('request', q => { if (/auth\/register/.test(q.url())) reqs.push(q.url()); });
+      const regState = () => page.evaluate(() => ({ verifyBtnHidden: document.getElementById('regVerifyBtn').classList.contains('d-none'), submitDisabled: document.getElementById('regSubmitBtn').disabled }));
+      const submit = async () => {
+        reqs.length = 0;
+        await page.evaluate(() => { document.getElementById('registerError').classList.add('d-none'); document.getElementById('registerForm').dispatchEvent(new Event('submit', { cancelable: true })); });
+        await page.waitForTimeout(500);
+        return page.evaluate(() => { const e = document.getElementById('registerError'); return { shown: !e.classList.contains('d-none'), text: e.textContent }; });
+      };
+      const REQUIRED_TEXT = 'verify your identity before';
+      for (const [mode, locked] of [['required', true], ['off', false], ['later', false], ['required', true]]) {
+        s.mode = mode;
+        await page.evaluate(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('registerModal')).show());
+        await page.waitForSelector('#registerModal.show');
+        await page.waitForTimeout(700);
+        const st = await regState();
+        check(`mode ${mode}: Verify button ${locked ? 'shown' : 'hidden'}, Create Account ${locked ? 'locked' : 'enabled'}`, st.verifyBtnHidden === !locked && st.submitDisabled === locked, JSON.stringify(st));
+        const r = await submit();
+        if (locked) check(`mode ${mode}: submit without attestation is refused, nothing sent`, r.shown && r.text.includes(REQUIRED_TEXT) && reqs.length === 0, JSON.stringify(r));
+        else check(`mode ${mode}: submit is not refused for a missing attestation`, !r.text.includes(REQUIRED_TEXT), JSON.stringify(r));
+        await page.evaluate(() => bootstrap.Modal.getInstance(document.getElementById('registerModal')).hide());
+        await page.waitForSelector('#registerModal:not(.show)', { state: 'attached' });
+        await page.waitForTimeout(600);   // let the fade-out end: Bootstrap ignores show() during a transition
+      }
+      // the setting cannot be read: fail closed
+      await page.route('**/api/config/client', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+      await page.evaluate(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('registerModal')).show());
+      await page.waitForSelector('#registerModal.show');
+      await page.waitForTimeout(700);
+      const st = await regState();
+      check('config unreadable: treated as required (Verify shown, Create Account locked)', !st.verifyBtnHidden && st.submitDisabled, JSON.stringify(st));
+      await ctx.close();
+    }
+    // 11. verify later, from the own profile page
+    {
+      const SEALED = 'SEALED-PROFILE';
+      const PASS = { passed: true, reason: 'passed', challenge: 'both_palms', attestation: 'ATT-PROFILE' };
+      const profilePage = async (opts) => {
+        const o = await open({ fast: true, ...opts });
+        o.puts = [];
+        await o.page.route('**/api/verify/headshot', r => { o.puts.push(r.request().postDataJSON()); r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }); });
+        await o.page.evaluate(() => fetch('/api/auth/login/finish', { method: 'POST', headers: { 'X-Requested-With': 'bbn' }, body: '{}' }));
+        await o.page.goto(base + (opts.url || '/profile/'));
+        await o.page.waitForSelector(opts.url ? '#pubProfilePage .bbn-pub-name' : '#editNickname', { timeout: 10000 });
+        await o.page.waitForFunction(() => window.bootstrap && document.getElementById('verifyStartBtn'));
+        return o;
+      };
+      const avatar = (page) => page.evaluate(() => ({ btn: !!document.getElementById('verifyAvatarBtn'), badge: !!document.querySelector('#myAvatar [role=img], #pubAvatar [role=img]'), any: !!document.querySelector('#myAvatar') }));
+      const successShown = (page) => page.waitForFunction(() => !document.getElementById('verifySuccess').classList.contains('d-none'), null, { timeout: 20000 });
+
+      // a) locked account: pass -> verifyAccount, no headshot, badge, no register modal
+      let { ctx, page, s, puts } = await profilePage({ mode: 'later' });
+      let a = await avatar(page);
+      check('profile: unverified + mode later -> avatar button, no badge', a.btn && !a.badge, JSON.stringify(a));
+      check('profile: avatar button is a real button with an aria-label and a title', await page.locator('#verifyAvatarBtn').evaluate(e => e.tagName === 'BUTTON' && !!e.getAttribute('aria-label') && !!e.title));
+      s.frames.body = PASS;
+      await page.click('#verifyAvatarBtn');
+      await page.waitForSelector('#verifyModal.show');
+      await page.click('#verifyStartBtn');
+      await successShown(page);
+      await page.waitForTimeout(300);
+      check('profile pass: POST /auth/verification with exactly {attestation}', s.verifyCalls.length === 1 && JSON.stringify(s.verifyCalls[0]) === JSON.stringify({ attestation: 'ATT-PROFILE' }), JSON.stringify(s.verifyCalls));
+      check('profile pass (locked account): no headshot stored', puts.length === 0);
+      a = await avatar(page);
+      check('profile pass: avatar is now the verified badge, no button', !a.btn && a.badge, JSON.stringify(a));
+      check('profile pass: registration state untouched (no attestation held)', await page.evaluate(async () => (await import('/scripts/lib/verify.js')).getAttestation() === ''));
+      await closeModal(page);
+      await page.waitForTimeout(800);
+      check('profile pass: closing does not reopen the register modal', await page.evaluate(() => !document.getElementById('registerModal')?.classList.contains('show')));
+      check('profile: no log mentions the attestation, no CSP violations', !s.logs.some(l => /ATT-PROFILE/.test(l)) && (await page.evaluate(() => window.__csp)).length === 0);
+      await ctx.close();
+
+      // b) unlocked account: headshot is sealed and stored too
+      ({ ctx, page, s, puts } = await profilePage({ mode: 'required' }));
+      await page.evaluate(() => { window.BBNCrypto = { ready: async () => {}, isUnlocked: () => true, sealHeadshot: async () => 'SEALED-PROFILE' }; });
+      s.frames.body = PASS;
+      await page.click('#verifyAvatarBtn');
+      await page.waitForSelector('#verifyModal.show');
+      await page.click('#verifyStartBtn');
+      await successShown(page);
+      check('profile pass (unlocked account): headshot PUT {sealed} and then verifyAccount', puts.length === 1 && puts[0].sealed === SEALED && s.verifyCalls.length === 1, JSON.stringify(puts));
+      await ctx.close();
+
+      // c) 401: error shown, Try again starts a new session and can succeed
+      ({ ctx, page, s, puts } = await profilePage({ mode: 'later' }));
+      s.frames.body = PASS;
+      s.verification = { status: 401, body: { code: 'ATTESTATION_INVALID', error: 'invalid' } };
+      await page.click('#verifyAvatarBtn');
+      await page.waitForSelector('#verifyModal.show');
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, 'could not be saved', 20000);
+      let st = await startState(page);
+      a = await avatar(page);
+      check('profile 401: translated error, Try again enabled, still the button, success not shown', !st.disabled && st.text === MSG.tryAgain && a.btn && !a.badge && await page.locator('#verifySuccess').evaluate(e => e.classList.contains('d-none')));
+      check('profile 401: camera is off', (await page.evaluate(() => window.__tracks.map(t => t.readyState))).every(x => x === 'ended'));
+      s.verification = { status: 200, body: { verified: true } };
+      await page.click('#verifyStartBtn');
+      await successShown(page);
+      a = await avatar(page);
+      check('profile 401 then retry: a new session was used and the badge shows', s.sessions === 2 && s.verifyCalls.length === 2 && !a.btn && a.badge, `sessions ${s.sessions}`);
+      await ctx.close();
+
+      // d) verified account / mode off
+      for (const [label, mode, verified, want] of [['verified + required', 'required', true, { btn: false, badge: true }], ['verified + later', 'later', true, { btn: false, badge: true }], ['unverified + required', 'required', false, { btn: true, badge: false }], ['unverified + off', 'off', false, { btn: false, badge: false }], ['verified + off', 'off', true, { btn: false, badge: false }]]) {
+        const o = await profilePage({ mode, me: { nickname: 'Biff', sex: 'm', age: 30, accountType: 'user', verified } });
+        const got = await avatar(o.page);
+        check(`profile ${label}: button ${want.btn}, badge ${want.badge}`, got.btn === want.btn && got.badge === want.badge, JSON.stringify(got));
+        await o.ctx.close();
+      }
+      // e) another user's profile: badge only when verified, never a button
+      for (const v of [true, false]) {
+        const o = await open({ mode: 'later', fast: true });
+        await o.page.route('**/api/users/*/profile', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ nickname: 'Bob', sex: 'f', age: 28, accountType: 'user', verified: v }) }));
+        // the page guard needs a session cookie, as for the own profile
+        await o.page.evaluate(() => fetch('/api/auth/login/finish', { method: 'POST', headers: { 'X-Requested-With': 'bbn' }, body: '{}' }));
+        await o.page.goto(base + '/profile/view/?uid=65f0000000000000000000a2&name=Bob');
+        await o.page.waitForSelector('#pubProfilePage .bbn-pub-name', { timeout: 10000 });
+        const got = await avatar(o.page);
+        check(`other profile (verified ${v}): badge ${v}, no button`, got.badge === v && !got.btn, JSON.stringify(got));
+        await o.ctx.close();
+      }
+    }
+    // 12. camera choice and the no-picture rule (a phone linked as a webcam that delivers nothing)
+    {
+      const camState = (page) => page.evaluate(() => ({ hidden: document.getElementById('verifyCameraWrap').classList.contains('d-none'), labels: [...document.querySelectorAll('#verifyCameraSelect option')].map(o => o.textContent), value: document.getElementById('verifyCameraSelect').value }));
+      // one camera: no select
+      let { ctx, page, s } = await open({ cams: [{ id: 'a', label: 'Cam A' }] });
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, 'Get ready');
+      check('one camera: the select stays hidden', (await camState(page)).hidden);
+      await ctx.close();
+      // dead default camera: gives up after 6 s, offers the other camera, which restarts the flow
+      ({ ctx, page, s } = await open({ cams: [{ id: 'phone', label: 'Phone Link', dead: true }, { id: 'real', label: '' }] }));
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      const t0 = Date.now();
+      await waitStatus(page, 'did not deliver a picture', 12000);
+      const ms = Date.now() - t0;
+      check('no picture: gives up after about 6 s (not before 5 s, not after 8 s)', ms >= 5000 && ms <= 8000, ms + ' ms');
+      let cs = await camState(page), st = await startState(page);
+      check('no picture: message, select shown with the labels (fallback "Camera 2"), Try again enabled, no session', !cs.hidden && cs.labels.join('|') === 'Phone Link|Camera 2' && !st.disabled && st.text === MSG.tryAgain && s.sessions === 0, JSON.stringify(cs));
+      check('no picture: tracks stopped', (await page.evaluate(() => window.__tracks.map(t => t.readyState))).every(x => x === 'ended'));
+      await page.selectOption('#verifyCameraSelect', 'real');
+      await waitStatus(page, 'Get ready', 12000);
+      const calls = await page.evaluate(() => window.__gumCalls);
+      check('choosing a camera restarts with deviceId exact, audio off, 640x480 ideal', /"deviceId":\{"exact":"real"\}/.test(calls[1]) && /"audio":false/.test(calls[1]) && /"ideal":640/.test(calls[1]) && /"ideal":480/.test(calls[1]), calls[1]);
+      check('chosen camera delivers: a session was requested, pose shown', s.sessions === 1 && !(await page.locator('#verifyPose').evaluate(e => e.classList.contains('d-none'))));
+      await closeModal(page);
+      await openModal(page);
+      cs = await camState(page);
+      check('reopened modal forgot the choice (select hidden and empty), nothing in storage', cs.hidden && cs.labels.length === 0 && (await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].some(k => /phone|real|deviceId|camera/i.test(k + '=' + (localStorage.getItem(k) ?? sessionStorage.getItem(k)))))) === false);
+      await ctx.close();
+    }
+    // 13. getUserMedia of the default camera never resolves (phone linked as webcam): after 8 s the list appears
+    {
+      const camState = (page) => page.evaluate(() => ({ hidden: document.getElementById('verifyCameraWrap').classList.contains('d-none'), labels: [...document.querySelectorAll('#verifyCameraSelect option')].map(o => o.textContent) }));
+      // two devices, the default hangs
+      let { ctx, page, s } = await open({ fast: true, cams: [{ id: 'phone', label: '', hang: true }, { id: 'real', label: '' }] });
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await page.waitForTimeout(500);
+      check('hanging camera: no select and no waiting message before the wait is over', (await camState(page)).hidden && !(await status(page)).includes('Waiting for the camera'));
+      await waitStatus(page, 'Waiting for the camera', 12000);
+      await page.waitForFunction(() => !document.getElementById('verifyCameraWrap').classList.contains('d-none'), null, { timeout: 5000 });
+      const cs = await camState(page);
+      check('hanging camera: after the wait the message and the select (Camera 1 | Camera 2) appear', cs.labels.join('|') === 'Camera 1|Camera 2', JSON.stringify(cs));
+      await page.selectOption('#verifyCameraSelect', 'real');
+      await waitStatus(page, 'Get ready', 12000);
+      // now the abandoned request finally answers: its stream must be stopped at once and never used
+      const late = await page.evaluate(async () => { const tracks = await window.__resolveHung(); await new Promise(r => setTimeout(r, 300)); return tracks.map(t => t.readyState); });
+      check('late stream of the abandoned request is stopped immediately', late.length > 0 && late.every(x => x === 'ended'), JSON.stringify(late));
+      check('the chosen camera is used: capture runs and the frames are sealed (23)', await page.waitForFunction(() => window.__sealed, null, { timeout: 30000 }).then(() => true, () => false) && (await page.evaluate(() => window.__sealed.count)) === 23);
+      await ctx.close();
+      // one device only: keep waiting, message without select; closing aborts
+      ({ ctx, page, s } = await open({ fast: true, cams: [{ id: 'phone', label: 'Phone', hang: true }] }));
+      await openModal(page);
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, 'Waiting for the camera', 12000);
+      check('one hanging device: message without a select', (await camState(page)).hidden);
+      await closeModal(page);
+      const late2 = await page.evaluate(async () => { const tracks = await window.__resolveHung(); await new Promise(r => setTimeout(r, 300)); return tracks.map(t => t.readyState); });
+      check('closing the modal aborts: the late stream is stopped and nothing is requested', late2.every(x => x === 'ended') && s.sessions === 0);
       await ctx.close();
     }
   } catch (e) {

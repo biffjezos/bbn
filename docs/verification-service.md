@@ -34,7 +34,7 @@ A guest proves a live person is present before registration. Footage is never st
 
 Service identity: `bbn_auth::Role::VERIFICATION` (a SERVICE role; `FromGateway` needs the gateway's service token AND
 its assertion made for this service; no database access through the auth layer). Rate limit: `verify_rate_*` admin
-settings (per IP, a check is two requests).
+settings (per IP, a check is two requests; default 60 per hour, raise it while testing).
 
 ### Mode and verification after registration
 Admin setting `verification_mode` (group security, default 1): **0** off (nobody is asked), **1** required to register,

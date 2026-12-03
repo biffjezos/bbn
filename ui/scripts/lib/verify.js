@@ -9,6 +9,7 @@
 
 import { t } from './i18n.js';
 import { Api } from './api.js';
+import { verificationMode } from './app-state.js';
 
 // The verification service chooses the challenge; this only maps its id to the text.
 const CHALLENGES = {
@@ -31,7 +32,11 @@ const FRAME_COUNT = 22;
 const FRAME_INTERVAL_MS = 100;
 const MAX_FRAME_WIDTH = 640;
 const MAX_FRAME_BYTES = 150 * 1024;
-const LOOK_STRAIGHT_MS = 1000;
+// Someone holding a phone needs time: all pauses of the live flow are named here (seconds, one tick per second).
+const CAMERA_WAIT_MS = 8000;        // getUserMedia still pending after this long (a phone linked as a webcam): offer the other cameras
+const NO_PICTURE_MS = 6000;         // a camera that delivers no picture for this long is given up (e.g. a phone linked as a webcam)
+const GET_READY_SECONDS = 8;        // countdown after the pose text appears, before the 22 frames
+const LOOK_STRAIGHT_SECONDS = 3;    // countdown before the headshot frame
 
 // The headshot (the last frame) is kept in memory only until registration has stored it sealed. This module-level
 // variable is the one place it lives; it is zero-filled and dropped whenever it is no longer needed.
@@ -64,6 +69,31 @@ export async function storeHeadshotAfterRegistration() {
   }
 }
 
+// Verify later, from the own profile: the headshot is stored only if the account key is unlocked (it cannot be
+// sealed otherwise; then it is dropped), then the attestation is handed to the server. It throws when the server
+// refuses; the attestation is never logged or stored here.
+export async function completeAccountVerification(proof) {
+  await window.BBNCrypto?.ready?.();   // the lock state is known only once the worker has answered
+  if (window.BBNCrypto?.isUnlocked?.()) await storeHeadshotAfterRegistration();
+  else clearHeadshot();
+  await Api.verifyAccount(proof);
+}
+
+// What the registration form needs, from the admin setting. Fail closed: "required" until the setting is read.
+let regMode = 'required';
+export const verificationRequiredForRegistration = () => regMode === 'required';
+
+function applyRegistrationMode() {
+  const submit = document.getElementById('regSubmitBtn');
+  if (regMode === 'required') {
+    if (submit) submit.disabled = !attestation;
+    return;
+  }
+  document.getElementById('regVerifyBtn')?.classList.add('d-none');
+  document.getElementById('regVerified')?.classList.add('d-none');
+  if (submit) submit.disabled = false;
+}
+
 // Opaque proof from the verification service. Kept in memory only.
 let attestation = '';
 
@@ -93,11 +123,17 @@ export function resetVerified() {
   document.getElementById('regVerified')?.classList.add('d-none');
   const submit = document.getElementById('regSubmitBtn');
   if (submit) submit.disabled = true;
+  applyRegistrationMode();
 }
 
 // ── The camera flow ──────────────────────────────────────
 
+// accountMode: the modal was opened from the own profile (no register hand-over, the pass goes to the account).
+const flow = { accountMode: false, onDone: null, ready: false };
+
 function initCameraFlow(verifyEl) {
+  if (flow.ready) return;
+  flow.ready = true;
   const $ = (id) => document.getElementById(id);
   const startBtn = $('verifyStartBtn');
   const statusEl = $('verifyStatus');
@@ -107,6 +143,10 @@ function initCameraFlow(verifyEl) {
   const video = $('verifyVideo');
   const success = $('verifySuccess');
   const actions = $('verifyActions');
+  const camWrap = $('verifyCameraWrap');
+  const camSelect = $('verifyCameraSelect');
+  const privacy = $('verifyPrivacy');
+  const poseHeading = $('verifyPoseHeading');
   const supported = !!navigator.mediaDevices?.getUserMedia;
 
   const canvas = document.createElement('canvas');   // never attached to the page
@@ -115,6 +155,7 @@ function initCameraFlow(verifyEl) {
   let stream = null;
   let aborter = null;
   let timers = new Set();
+  let chosenId = null;        // the camera picked in the list: in memory for this modal session only
 
   const setStatus = (text, isError = false) => {
     statusEl.textContent = text;
@@ -123,6 +164,12 @@ function initCameraFlow(verifyEl) {
   const setStart = (enabled, label) => {
     startBtn.disabled = !enabled;
     startBtn.textContent = label;
+  };
+  // While the camera is on, the long privacy text and the pose heading are hidden so the feed, the pose and the
+  // status fit a phone screen without scrolling.
+  const setCompact = (on) => {
+    privacy?.classList.toggle('d-none', on);
+    poseHeading?.classList.toggle('d-none', on);
   };
   const later = (fn, ms) => {
     const id = setTimeout(() => { timers.delete(id); fn(); }, ms);
@@ -142,7 +189,7 @@ function initCameraFlow(verifyEl) {
   }
 
   // Back to a clean idle state; also cancels everything still running.
-  function reset() {
+  function reset(keepCamera = false) {
     // Closing the modal after a pass also lands here: registration still needs the headshot then.
     if (state !== 'passed') clearHeadshot();
     runId++;
@@ -151,7 +198,13 @@ function initCameraFlow(verifyEl) {
     aborter?.abort();
     aborter = null;
     stopCamera();
+    if (!keepCamera) {
+      chosenId = null;
+      camSelect?.replaceChildren();
+      camWrap?.classList.add('d-none');
+    }
     state = 'idle';
+    setCompact(false);
     poseBox.classList.add('d-none');
     poseText.textContent = '';
     success.classList.add('d-none');
@@ -169,6 +222,7 @@ function initCameraFlow(verifyEl) {
     clearHeadshot();
     stopCamera();
     state = 'failed';
+    setCompact(false);
     poseBox.classList.add('d-none');
     setStatus(message, true);
     setStart(true, t('verify.retry.button'));
@@ -179,6 +233,7 @@ function initCameraFlow(verifyEl) {
     clearHeadshot();
     stopCamera();
     state = 'failed';
+    setCompact(false);
     poseBox.classList.add('d-none');
     setStart(false, t('verify.retry.button'));
     let left = seconds;
@@ -194,16 +249,34 @@ function initCameraFlow(verifyEl) {
 
   function failFromError(err, myRun) {
     if (myRun !== runId || err?.name === 'AbortError') return;
+    // A 429 whose real wait is longer than the app's cap (an hourly allowance used up): say so in minutes instead of
+    // counting down a capped number that would only lead to the same refusal again.
+    if (err?.status === 429 && err.retryAfterRaw > 120) return fail(t('verify.too_many.error', { minutes: Math.ceil(err.retryAfterRaw / 60) }));
     if ((err?.status === 429 || err?.status === 503) && err.retryAfter) return waitThenRetry(err.retryAfter, myRun);
     if (err?.status === 429 || err?.status === 503 || err?.message === 'KEY_PROOF_UNAVAILABLE' || err?.message === 'BAD_KEY_PROOF') return fail(t('verify.unavailable.error'));
     if (err?.data?.code === 'SESSION_GONE') return fail(t('verify.expired.error'));
     fail(t('verify.failed.error'));
   }
 
+  // Labels are only available after permission was granted, so the list is built after getUserMedia.
+  // The select is shown only when there is a real choice.
+  async function listCameras(activeId) {
+    let cams = [];
+    try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch { /* no list */ }
+    camSelect.replaceChildren(...cams.map((d, i) => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label || t('verify.camera_n.option', { n: i + 1 });
+      return opt;
+    }));
+    if (activeId) camSelect.value = activeId;
+    camWrap.classList.toggle('d-none', cams.length < 2);
+  }
+
   async function openCamera() {
     try {
       return await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+        video: { ...(chosenId ? { deviceId: { exact: chosenId } } : { facingMode: 'user' }), width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       });
     } catch (err) {
@@ -253,12 +326,30 @@ function initCameraFlow(verifyEl) {
     const signal = aborter.signal;
     let frames = null;
     try {
-      stream = await openCamera();
-      if (myRun !== runId) { stopCamera(); return; }
+      // A camera that never answers: after CAMERA_WAIT_MS say so and, if there is a choice, list the cameras.
+      // The pending request is abandoned by a new run; a late stream of it is stopped below, never used.
+      later(async () => {
+        if (myRun !== runId || stream) return;
+        setStatus(t('verify.waiting_camera.status'));
+        await listCameras(null);
+      }, CAMERA_WAIT_MS);
+      const opened = await openCamera();
+      if (myRun !== runId) { opened.getTracks().forEach((track) => track.stop()); return; }
+      stream = opened;
       video.muted = true;
       video.srcObject = stream;
       preview.classList.remove('d-none');
-      await video.play().catch(() => {});
+      setCompact(true);
+      video.play().catch(() => {});   // not awaited: it never settles when no picture arrives
+      await listCameras(stream.getVideoTracks()[0]?.getSettings?.().deviceId);
+      if (myRun !== runId) return;
+
+      // No picture for NO_PICTURE_MS (a phone linked as a webcam that is not connected): give up, offer another camera.
+      for (let waited = 0; !(video.videoWidth > 0); waited += 100) {
+        if (waited >= NO_PICTURE_MS) return fail(t('verify.no_picture.error'));
+        await sleep(100);
+        if (myRun !== runId) return;
+      }
 
       const answer = await Api.verifySession(signal);
       if (myRun !== runId) return;
@@ -270,26 +361,24 @@ function initCameraFlow(verifyEl) {
       poseBox.classList.remove('d-none');
 
       state = 'countdown';
-      for (let n = 3; n >= 1; n--) {
+      for (let n = GET_READY_SECONDS; n >= 1; n--) {
         setStatus(`${t('verify.get_ready.status')} ${n}`);
         await sleep(1000);
         if (myRun !== runId) return;
       }
-      for (let waited = 0; !(video.videoWidth > 0); waited++) {
-        if (waited >= 100) throw new Error('camera not ready'); // 5 s: do not wait for a stuck camera forever
-        await sleep(50);
-        if (myRun !== runId) return;
-      }
-
       state = 'capturing';
       setStatus(t('verify.hold_pose.status'));
       frames = await capture(myRun);
       if (!frames || myRun !== runId) return;
 
       // One more frame, looking straight at the camera: it is verified with the others and kept for the account.
-      setStatus(t('verify.look_straight.status'));
-      await sleep(LOOK_STRAIGHT_MS);
-      if (myRun !== runId) return;
+      // The pose text goes away here: it no longer applies.
+      poseBox.classList.add('d-none');
+      for (let n = LOOK_STRAIGHT_SECONDS; n >= 1; n--) {
+        setStatus(`${t('verify.look_straight.status')} ${n}`);
+        await sleep(1000);
+        if (myRun !== runId) return;
+      }
       const headshot = await grabFrame(0.85, 0.6);
       if (myRun !== runId) return;
       frames.push(headshot);
@@ -310,12 +399,26 @@ function initCameraFlow(verifyEl) {
 
       if (result?.passed === true && result.attestation) {
         stopCamera();
+        if (flow.accountMode) {
+          // Verify later: the proof goes to the account, not to the registration form. A refusal ends in the
+          // normal failed state, so Try again still starts a new session.
+          setStatus(t('verify.checking.status'));
+          try {
+            await completeAccountVerification(result.attestation);
+          } catch (err) {
+            if (myRun !== runId) return;
+            return fail(err?.status === 503 ? t('verify.unavailable.error') : t('verify.account_failed.error'));
+          }
+          if (myRun !== runId) return;
+        }
         state = 'passed';
+        setCompact(false);
         setStatus('');
         poseBox.classList.add('d-none');
         actions.classList.add('d-none');
         success.classList.remove('d-none');
-        setVerified(result.attestation);
+        if (flow.accountMode) flow.onDone?.();
+        else setVerified(result.attestation);
       } else {
         fail((REASONS[result?.reason] || (() => t('verify.failed.error')))());
       }
@@ -333,8 +436,14 @@ function initCameraFlow(verifyEl) {
   startBtn.addEventListener('click', () => {
     if (state === 'idle' || state === 'failed') run();
   });
-  verifyEl.addEventListener('show.bs.modal', reset);
-  verifyEl.addEventListener('hide.bs.modal', reset);
+  camSelect?.addEventListener('change', () => {
+    if (state === 'uploading' || state === 'passed') return;
+    chosenId = camSelect.value;
+    reset(true);   // stops the old tracks, then the new camera starts
+    run();
+  });
+  verifyEl.addEventListener('show.bs.modal', () => reset());
+  verifyEl.addEventListener('hide.bs.modal', () => reset());
   // A hidden page must not keep the camera running.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && ['starting', 'countdown', 'capturing'].includes(state)) reset();
@@ -342,20 +451,35 @@ function initCameraFlow(verifyEl) {
   reset();
 }
 
+// Opens the modal from the own profile page: no hand-over to the registration modal, the pass verifies the account.
+export function openVerifyForAccount(onDone) {
+  const verifyEl = document.getElementById('verifyModal');
+  if (!verifyEl) return;
+  initCameraFlow(verifyEl);
+  flow.accountMode = true;
+  flow.onDone = onDone || null;
+  bootstrap.Modal.getOrCreateInstance(verifyEl).show();
+}
+
 // Bootstrap does not stack modals, so the register modal is hidden while the
 // verify modal is open and shown again afterwards. The form is never reset.
+// The modal also exists on pages without a register modal (the profile page): then only the camera flow is set up.
 export function initVerify() {
   const registerEl = document.getElementById('registerModal');
   const verifyEl = document.getElementById('verifyModal');
   const verifyBtn = document.getElementById('regVerifyBtn');
-  if (!registerEl || !verifyEl || !verifyBtn) return;
+  if (!verifyEl) return;
 
   initCameraFlow(verifyEl);
+  // Whatever opened the modal, the next opening starts from the registration default.
+  verifyEl.addEventListener('hidden.bs.modal', () => { flow.accountMode = false; flow.onDone = null; });
+  if (!registerEl || !verifyBtn) return;
 
   let openVerifyAfterHide = false;
   let reopenRegisterAfterHide = false;
 
   verifyBtn.addEventListener('click', () => {
+    flow.accountMode = false;
     openVerifyAfterHide = true;
     bootstrap.Modal.getOrCreateInstance(registerEl).hide();
   });
@@ -370,8 +494,18 @@ export function initVerify() {
     reopenRegisterAfterHide = false;
     bootstrap.Modal.getOrCreateInstance(registerEl).show();
   });
-  // Without a held attestation the form must start locked every time it opens.
-  registerEl.addEventListener('show.bs.modal', () => {
+  // The admin setting is read every time the form opens, so a change applies on the next open. Until it is
+  // read the form is locked (fail closed); a held attestation is kept like before.
+  registerEl.addEventListener('show.bs.modal', async () => {
+    regMode = 'required';
     if (!attestation) resetVerified();
+    const mode = await verificationMode({ refresh: true });
+    regMode = mode;
+    if (mode === 'required') {
+      document.getElementById('regVerifyBtn')?.classList.toggle('d-none', !!attestation);
+      applyRegistrationMode();
+    } else {
+      applyRegistrationMode();
+    }
   });
 }

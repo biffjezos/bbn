@@ -58,7 +58,11 @@ async function apiFetch(path, options = {}, _retries = 1) {
         const err = new Error(apiErrorMessage(data, `HTTP ${res.status}`));
         err.status = res.status;
         err.data = data;
-        if (res.status === 429) err.retryAfter = retryAfterSeconds(res.headers.get('Retry-After'));
+        if (res.status === 429) {
+            err.retryAfter = retryAfterSeconds(res.headers.get('Retry-After'));      // capped (the app's guest retry waits)
+            const raw = Number(res.headers.get('Retry-After'));
+            err.retryAfterRaw = Number.isFinite(raw) && raw > 0 ? raw : null;       // the real wait, for texts that tell it
+        }
         else if (res.status === 503 && data.retryAfter != null) err.retryAfter = retryAfterSeconds(String(data.retryAfter));
         if (res.status === 403 && data.required) {
             document.dispatchEvent(new CustomEvent('bbn:tier-gate', { detail: data }));
@@ -169,6 +173,8 @@ export const Api = {
     verifyFrames: (sessionId, frames, signal) => apiFetch('/verify/frames', { method: 'POST', body: JSON.stringify({ sessionId, frames }), quiet: true, timeoutMs: 30000, signal }, 0),
     // The one sealed headshot of the account. Only the sealed text travels; quiet, so it is never logged.
     putHeadshot: (sealed) => apiFetch('/verify/headshot', { method: 'PUT', body: JSON.stringify({ sealed }), quiet: true, timeoutMs: 30000 }, 0),
+    // Verify later: the attestation of a passed check makes the account verified. Quiet (it carries a token), no retries.
+    verifyAccount: (attestation) => apiFetch('/auth/verification', { method: 'POST', body: JSON.stringify({ attestation }), quiet: true }, 0),
     getHeadshot: () => apiFetch('/verify/headshot', { quiet: true }, 0),
     deleteHeadshot: () => apiFetch('/verify/headshot', { method: 'DELETE', quiet: true }, 0),
 

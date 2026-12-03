@@ -195,7 +195,7 @@ async fn main() {
         lim_guest:    live_lim(40,  Duration::from_secs(3600)),
         lim_api:      live_lim(120, Duration::from_secs(60)),
         lim_msg:      live_lim(30,  Duration::from_secs(60)),
-        lim_verify:   live_lim(20,  Duration::from_secs(3600)),
+        lim_verify:   live_lim(60,  Duration::from_secs(3600)),
         health_cache:    Arc::new(Mutex::new(None)),
         send_buckets:    Arc::new(Mutex::new(HashMap::new())),
     };
@@ -237,7 +237,7 @@ async fn main() {
                 refresh!(s2.lim_guest,    "guest_rate_max",    "guest_rate_window_secs",    40,  3600);
                 refresh!(s2.lim_api,      "api_rate_max",      "api_rate_window_secs",      120,   60);
                 refresh!(s2.lim_msg,      "msg_ip_rate_max",   "msg_ip_rate_window_secs",   30,    60);
-                refresh!(s2.lim_verify,   "verify_rate_max",   "verify_rate_window_secs",   20,  3600);
+                refresh!(s2.lim_verify,   "verify_rate_max",   "verify_rate_window_secs",   60,  3600);
             }
         });
     }
