@@ -467,7 +467,7 @@ export async function openVerifyForAccount(onDone) {
   // password dialog first and continue once it is unlocked, instead of failing after the camera check.
   await window.BBNCrypto?.ready?.();
   let unlocked = true;
-  try { unlocked = !window.BBNCrypto || requireUnlocked(); } catch { /* the dialog could not open: carry on, the headshot step then refuses */ }
+  try { unlocked = !window.BBNCrypto || requireUnlocked('camera'); } catch { /* the dialog could not open: carry on, the headshot step then refuses */ }
   if (!unlocked) {
     if (!waitingForUnlock) {
       waitingForUnlock = true;

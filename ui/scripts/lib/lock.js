@@ -44,6 +44,16 @@ function getModal() {
   return _modal;
 }
 
+// The same dialog serves two cases: a locked session (the default) and a key that is just not open yet
+// ('camera': the person is signed in and only needs the password to encrypt the camera picture).
+function setLockTexts(kind) {
+  const camera = kind === 'camera';
+  const h = document.getElementById('lockHeading');
+  const p = document.getElementById('lockIntro');
+  if (h) h.textContent = t(camera ? 'lock.camera_heading.text' : 'lock.modal.heading');
+  if (p) p.textContent = t(camera ? 'lock.camera_intro.text' : 'lock.intro.text');
+}
+
 // ── Lock ──────────────────────────────────────────────────
 export function lock() {
   if (window.Auth && !window.Auth.isRegistered()) return;  // Fixed: Check if Auth is defined
@@ -57,6 +67,7 @@ export function lock() {
   if (DEBUG) console.log('[Lock] Keys locked.');
   // Blur focused element before showing modal — prevents aria-hidden warning
   if (document.activeElement) document.activeElement.blur();
+  setLockTexts('session');
   const modal = getModal();
   if (modal) modal.show();
 }
@@ -206,9 +217,10 @@ export function initUnlockButton() {
 }
 
 // ── requireUnlocked() ─────────────────────────────────────
-export function requireUnlocked() {
+export function requireUnlocked(kind = 'session') {
   if (window.BBNCrypto?.isUnlocked()) { _locked = false; return true; }
   _locked = true;
+  setLockTexts(kind);
   const modal = getModal();
   if (modal) modal.show();
   return false;
