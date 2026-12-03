@@ -239,7 +239,9 @@ async fn auth_register_finish(
     // The live human check (mode `required`): no pass, no account. A pass given in any other mode is accepted too.
     // It is consumed (single use) before the account is made, so a pass can never open two accounts.
     let mut verified_challenge: Option<String> = None;
-    let needs_pass = bbn_auth::VerificationMode::registration_needs_pass(body.verification_mode.as_deref());
+    // The first admin (registration with the setup code) needs no camera check: the app is closed then, nobody has a
+    // guest token to start one, and the setup code is the proof. Everybody else follows the mode.
+    let needs_pass = !admin_registration && bbn_auth::VerificationMode::registration_needs_pass(body.verification_mode.as_deref());
     if needs_pass || body.attestation.as_deref().is_some_and(|p| !p.is_empty()) {
         let Some(consumer) = state.attestations.clone() else {
             return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Verification is not available right now.", "code": "NOT_CONFIGURED" }))).into_response();
@@ -585,6 +587,14 @@ mod register_pass_tests {
         let insert = body.find(&["insert_one(", "new_user)"].concat()).expect("the account insert");
         assert!(consume < insert, "the pass must be consumed before the account exists");
         assert!(body.contains(&["new_user.insert(\"verified", "At\""].concat()));
+    }
+
+    /// The first admin (setup code) registers while the app is closed and cannot start a camera check.
+    #[test]
+    fn the_first_admin_needs_no_pass_but_everybody_else_does() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        assert!(body.contains(&["let needs_pass = !admin_", "registration &&"].concat()));
     }
 
     /// `verificationMode` comes in the body and is trusted only because the gateway stamps it: so ONLY the gateway

@@ -9,7 +9,7 @@
 
 import { t } from './i18n.js';
 import { Api } from './api.js';
-import { verificationMode } from './app-state.js';
+import { verificationMode, getAppMode } from './app-state.js';
 
 // The verification service chooses the challenge; this only maps its id to the text.
 const CHALLENGES = {
@@ -83,11 +83,14 @@ export async function completeAccountVerification(proof) {
 
 // What the registration form needs, from the admin setting. Fail closed: "required" until the setting is read.
 let regMode = 'required';
-export const verificationRequiredForRegistration = () => regMode === 'required';
+// The first admin registers with the setup code while the app is closed (mode "setup"): there are no guest tokens
+// then, so the camera check cannot even start; the setup code is the proof. Everybody else follows the mode.
+const checkNeeded = () => regMode === 'required' && getAppMode() !== 'setup';
+export const verificationRequiredForRegistration = () => checkNeeded();
 
 function applyRegistrationMode() {
   const submit = document.getElementById('regSubmitBtn');
-  if (regMode === 'required') {
+  if (checkNeeded()) {
     if (submit) submit.disabled = !attestation;
     return;
   }

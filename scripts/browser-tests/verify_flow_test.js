@@ -19,7 +19,7 @@ const gw = http.createServer((q, r) => {
   q.resume(); q.on('end', () => {
     r.writeHead(200, { 'content-type': 'application/json' });
     const u = q.url.split('?')[0];
-    r.end(JSON.stringify(u === '/api/auth/status' ? { mode: 'open' }
+    r.end(JSON.stringify(u === '/api/auth/status' ? { mode: global.APP_MODE || 'open' }
       : u === '/api/auth/login/finish' ? { token: jwt({ sub: '65f000000000000000000001', role: 'user', tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm' }
       : { ok: true }));
   });
@@ -449,6 +449,19 @@ const MSG = {
         await page.waitForSelector('#registerModal:not(.show)', { state: 'attached' });
         await page.waitForTimeout(600);   // let the fade-out end: Bootstrap ignores show() during a transition
       }
+      // the app is closed and waits for its first admin (mode "setup", no guest tokens): no camera check is asked for
+      global.APP_MODE = 'setup'; s.mode = 'required';
+      await page.evaluate(async () => { await (await import('/scripts/lib/app-state.js')).loadAppState(); });
+      await page.evaluate(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('registerModal')).show());
+      await page.waitForSelector('#registerModal.show');
+      await page.waitForTimeout(700);
+      { const st = await regState();
+        check('app in setup mode (first admin): Verify hidden, Create Account enabled, even with mode required', st.verifyBtnHidden && !st.submitDisabled, JSON.stringify(st)); }
+      await page.evaluate(() => bootstrap.Modal.getInstance(document.getElementById('registerModal')).hide());
+      await page.waitForSelector('#registerModal:not(.show)', { state: 'attached' });
+      await page.waitForTimeout(600);
+      global.APP_MODE = 'open';
+      await page.evaluate(async () => { await (await import('/scripts/lib/app-state.js')).loadAppState(); });
       // the setting cannot be read: fail closed
       await page.route('**/api/config/client', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
       await page.evaluate(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('registerModal')).show());
