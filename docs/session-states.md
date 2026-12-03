@@ -1,6 +1,6 @@
 # Session states: one model for all libraries (design proposal, 2026-12-03)
 
-> **Status:** proposal for the owner's decision. Nothing here is implemented yet. Written, like the code, by AI agents only; no human review.
+> **Status:** DECIDED by the owner (2026-12-03: A server-side lock yes, B password-only unlock, C live Railway project is the test environment). Nothing here is implemented yet; library requests sent to hmmly-auth and hmmly-keys. Written, like the code, by AI agents only; no human review.
 
 ## The three states
 
@@ -59,7 +59,7 @@ A person is in exactly one of three states. The state is **derived from two fact
 ## Decisions taken (owner, 2026-12-03)
 
 - **A. Server-side lock: YES.**
-- **B. Unlock:** password re-authentication on the existing session (option 1). Alternatives named for later: password plus device (passkey), PIN, no unlock; the owner may change this.
+- **B. Unlock: password only**, by re-authentication on the existing session (confirmed by the owner). Alternatives (passkey, PIN, no unlock) are not planned.
 - **C. Test environment:** the current Railway project IS the testing environment. The database may be wiped at any time, no backward compatibility is needed (no migrations, no legacy paths), and test accounts may be created and deleted on it.
 
 ## Decisions for the owner (history of the question)
