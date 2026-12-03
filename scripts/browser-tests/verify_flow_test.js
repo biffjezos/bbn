@@ -532,6 +532,9 @@ const MSG = {
         const o = await profilePage({ mode, me: { nickname: 'Biff', sex: 'm', age: 30, accountType: 'user', verified } });
         const got = await avatar(o.page);
         check(`profile ${label}: button ${want.btn}, badge ${want.badge}`, got.btn === want.btn && got.badge === want.badge, JSON.stringify(got));
+        // a session restored by the cookie in a fresh tab (nothing in sessionStorage): the menu must still know who is signed in
+        const nick = (await o.page.locator('#menuNickname').innerText()).trim();
+        check(`profile ${label}: the menu shows the nickname of a restored session, not a dash`, nick === 'Biff', JSON.stringify(nick));
         await o.ctx.close();
       }
       // e) another user's profile: badge only when verified, never a button

@@ -79,10 +79,21 @@ function clearInactivityTimer() {
   }
 }
 
+// The kept unlocked key must not outlive the inactivity limit even when this page's timers do not run (a frozen or
+// closed tab): tell the crypto worker how long it may be kept, at most every 15 seconds while the person is active.
+let _lastKeepAt = 0;
+function keepKey(ms, force) {
+  const now = Date.now();
+  if (!force && now - _lastKeepAt < 15000) return;
+  _lastKeepAt = now;
+  window.BBNCrypto?.keepUnlocked?.(ms);
+}
+
 function resetInactivityTimer() {
   if (window.Auth && window.Auth.isRegistered()) {  // Fixed: Ensure Auth is available
     clearInactivityTimer();
     _inactivityTimer = setTimeout(lock, INACTIVITY_LOCK_MS);
+    keepKey(INACTIVITY_LOCK_MS);
   }
 }
 
@@ -96,6 +107,7 @@ function resetInactivityTimer() {
 // ── Visibility ────────────────────────────────────────────
 document.addEventListener('visibilitychange', function () {
   if (document.hidden) {
+    keepKey(HIDE_LOCK_MS, true);   // a hidden tab may be frozen: the kept key then expires by itself after the hidden limit
     _hiddenTimer = setTimeout(function () {
       if (document.hidden) {
         if (DEBUG) console.log('[Lock] Tab hidden too long — locking.');
@@ -107,7 +119,7 @@ document.addEventListener('visibilitychange', function () {
       clearTimeout(_hiddenTimer);
       _hiddenTimer = null;
     }
-    if (!_locked) resetInactivityTimer();
+    if (!_locked) { keepKey(INACTIVITY_LOCK_MS, true); resetInactivityTimer(); }
   }
 });
 
