@@ -66,6 +66,8 @@ pub struct UserForLogin {
     pub account_type:  String,
     #[serde(rename = "tokenVersion")]
     pub token_version: Option<i32>,
+    #[serde(rename = "verifiedAt")]
+    pub verified_at:   Option<mongodb::bson::DateTime>,
 }
 
 const GUEST_TTL_MS: u64 = 15 * 60 * 1000;
@@ -424,6 +426,11 @@ async fn auth_login_finish(
         Err(r) => return r,
     }
 
+    // An api-user must have passed the live human check; the same rule is applied on every request (verify.rs).
+    if bbn_auth::roles::needs_verification(&role) && user.verified_at.is_none() {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account must be verified first.", "code": "VERIFICATION_REQUIRED" }))).into_response();
+    }
+
     if let Some(ref guest_id) = body.guest_id {
         if !guest_id.is_empty() {
             let c_locs = state.db.collection::<mongodb::bson::Document>("locations");
@@ -615,6 +622,19 @@ mod register_pass_tests {
         let set = m.lines().position(|l| l.trim() == "true").unwrap();
         let set_at: usize = m.lines().take(set).map(|l| l.len() + 1).sum();
         assert!(arm < matched && matched < set_at, "true only after the setup code matched, inside the SetupOpen arm");
+    }
+
+    /// An api-user gets no token without the live human check: the rule comes before the token is made.
+    #[test]
+    fn an_unverified_api_user_gets_no_token() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let start = body.find("async fn auth_login_finish(").expect("login finish");
+        let handler = &body[start..];
+        let rule = handler.find(&["roles::needs_", "verification(&role)"].concat()).expect("the rule");
+        let refuse = handler.find(&["VERIFICATION_", "REQUIRED"].concat()).expect("the refusal");
+        let token = handler.find("issue_user_token(").expect("the token");
+        assert!(rule < refuse && refuse < token, "refuse before a token exists");
     }
 
     /// `verificationMode` comes in the body and is trusted only because the gateway stamps it: so ONLY the gateway

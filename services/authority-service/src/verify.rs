@@ -51,6 +51,16 @@ pub struct Radii {
     pub message_m: Option<u32>,
 }
 
+/// Has this account passed the live human check (`users.verifiedAt`)? A missing or unreadable id counts as not.
+async fn is_verified(state: &AppState, sub: &str) -> Result<bool, mongodb::error::Error> {
+    let Ok(oid) = mongodb::bson::oid::ObjectId::parse_str(sub) else { return Ok(false) };
+    let found = state.db.collection::<mongodb::bson::Document>("users")
+        .find_one(mongodb::bson::doc! { "_id": oid, "verifiedAt": { "$exists": true } })
+        .projection(mongodb::bson::doc! { "_id": 1 })
+        .await?;
+    Ok(found.is_some())
+}
+
 pub async fn authority_verify(
     svc: ServiceToken,
     State(state): State<AppState>,
@@ -90,6 +100,16 @@ pub async fn authority_verify(
         Ok(()) => {}
         Err(bbn_auth::AuthError::TokenRevoked) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
         Err(e) => { eprintln!("[authority/verify] db: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+    }
+
+    // ── 2a. an api-user must be verified (live human check); checked on every request, so a token outlives neither
+    // a removed verification nor a role that was changed to api-user later ────────────────────────────────────────
+    if bbn_auth::roles::needs_verification(&claims.role) {
+        match is_verified(&state, &claims.sub).await {
+            Ok(true) => {}
+            Ok(false) => return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account must be verified first.", "code": "VERIFICATION_REQUIRED" }))).into_response(),
+            Err(e) => { eprintln!("[authority/verify] verified: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        }
     }
 
     let tier = claims.tier.as_deref().unwrap_or("guest").to_string();
@@ -150,5 +170,21 @@ mod locked_tests {
         let features = body.find("load_features(").expect("features");
         assert!(locked < version && locked < features);
         assert!(body.contains(&["session_", "status(&claims)"].concat()));
+    }
+}
+
+#[cfg(test)]
+mod api_user_verified_tests {
+    /// Owner decision (2026-12-03): an api-user must be verified, on every request, before anything is resolved for it.
+    #[test]
+    fn the_api_user_must_be_verified_before_the_tier_and_features_are_resolved() {
+        let src = include_str!("verify.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let check = body.find(&["roles::needs_", "verification(&claims.role)"].concat()).expect("the verification rule must be applied");
+        let refused = body.find(&["VERIFICATION_", "REQUIRED"].concat()).expect("and refuse");
+        let tiers = body.find("load_tiers(&state").expect("tiers");
+        let features = body.find("load_features(&state").expect("features");
+        assert!(check < refused && refused < tiers && refused < features);
+        assert!(body.contains("\"verifiedAt\": { \"$exists\": true }"));
     }
 }

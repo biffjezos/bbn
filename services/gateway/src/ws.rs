@@ -1,6 +1,6 @@
 // ── WebSocket handlers ────────────────────────────────────────────────────────
 
-use std::{sync::{Arc, Mutex}, time::Duration};
+use std::{sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
 
 use axum::{
     extract::{ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade}, State},
@@ -10,7 +10,7 @@ use axum::{
 use common::geo::haversine_distance;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, task::AbortHandle};
 
 use crate::{
     proxy::get_svc_token,
@@ -21,6 +21,8 @@ use crate::{
 const WS_MAX_BYTES:    usize    = 4096;
 const WS_AUTH_TIMEOUT: Duration = Duration::from_millis(3_000);
 const LOC_MIN_SEND_M:  f64      = 5.0;
+/// How often an open socket asks the authority whether its token is still good (logout, lock, revocation).
+const WS_RECHECK:      Duration = Duration::from_secs(10);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -37,6 +39,35 @@ fn origin_ok(headers: &HeaderMap, allowed: &[String]) -> bool {
         .and_then(|v| v.to_str().ok())
         .map(|o| allowed.iter().any(|a| a == o))
         .unwrap_or(false)
+}
+
+/// A socket checks its token only when it connects, but a session can end while it is open (logout, revocation) or be
+/// locked (the page asks for the password). This watcher asks again every WS_RECHECK; when the session is gone or
+/// locked it sends a close frame, stops the polling tasks and sets `ended`, which makes the reader loop refuse
+/// everything from then on. A transient failure to reach the authority cuts nobody off.
+fn spawn_session_watch(
+    state: AppState,
+    token: String,
+    tx: mpsc::UnboundedSender<Message>,
+    stop: Vec<AbortHandle>,
+    ended: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(WS_RECHECK);
+        interval.tick().await; // the first tick is immediate: the socket was just checked
+        loop {
+            interval.tick().await;
+            let close = match crate::guards::token_check(&state, &token).await {
+                crate::guards::TokenCheck::Valid | crate::guards::TokenCheck::Unavailable => continue,
+                crate::guards::TokenCheck::Locked  => ws_close(4003, "Session locked"),
+                crate::guards::TokenCheck::Invalid => ws_close(4001, "Session ended"),
+            };
+            ended.store(true, Ordering::SeqCst);
+            for h in &stop { h.abort(); }
+            tx.send(close).ok();
+            return;
+        }
+    })
 }
 
 // ── WebSocket — Location ──────────────────────────────────────────────────────
@@ -131,7 +162,11 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
         }
     });
 
+    let ended = Arc::new(AtomicBool::new(false));
+    let watch_task = spawn_session_watch(state.clone(), token.clone(), tx.clone(), vec![nearby_task.abort_handle()], ended.clone());
+
     while let Some(Ok(msg)) = ws_rx.next().await {
+        if ended.load(Ordering::SeqCst) { break; }
         let raw = match &msg {
             Message::Text(s) if s.len() <= WS_MAX_BYTES => s.clone(),
             Message::Close(_) => break,
@@ -167,6 +202,9 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
     }
 
     nearby_task.abort();
+    watch_task.abort();
+    // a close frame the watcher just queued must still go out
+    if ended.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(200)).await; }
     sender_task.abort();
     println!("[WS:loc] - disconnected");
     if let Some(svc) = get_svc_token(&state).await {
@@ -257,7 +295,11 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
         }
     });
 
+    let ended = Arc::new(AtomicBool::new(false));
+    let watch_task = spawn_session_watch(state.clone(), token.clone(), tx.clone(), vec![list_task.abort_handle(), thread_task.abort_handle()], ended.clone());
+
     while let Some(Ok(msg)) = ws_rx.next().await {
+        if ended.load(Ordering::SeqCst) { break; }
         let raw = match &msg {
             Message::Text(s) if s.len() <= WS_MAX_BYTES => s.clone(),
             Message::Close(_) => break,
@@ -332,6 +374,8 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
 
     list_task.abort();
     thread_task.abort();
+    watch_task.abort();
+    if ended.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(200)).await; }
     sender_task.abort();
     println!("[WS:msg] - {user_id}");
 }
@@ -362,4 +406,24 @@ async fn push_thread(state: &AppState, token: &str, uid: &str, tx: &mpsc::Unboun
     if hash == *last_hash { return }
     *last_hash = hash;
     tx.send(ws_text(json!({ "type": "thread", "userId": uid, "messages": data["messages"] }))).ok();
+}
+
+#[cfg(test)]
+mod open_socket_tests {
+    /// An open socket must notice a logout, a revocation and a lock: both sockets start the watcher, hand it the
+    /// polling tasks to stop, and the reader loop refuses everything once it has ended.
+    #[test]
+    fn both_sockets_watch_their_session_while_open() {
+        let src = include_str!("ws.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        assert_eq!(body.matches("spawn_session_watch(state.clone()").count(), 2, "location and messages socket");
+        assert_eq!(body.matches("if ended.load(Ordering::SeqCst) { break; }").count(), 2, "reader loops stop once ended");
+        let w = body.find("fn spawn_session_watch(").expect("watcher");
+        let watcher = &body[w..w + body[w..].find("\n}\n").unwrap()];
+        assert!(watcher.contains("crate::guards::token_check("));
+        assert!(watcher.contains(&["ws_close(4003, \"Session ", "locked\")"].concat()));
+        assert!(watcher.contains(&["ws_close(4001, \"Session ", "ended\")"].concat()));
+        assert!(watcher.contains("h.abort()"), "the polling tasks are stopped");
+        assert!(watcher.contains(&["TokenCheck::Valid | crate::guards::TokenCheck::", "Unavailable => continue"].concat()), "a transient failure cuts nobody off");
+    }
 }

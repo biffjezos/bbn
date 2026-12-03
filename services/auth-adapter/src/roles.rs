@@ -46,6 +46,13 @@ pub fn is_individual(role: &str) -> bool {
     matches!(role, USER | ADMIN | API_USER)
 }
 
+/// Must the account have passed the live human check (`users.verifiedAt`) to use the app with this role? Only the
+/// api-user role (owner decision 2026-12-03): the script API is what the check is meant to protect. Everybody else
+/// is verified at registration (mode `required`), but nothing is demanded of them afterwards.
+pub fn needs_verification(role: &str) -> bool {
+    role == API_USER
+}
+
 /// May a request that carries its token as an `Authorization` header (a script) go on? Only for the api-user role.
 pub fn may_use_script_api(role: &str) -> bool {
     role == API_USER
@@ -54,6 +61,14 @@ pub fn may_use_script_api(role: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_api_user_role_must_be_verified() {
+        assert!(needs_verification(API_USER));
+        for r in [USER, ADMIN, VENUE_MANAGER, GUEST, "", "API-USER", "api_user"] {
+            assert!(!needs_verification(r), "{r}");
+        }
+    }
 
     #[test]
     fn what_each_role_is() {

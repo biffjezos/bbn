@@ -41,13 +41,41 @@ pub struct VerifyResponse {
 
 // ── authority_guard ───────────────────────────────────────────────────────────
 
-/// Is this token acceptable right now (signature, expiry, account version, revocation, and whether the app is open
-/// for it)? Used when a WebSocket connects: the socket's own decode only checks the signature.
-pub async fn token_is_valid(state: &AppState, token: &str) -> bool {
+/// What the authority says about a token right now.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TokenCheck {
+    Valid,
+    /// 403: the session is locked (the page asks for the password).
+    Locked,
+    /// 401 and the like: expired, revoked, app closed.
+    Invalid,
+    /// The authority could not be asked (transport error, 5xx): nobody is cut off for that.
+    Unavailable,
+}
+
+pub fn token_check_of(status: StatusCode) -> TokenCheck {
+    match status.as_u16() {
+        403 => TokenCheck::Locked,
+        401 => TokenCheck::Invalid,
+        _   => TokenCheck::Unavailable,
+    }
+}
+
+/// Is this token acceptable right now (signature, expiry, account version, revocation, lock, and whether the app is
+/// open for it)? Used when a WebSocket connects and again while it stays open: the socket's own decode only checks
+/// the signature.
+pub async fn token_check(state: &AppState, token: &str) -> TokenCheck {
     let mut h = HeaderMap::new();
-    let Ok(v) = format!("Bearer {token}").parse() else { return false };
+    let Ok(v) = format!("Bearer {token}").parse() else { return TokenCheck::Invalid };
     h.insert(axum::http::header::AUTHORIZATION, v);
-    authority_guard(state, &h, None).await.is_ok()
+    match authority_guard(state, &h, None).await {
+        Ok(_)  => TokenCheck::Valid,
+        Err(r) => token_check_of(r.status()),
+    }
+}
+
+pub async fn token_is_valid(state: &AppState, token: &str) -> bool {
+    token_check(state, token).await == TokenCheck::Valid
 }
 
 /// Call authority-service to verify the Bearer token and optionally enforce a
@@ -106,5 +134,21 @@ pub fn role_guard(identity: &VerifyResponse, required: &str) -> Option<axum::res
         Some((StatusCode::FORBIDDEN, Json(json!({ "error": msg, "code": code }))).into_response())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod token_check_tests {
+    use super::*;
+
+    /// 403 is the lock (the page asks for the password), 401 ends the session, anything else is "cannot tell":
+    /// an unreachable authority must never cut a socket off.
+    #[test]
+    fn what_the_authority_status_means_for_an_open_socket() {
+        assert_eq!(token_check_of(StatusCode::FORBIDDEN), TokenCheck::Locked);
+        assert_eq!(token_check_of(StatusCode::UNAUTHORIZED), TokenCheck::Invalid);
+        for s in [StatusCode::BAD_GATEWAY, StatusCode::SERVICE_UNAVAILABLE, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::TOO_MANY_REQUESTS, StatusCode::NOT_FOUND] {
+            assert_eq!(token_check_of(s), TokenCheck::Unavailable, "{s}");
+        }
     }
 }
