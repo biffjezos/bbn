@@ -34,6 +34,8 @@ mod callee;
 mod config;
 pub mod roles;
 mod limiter;
+mod verification_mode;
+pub use verification_mode::VerificationMode;
 mod opaque;
 pub use config::{AuthConfig, KeyVars, Role, TokenDecoder};
 pub use limiter::{IpLimiter, STORE_FAILURE_WAIT_SECS};

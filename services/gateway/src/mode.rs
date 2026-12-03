@@ -13,12 +13,9 @@ use serde_json::Value;
 /// What is assumed until the verification service has answered.
 pub const DEFAULT: &str = "required";
 
-const WORDS: [&str; 3] = ["off", "required", "later"];
-
 /// `{ "mode": "<word>" }` -> the word, only if it is one of the three exactly.
 pub fn accept(answer: &Value) -> Option<&'static str> {
-    let w = answer.get("mode")?.as_str()?;
-    WORDS.iter().copied().find(|k| *k == w)
+    bbn_auth::VerificationMode::from_word(answer.get("mode")?.as_str()?).map(|m| m.name())
 }
 
 /// Add `verificationMode` to the public config the page reads.

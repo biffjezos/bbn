@@ -208,16 +208,13 @@ struct RegisterFinishBody {
     verification_mode:   Option<String>,
 }
 
-/// Does this registration need a pass from the live human check? Only the two words below switch it off.
-fn pass_required(mode: Option<&str>) -> bool {
-    !matches!(mode, Some("off") | Some("later"))
-}
-
 async fn auth_register_finish(
-    _: ServiceToken,
+    svc: ServiceToken,
     State(state): State<AppState>,
     Json(body): Json<RegisterFinishBody>,
 ) -> impl IntoResponse {
+    // `verificationMode` in the body is trusted only because ONLY the gateway may call this (it stamps the value).
+    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
@@ -242,7 +239,7 @@ async fn auth_register_finish(
     // The live human check (mode `required`): no pass, no account. A pass given in any other mode is accepted too.
     // It is consumed (single use) before the account is made, so a pass can never open two accounts.
     let mut verified_challenge: Option<String> = None;
-    let needs_pass = pass_required(body.verification_mode.as_deref());
+    let needs_pass = bbn_auth::VerificationMode::registration_needs_pass(body.verification_mode.as_deref());
     if needs_pass || body.attestation.as_deref().is_some_and(|p| !p.is_empty()) {
         let Some(consumer) = state.attestations.clone() else {
             return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Verification is not available right now.", "code": "NOT_CONFIGURED" }))).into_response();
@@ -491,18 +488,6 @@ pub fn router() -> Router<AppState> {
 
 #[cfg(test)]
 mod register_pass_tests {
-    use super::pass_required;
-
-    #[test]
-    fn only_off_and_later_skip_the_pass() {
-        assert!(!pass_required(Some("off")));
-        assert!(!pass_required(Some("later")));
-        // missing, unknown, wrong case or padded values never switch the check off by accident
-        for m in [None, Some("required"), Some(""), Some("OFF"), Some("Later"), Some("off "), Some("none"), Some("false")] {
-            assert!(pass_required(m), "{m:?} must require the pass");
-        }
-    }
-
     /// The pass is consumed BEFORE the account is made, and the account gets verifiedAt only from a consumed pass.
     #[test]
     fn the_pass_is_consumed_before_the_account_is_inserted() {
@@ -512,5 +497,18 @@ mod register_pass_tests {
         let insert = body.find(&["insert_one(", "new_user)"].concat()).expect("the account insert");
         assert!(consume < insert, "the pass must be consumed before the account exists");
         assert!(body.contains(&["new_user.insert(\"verified", "At\""].concat()));
+    }
+
+    /// `verificationMode` comes in the body and is trusted only because the gateway stamps it: so ONLY the gateway
+    /// may call register/finish, and the caller check comes before the body is used.
+    #[test]
+    fn only_the_gateway_may_call_register_finish() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let start = body.find("async fn auth_register_finish(").expect("handler");
+        let handler = &body[start..];
+        let caller = handler.find(&["require_caller(&[", "\"gateway\"])"].concat()).expect("caller check");
+        let first_use = handler.find(&["body.", "email_hash"].concat()).expect("first use of the body");
+        assert!(caller < first_use, "the caller check must come before the body is used");
     }
 }
