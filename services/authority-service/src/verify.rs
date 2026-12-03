@@ -107,7 +107,7 @@ pub async fn authority_verify(
     if bbn_auth::roles::needs_verification(&claims.role) {
         match is_verified(&state, &claims.sub).await {
             Ok(true) => {}
-            Ok(false) => return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account must be verified first.", "code": "VERIFICATION_REQUIRED" }))).into_response(),
+            Ok(false) => return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account is not verified.", "code": "ACCOUNT_NOT_VERIFIED" }))).into_response(),
             Err(e) => { eprintln!("[authority/verify] verified: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
         }
     }
@@ -181,7 +181,7 @@ mod api_user_verified_tests {
         let src = include_str!("verify.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
         let check = body.find(&["roles::needs_", "verification(&claims.role)"].concat()).expect("the verification rule must be applied");
-        let refused = body.find(&["VERIFICATION_", "REQUIRED"].concat()).expect("and refuse");
+        let refused = body.find(&["ACCOUNT_NOT_", "VERIFIED"].concat()).expect("and refuse");
         let tiers = body.find("load_tiers(&state").expect("tiers");
         let features = body.find("load_features(&state").expect("features");
         assert!(check < refused && refused < tiers && refused < features);

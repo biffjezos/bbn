@@ -1159,6 +1159,22 @@ struct RoleBody {
     role: Option<String>,
 }
 
+/// An account may only be given a role that needs verification (api-user) when it has passed the live human check
+/// earlier (`users.verifiedAt`, set only from a consumed pass): a bot cannot be face-checked at login, so the account
+/// that holds the role must already be verified. Returns the refusal, or None when the role may be given.
+async fn refuse_unverified_for_role(state: &AppState, oid: mongodb::bson::oid::ObjectId, role: &str) -> Option<axum::response::Response> {
+    if !bbn_auth::roles::needs_verification(role) { return None; }
+    match state.db.collection::<Document>("users")
+        .find_one(doc! { "_id": oid, "verifiedAt": { "$exists": true } })
+        .projection(doc! { "_id": 1 })
+        .await
+    {
+        Ok(Some(_)) => None,
+        Ok(None) => Some((StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can be an api-user.", "code": "ACCOUNT_NOT_VERIFIED" }))).into_response()),
+        Err(e) => { eprintln!("[admin/role] verified lookup: {e}"); Some((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()) }
+    }
+}
+
 async fn admin_patch_role(
     _svc: ServiceToken,
     AuthToken(claims): AuthToken,
@@ -1183,6 +1199,8 @@ async fn admin_patch_role(
         Some(r) if bbn_auth::roles::is_assignable(r) => body.role.unwrap(),
         _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
     };
+
+    if let Some(refusal) = refuse_unverified_for_role(&state, oid, &role).await { return refusal; }
 
     let result = match state.db.collection::<TvDoc>("users")
         .find_one_and_update(
@@ -1274,7 +1292,10 @@ async fn admin_patch_user(
     }
     if let Some(ref role) = body.role {
         match role.as_str() {
-            r if bbn_auth::roles::is_assignable(r) => { set_doc.insert("role", role.as_str()); }
+            r if bbn_auth::roles::is_assignable(r) => {
+                if let Some(refusal) = refuse_unverified_for_role(&state, oid, r).await { return refusal; }
+                set_doc.insert("role", role.as_str());
+            }
             _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
         }
     }
@@ -1967,5 +1988,29 @@ mod search_self_online_tests {
         assert!(body.contains(&["uid == ", "caller"].concat()));
         assert_eq!(prod.matches(&["= is_online", "(&u.account_type"].concat()).count(), 2, "both lists use the helper");
         assert!(!prod.contains(&["online_set.contains(uid", ".as_str())"].concat()), "no second copy of the rule");
+    }
+}
+
+#[cfg(test)]
+mod role_needs_verified_account_tests {
+    /// Owner decision (2026-12-03): the account that holds the api-user role must already be verified; the admin cannot
+    /// give it to an unverified account. Both ways to set a role go through the same check, before the write.
+    #[test]
+    fn both_role_paths_refuse_an_unverified_account_before_the_write() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let helper = prod.find("async fn refuse_unverified_for_role(").expect("helper");
+        let hbody = &prod[helper..helper + prod[helper..].find("\n}\n").unwrap()];
+        assert!(hbody.contains(&["roles::needs_", "verification(role)"].concat()));
+        assert!(hbody.contains("\"verifiedAt\": { \"$exists\": true }"));
+        assert!(hbody.contains(&["ACCOUNT_NOT_", "VERIFIED"].concat()));
+        assert_eq!(prod.matches("refuse_unverified_for_role(&state").count(), 2, "both role paths");
+        for (name, write) in [("async fn admin_patch_role(", "find_one_and_update("), ("async fn admin_patch_user(", "find_one_and_update(")] {
+            let s = prod.find(name).expect(name);
+            let h = &prod[s..];
+            let check = h.find("refuse_unverified_for_role(&state").expect("check");
+            let w = h.find(write).expect("write");
+            assert!(check < w, "{name}: the check comes before the write");
+        }
     }
 }

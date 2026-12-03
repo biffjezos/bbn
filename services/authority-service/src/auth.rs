@@ -428,7 +428,7 @@ async fn auth_login_finish(
 
     // An api-user must have passed the live human check; the same rule is applied on every request (verify.rs).
     if bbn_auth::roles::needs_verification(&role) && user.verified_at.is_none() {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account must be verified first.", "code": "VERIFICATION_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account is not verified.", "code": "ACCOUNT_NOT_VERIFIED" }))).into_response();
     }
 
     if let Some(ref guest_id) = body.guest_id {
@@ -632,7 +632,7 @@ mod register_pass_tests {
         let start = body.find("async fn auth_login_finish(").expect("login finish");
         let handler = &body[start..];
         let rule = handler.find(&["roles::needs_", "verification(&role)"].concat()).expect("the rule");
-        let refuse = handler.find(&["VERIFICATION_", "REQUIRED"].concat()).expect("the refusal");
+        let refuse = handler.find(&["ACCOUNT_NOT_", "VERIFIED"].concat()).expect("the refusal");
         let token = handler.find("issue_user_token(").expect("the token");
         assert!(rule < refuse && refuse < token, "refuse before a token exists");
     }
