@@ -163,10 +163,26 @@ pub struct SessionStates {
     db: Database,
 }
 
-/// The document stored for a session: `_id` = token id, `state` = `revoked` | `locked`, `expiresAt` = when the token
-/// expires on its own.
-pub(crate) fn state_doc(jti: &str, state: &str, exp: u64) -> mongodb::bson::Document {
-    let at = mongodb::bson::DateTime::from_millis(i64::try_from(exp).unwrap_or(i64::MAX / 1000).saturating_mul(1000));
+/// The longest a user token may live, whatever the admin setting says (the lifetime is clamped to it when a token is
+/// issued). It bounds how long a session's state must be remembered.
+pub const MAX_USER_TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// When a state written at `now` may be forgotten: after the LONGEST token that can exist for that session id has
+/// expired. A re-authentication keeps the id but gives a fresh lifetime, so the presenting token's own expiry is NOT
+/// a bound: tokens of one session issued before `now` all expire by `now + MAX_USER_TOKEN_TTL_SECS`, and none can be
+/// issued after (a revoked or locked session cannot re-authenticate into a longer life; unlocking deletes the state).
+pub(crate) fn state_expiry(now: u64) -> u64 {
+    now.saturating_add(MAX_USER_TOKEN_TTL_SECS)
+}
+
+/// The document stored for a session: `_id` = token id, `state` = `revoked` | `locked`, `expiresAt` = when the state
+/// may be forgotten (see [`state_expiry`]).
+pub(crate) fn state_doc(jti: &str, state: &str, expires_at: u64) -> mongodb::bson::Document {
+    let at = mongodb::bson::DateTime::from_millis(i64::try_from(expires_at).unwrap_or(i64::MAX / 1000).saturating_mul(1000));
     doc! { "_id": jti, "state": state, "expiresAt": at }
 }
 
@@ -186,11 +202,11 @@ impl SessionStates {
     }
 
     /// Revoke one session for good (logout). Wins over a lock.
-    pub async fn revoke(&self, jti: &str, exp: u64) -> Result<(), AuthError> {
+    pub async fn revoke(&self, jti: &str) -> Result<(), AuthError> {
         use mongodb::options::ReplaceOptions;
         self.db
             .collection::<mongodb::bson::Document>(Self::COLLECTION)
-            .replace_one(doc! { "_id": jti }, state_doc(jti, "revoked", exp))
+            .replace_one(doc! { "_id": jti }, state_doc(jti, "revoked", state_expiry(now_secs())))
             .with_options(ReplaceOptions::builder().upsert(true).build())
             .await
             .map(|_| ())
@@ -199,9 +215,9 @@ impl SessionStates {
 
     /// Lock one session: from now on it is refused until the password is proven again. A revoked session stays revoked
     /// (the duplicate-key answer of the upsert means exactly that, and is not an error).
-    pub async fn lock(&self, jti: &str, exp: u64) -> Result<(), AuthError> {
+    pub async fn lock(&self, jti: &str) -> Result<(), AuthError> {
         use mongodb::options::UpdateOptions;
-        let mut set = state_doc(jti, "locked", exp);
+        let mut set = state_doc(jti, "locked", state_expiry(now_secs()));
         set.remove("_id");
         let result = self
             .db
@@ -410,7 +426,7 @@ impl AuthContext {
     /// Sign a user token. The lifetime is the admin-configured one.
     pub fn issue_user_token(&self, p: UserTokenParams<'_>) -> Result<String, AuthError> {
         let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string() };
-        let mut claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs), ext);
+        let mut claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs.min(MAX_USER_TOKEN_TTL_SECS)), ext);
         // A registered account's token has an id, so one token can be revoked (logout) without signing out everywhere.
         claims.jti = Some(hmmly_auth_core::new_jti()?);
         // Issued right after a password proof (login or registration): record when.
@@ -431,7 +447,7 @@ impl AuthContext {
             auth_time: None,
             ext,
         };
-        self.sign(&claims.reauthenticated(Duration::from_secs(ttl_secs)))
+        self.sign(&claims.reauthenticated(Duration::from_secs(ttl_secs.min(MAX_USER_TOKEN_TTL_SECS))))
     }
 
     /// Sign a guest token (15 minutes, no token version, NO token id: a guest has nothing to revoke, and a token with

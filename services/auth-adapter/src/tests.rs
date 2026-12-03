@@ -265,7 +265,7 @@ async fn the_revocation_check_fails_closed_for_registered_tokens() {
 }
 
 #[test]
-fn a_session_state_expires_with_the_token() {
+fn a_session_state_document_carries_its_expiry() {
     let d = state_doc("abc", "locked", 1_800_000_000);
     assert_eq!(d.get_str("_id").unwrap(), "abc");
     assert_eq!(d.get_str("state").unwrap(), "locked");
@@ -356,4 +356,33 @@ async fn a_session_with_a_token_id_is_looked_up_and_a_guest_is_not() {
     assert_eq!(ctx.session_status(&c).await.unwrap(), SessionStatus::Active);
     c.jti = Some("a".repeat(32));
     assert!(ctx.session_status(&c).await.is_err(), "a database that cannot answer is an error, never Active");
+}
+
+// ── a session's state must outlive every token of that session ───────────────
+
+/// A re-authentication keeps the token id and gives a fresh lifetime. A revoke or lock arriving with an OLDER token
+/// must still be remembered until the NEWEST possible token of that session has expired, or the session comes back.
+#[test]
+fn a_state_outlives_every_token_of_the_session_even_after_a_reauthentication() {
+    let keys_ctx_now = now_secs();
+    let ext = || BbnExt { tier: None, account_type: "user".into() };
+    // T1: issued long ago (short life); T2: the same session, re-authenticated just now with the longest allowed life
+    let t1 = Claims { jti: Some("j".repeat(32)), iat: keys_ctx_now - 3 * 86_400, exp: keys_ctx_now - 2 * 86_400, ..Claims::new("a", "user", Some(0), Duration::from_secs(60), ext()) };
+    let t2 = t1.reauthenticated(Duration::from_secs(MAX_USER_TOKEN_TTL_SECS));
+    assert_eq!(t2.jti, t1.jti, "same session");
+    let expiry = state_expiry(now_secs());
+    assert!(expiry >= t2.exp, "the state must not be forgotten before T2 expires ({expiry} < {})", t2.exp);
+    assert!(expiry > t1.exp, "nor before T1");
+    // the stored document uses exactly that
+    let d = state_doc("j", "revoked", expiry);
+    assert_eq!(d.get_datetime("expiresAt").unwrap().timestamp_millis() / 1000, i64::try_from(expiry).unwrap());
+}
+
+#[test]
+fn no_token_can_outlive_the_bound_a_state_is_kept_for() {
+    // an admin setting far above the cap is clamped when the token is issued
+    let src = include_str!("lib.rs");
+    let body = src.split("#[cfg(test)]").next().unwrap();
+    assert_eq!(body.matches(&["ttl_secs.min(MAX_USER_TOKEN_", "TTL_SECS)"].concat()).count(), 2, "both issuing paths clamp the lifetime");
+    assert!(state_expiry(0) == MAX_USER_TOKEN_TTL_SECS && state_expiry(u64::MAX) == u64::MAX);
 }

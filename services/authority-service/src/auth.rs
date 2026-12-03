@@ -453,7 +453,7 @@ async fn auth_login_finish(
 pub async fn auth_logout(svc: ServiceToken, AuthTokenAllowLocked(claims): AuthTokenAllowLocked, State(state): State<AppState>) -> impl IntoResponse {
     if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
     if let (Some(jti), true) = (&claims.jti, bbn_auth::roles::is_registered(&claims.role)) {
-        if let Err(e) = state.auth.sessions().revoke(jti, claims.exp).await {
+        if let Err(e) = state.auth.sessions().revoke(jti).await {
             eprintln!("[authority/logout] revoke: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
         }
@@ -497,7 +497,7 @@ async fn auth_lock(
     let Some(jti) = &claims.jti else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "This session cannot be locked.", "code": "NOT_LOCKABLE" }))).into_response();
     };
-    match state.auth.sessions().lock(jti, claims.exp).await {
+    match state.auth.sessions().lock(jti).await {
         Ok(()) => Json(json!({ "locked": true })).into_response(),
         Err(e) => { eprintln!("[authority/lock] {e}"); internal_error() }
     }
