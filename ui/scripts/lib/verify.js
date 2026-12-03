@@ -466,7 +466,9 @@ export async function openVerifyForAccount(onDone) {
   // The headshot is sealed with a key only the unlocked account has. After a login the key is still locked: open the
   // password dialog first and continue once it is unlocked, instead of failing after the camera check.
   await window.BBNCrypto?.ready?.();
-  if (window.BBNCrypto && !requireUnlocked()) {
+  let unlocked = true;
+  try { unlocked = !window.BBNCrypto || requireUnlocked(); } catch { /* the dialog could not open: carry on, the headshot step then refuses */ }
+  if (!unlocked) {
     if (!waitingForUnlock) {
       waitingForUnlock = true;
       window.addEventListener('bbn:unlocked', () => { waitingForUnlock = false; openVerifyForAccount(onDone); }, { once: true });

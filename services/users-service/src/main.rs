@@ -440,6 +440,12 @@ struct SearchQuery {
     account_type: Option<String>,
 }
 
+/// Is this account online? Venues have a fixed location and are always reachable; the caller is online by definition
+/// (the request proves it), whether or not it shares a location; everybody else needs a recent shared location.
+fn is_online(account_type: &str, uid: &str, caller: &str, online_set: &std::collections::HashSet<&str>) -> bool {
+    account_type == "venue" || uid == caller || online_set.contains(uid)
+}
+
 async fn search_users(
     _svc: ServiceToken,
     RequireRegistered(claims): RequireRegistered,
@@ -509,11 +515,7 @@ async fn search_users(
 
     let mut results: Vec<_> = users.iter().map(|u| {
         let uid = u.id.to_hex();
-        // Venues have a fixed location and are always reachable — never offline.
-        // The caller is online by definition (the request proves it), whether or not it shares a location.
-        let is_online = u.account_type == "venue"
-            || uid == claims.sub
-            || online_set.contains(uid.as_str());
+        let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
         json!({
             "userId":      uid,
             "nickname":    u.nickname.as_deref(),
@@ -861,9 +863,7 @@ async fn admin_get_users(
 
     let result: Vec<_> = users.iter().map(|u| {
         let uid = u.id.to_hex();
-        // Venues have a fixed location and are always reachable — never offline.
-        let is_online = u.account_type == "venue"
-            || online_set.contains(uid.as_str());
+        let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
         json!({
             "userId":       uid,
             "nickname":     u.nickname.as_deref(),
@@ -1961,8 +1961,11 @@ mod search_self_online_tests {
     fn the_search_shows_the_caller_as_online() {
         let src = include_str!("main.rs");
         let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
-        let start = prod.find("let mut results: Vec<_>").expect("search results");
-        let end = start + prod[start..].find("\"online\":").expect("online field");
-        assert!(prod[start..end].contains(&["uid == claims", ".sub"].concat()));
+        // one helper for every list, used by both handlers, and it knows the caller
+        let h = prod.find("fn is_online(").expect("helper");
+        let body = &prod[h..h + prod[h..].find("\n}\n").unwrap()];
+        assert!(body.contains(&["uid == ", "caller"].concat()));
+        assert_eq!(prod.matches(&["= is_online", "(&u.account_type"].concat()).count(), 2, "both lists use the helper");
+        assert!(!prod.contains(&["online_set.contains(uid", ".as_str())"].concat()), "no second copy of the rule");
     }
 }
