@@ -51,16 +51,6 @@ pub struct Radii {
     pub message_m: Option<u32>,
 }
 
-/// Has this account passed the live human check (`users.verifiedAt`)? A missing or unreadable id counts as not.
-async fn is_verified(state: &AppState, sub: &str) -> Result<bool, mongodb::error::Error> {
-    let Ok(oid) = mongodb::bson::oid::ObjectId::parse_str(sub) else { return Ok(false) };
-    let found = state.db.collection::<mongodb::bson::Document>("users")
-        .find_one(mongodb::bson::doc! { "_id": oid, "verifiedAt": { "$exists": true } })
-        .projection(mongodb::bson::doc! { "_id": 1 })
-        .await?;
-    Ok(found.is_some())
-}
-
 pub async fn authority_verify(
     svc: ServiceToken,
     State(state): State<AppState>,
@@ -105,9 +95,14 @@ pub async fn authority_verify(
     // ── 2a. an api-user must be verified (live human check); checked on every request, so a token outlives neither
     // a removed verification nor a role that was changed to api-user later ────────────────────────────────────────
     if bbn_auth::roles::needs_verification(&claims.role) {
-        match is_verified(&state, &claims.sub).await {
+        // an unparsable sub counts as not verified
+        let verified = match mongodb::bson::oid::ObjectId::parse_str(&claims.sub) {
+            Ok(oid) => bbn_auth::verified::is_verified(&state.db, oid).await,
+            Err(_)  => Ok(false),
+        };
+        match verified {
             Ok(true) => {}
-            Ok(false) => return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account is not verified.", "code": "ACCOUNT_NOT_VERIFIED" }))).into_response(),
+            Ok(false) => return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account is not verified.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response(),
             Err(e) => { eprintln!("[authority/verify] verified: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
         }
     }
@@ -181,10 +176,11 @@ mod api_user_verified_tests {
         let src = include_str!("verify.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
         let check = body.find(&["roles::needs_", "verification(&claims.role)"].concat()).expect("the verification rule must be applied");
-        let refused = body.find(&["ACCOUNT_NOT_", "VERIFIED"].concat()).expect("and refuse");
+        let refused = body.find("verified::ACCOUNT_NOT_VERIFIED").expect("and refuse");
         let tiers = body.find("load_tiers(&state").expect("tiers");
         let features = body.find("load_features(&state").expect("features");
         assert!(check < refused && refused < tiers && refused < features);
-        assert!(body.contains("\"verifiedAt\": { \"$exists\": true }"));
+        assert!(body.contains("bbn_auth::verified::is_verified("));
+        assert!(!body.contains(&["\"verified", "At\""].concat()), "the rule lives in bbn_auth::verified only");
     }
 }

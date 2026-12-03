@@ -1164,13 +1164,9 @@ struct RoleBody {
 /// that holds the role must already be verified. Returns the refusal, or None when the role may be given.
 async fn refuse_unverified_for_role(state: &AppState, oid: mongodb::bson::oid::ObjectId, role: &str) -> Option<axum::response::Response> {
     if !bbn_auth::roles::needs_verification(role) { return None; }
-    match state.db.collection::<Document>("users")
-        .find_one(doc! { "_id": oid, "verifiedAt": { "$exists": true } })
-        .projection(doc! { "_id": 1 })
-        .await
-    {
-        Ok(Some(_)) => None,
-        Ok(None) => Some((StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can be an api-user.", "code": "ACCOUNT_NOT_VERIFIED" }))).into_response()),
+    match bbn_auth::verified::is_verified(&state.db, oid).await {
+        Ok(true) => None,
+        Ok(false) => Some((StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can be an api-user.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response()),
         Err(e) => { eprintln!("[admin/role] verified lookup: {e}"); Some((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()) }
     }
 }
@@ -2002,8 +1998,11 @@ mod role_needs_verified_account_tests {
         let helper = prod.find("async fn refuse_unverified_for_role(").expect("helper");
         let hbody = &prod[helper..helper + prod[helper..].find("\n}\n").unwrap()];
         assert!(hbody.contains(&["roles::needs_", "verification(role)"].concat()));
-        assert!(hbody.contains("\"verifiedAt\": { \"$exists\": true }"));
-        assert!(hbody.contains(&["ACCOUNT_NOT_", "VERIFIED"].concat()));
+        assert!(hbody.contains("bbn_auth::verified::is_verified("));
+        assert!(hbody.contains("verified::ACCOUNT_NOT_VERIFIED"));
+        // the rule and the code live in bbn_auth::verified only (the users service reads the date only to strip it)
+        assert!(!prod.contains(&["\"verified", "At\": { \"$exists"].concat()), "no second copy of the filter");
+        assert!(!prod.contains(&["\"ACCOUNT_NOT_", "VERIFIED\""].concat()), "no second spelling of the code");
         assert_eq!(prod.matches("refuse_unverified_for_role(&state").count(), 2, "both role paths");
         for (name, write) in [("async fn admin_patch_role(", "find_one_and_update("), ("async fn admin_patch_user(", "find_one_and_update(")] {
             let s = prod.find(name).expect(name);
