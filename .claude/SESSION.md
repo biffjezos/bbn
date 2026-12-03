@@ -44,3 +44,4 @@
 - Mutation-check every guard test (copy before restore, never `git checkout` a file with real changes). If a push is rejected after a merge: merge the remote tip, no force-push.
 
 - NEXT SESSION: requests for re-auth/lock mark (hmmly-auth) and unlock/wipe (hmmly-keys) were sent 2026-12-03; wait for tags, build the e2e harness against the live test env, then the `session-state` module, authority `/auth/reauth/*` + `/auth/lock`, remove the kept-key patch.
+- hmmly-keys v0.5.0 released 2026-12-03 (commit 901357d, wasm sha256 962414a4...daa7): stateless unwrap_private_key(blob,password,exportKey,account); wrap/unwrap now ZERO their secret inputs (pass .slice() copies); lock pattern = importKey pkcs8 non-extractable + fill(0). Not vendored yet. hmmly-auth re-auth/lock-mark tag still awaited. Gate session session_012jdduDWB1b9aPiFfoZmQoM: send it the diff before every push.
