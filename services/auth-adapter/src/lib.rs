@@ -34,6 +34,7 @@ mod attest;
 mod callee;
 mod config;
 pub mod roles;
+pub mod verified;
 mod limiter;
 mod verification_mode;
 pub use verification_mode::VerificationMode;

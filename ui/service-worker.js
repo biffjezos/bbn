@@ -3,7 +3,7 @@
 // Full cache + fetch handling with offline fallbacks
 // ============================================================
 
-const CACHE_NAME = 'app-v21';
+const CACHE_NAME = 'app-v22';
 const ASSETS = [
     '/',
     '/donate/',
@@ -23,6 +23,7 @@ const ASSETS = [
     //'/scripts/lib/favourites.js',
     '/scripts/lib/geo.js',
     '/scripts/lib/lock.js',
+    '/scripts/lib/session-state.js',
     '/scripts/lib/map.js',
     '/scripts/lib/opaque-client.js',
     '/scripts/lib/password-normalize.js',
