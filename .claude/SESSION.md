@@ -30,6 +30,7 @@
 7. **Library follow-ups:** hmmly-auth will add optional revocation AFTER this merge (owner agreed); once it ships, send it the measured per-request cost of the revocation lookup. hmmly-keys works ONLY on its own repo and will not review bbn code (owner rule); its priority is security.
 
 ## Owner decisions (do not re-litigate)
+- First-admin camera exception KEPT (2026-12-03): waived only while the app is closed with no admin (SetupOpen) and the setup code matched; guard test pins it.
 - Non-unique nicknames are intentional. Fix code issues, not usage/design choices.
 - A contact's key never changes: pin + hard block, no "accept"; fingerprint panel optional (`KEY_FINGERPRINT`, default on). No recovery, no `OPAQUE_SERVER_SETUP` backup. All crypto text must say: reviewed by AI agents only.
 - No legacy code or old keys anywhere (2026-12-02). Safari reload needing sign-in accepted. IP location fallback is an admin setting, default on.

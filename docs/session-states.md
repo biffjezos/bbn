@@ -76,3 +76,12 @@ A person is in exactly one of three states. The state is **derived from two fact
 - **Gateway / server**: `/api/auth/lock`, `/api/auth/reauth/start|finish` (the finish answer's token goes into the cookie like a login).
 - **Page**: `lock()` also locks on the server; unlock = `Api.reauth(password)` (OPAQUE login without the email) then the worker opens the key with the fresh login secret; a 403 `SESSION_LOCKED` opens the password dialog (`bbn:session-locked`). Test: `scripts/browser-tests/lock_flow_test.js`.
 - **Known limits**: an already open WebSocket is not closed by a server-side lock (the page closes it when it locks; new connections are refused). Services behind the gateway see a lock only when the gateway authenticates again (assertions live up to 30 s). Nothing locks the server session when a tab is closed or frozen (the kept key still expires by itself, and message content is ciphertext only). The full end-to-end matrix against the live test environment can only run after the owner merges and Railway deploys; until then the browser tests use stubs. A single `session-state` page module (rule 1) is NOT built yet: `lock.js` still owns the page side.
+
+## First-admin camera exception (owner, 2026-12-03)
+
+The live-human camera check is waived in exactly one case: the app is closed with no admin (gate state SetupOpen) and
+the correct `ADMIN_SETUP_CODE` was given. A closed app issues no guest tokens, so nobody could start a check, and the
+setup code is the proof. Every other registration follows the verification mode. A guard test in
+`authority-service/src/auth.rs` pins that the exemption flag is set in that one place only.
+
+Tokens issued before the 30-day lifetime clamp are not covered by it (test environment only).

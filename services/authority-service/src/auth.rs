@@ -597,6 +597,26 @@ mod register_pass_tests {
         assert!(body.contains(&["let needs_pass = !admin_", "registration &&"].concat()));
     }
 
+    /// Owner decision (2026-12-03): the camera check is waived ONLY for the first admin, i.e. while the app is closed
+    /// with no admin (SetupOpen) AND the setup code was given correctly. So the exemption flag may be set `true` in
+    /// exactly one place, in the SetupOpen arm, after the setup code was checked.
+    #[test]
+    fn the_exemption_is_only_for_setup_open_after_the_code_matched() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let start = body.find(&["let admin_", "registration = match"].concat()).expect("flag");
+        let end = start + body[start..].find("    };\n").expect("end of the match");
+        let m = &body[start..end];
+        let trues = m.lines().filter(|l| l.trim() == "true").count();
+        assert_eq!(trues, 1, "the flag may be set true in one place only");
+        assert!(!m.contains(&["=> ", "true"].concat()), "no other arm may exempt");
+        let arm = m.find(&["allows_admin_", "registration() =>"].concat()).expect("SetupOpen arm");
+        let matched = m.find(&["code.", "matches("].concat()).expect("code check");
+        let set = m.lines().position(|l| l.trim() == "true").unwrap();
+        let set_at: usize = m.lines().take(set).map(|l| l.len() + 1).sum();
+        assert!(arm < matched && matched < set_at, "true only after the setup code matched, inside the SetupOpen arm");
+    }
+
     /// `verificationMode` comes in the body and is trusted only because the gateway stamps it: so ONLY the gateway
     /// may call register/finish, and the caller check comes before the body is used.
     #[test]
