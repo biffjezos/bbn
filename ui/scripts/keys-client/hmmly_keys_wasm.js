@@ -286,11 +286,14 @@ export function seal_to_key(recipient_public, plaintext, context) {
 }
 
 /**
- * Unwrap a blob. Throws `BAD_BLOB`, `PARAMS_BELOW_MINIMUM` or `PARAMS_ABOVE_MAXIMUM` (before any key derivation),
+ * Unwrap a blob. This is also the unlock call: it needs no earlier call and keeps no state. `password` and
+ * `export_key` are overwritten with zeros before the call returns, also on error (the copy inside the WASM memory
+ * and the caller's `Uint8Array`). The returned PKCS#8 bytes are the caller's to import and wipe; one freed copy
+ * stays in the WASM memory until it is overwritten. Throws `BAD_BLOB`, `PARAMS_BELOW_MINIMUM` or `PARAMS_ABOVE_MAXIMUM` (before any key derivation),
  * the input errors above, or `DECRYPT_FAILED` for a wrong password, export key or account or an altered blob.
  * @param {string} blob
- * @param {Uint8Array | number[]} password
- * @param {Uint8Array | number[]} export_key
+ * @param {Uint8Array} password
+ * @param {Uint8Array} export_key
  * @param {string} account
  * @returns {Uint8Array}
  */
@@ -312,7 +315,7 @@ export function unwrap_private_key(blob, password, export_key, account) {
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.unwrap_private_key(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+    const ret = wasm.unwrap_private_key(ptr0, len0, ptr1, len1, password, ptr2, len2, export_key, ptr3, len3);
     if (ret[3]) {
         throw takeFromExternrefTable0(ret[2]);
     }
@@ -324,10 +327,12 @@ export function unwrap_private_key(blob, password, export_key, account) {
 /**
  * Wrap a private key (PKCS#8 bytes) with the password (UTF-8 bytes) and the 64-byte OPAQUE export key, bound to
  * `account`. Salt and nonce are generated inside from the OS RNG. Returns the blob string (`hw1:` + base64).
+ * `private_key`, `password` and `export_key` are overwritten with zeros before the call returns, also on error
+ * (both the copy inside the WASM memory and the caller's `Uint8Array`); pass copies to keep them.
  * Throws `EMPTY_ACCOUNT`, `EMPTY_PASSWORD`, `EMPTY_KEY`, `KEY_TOO_LARGE`, `BAD_EXPORT_KEY` or `RNG_FAILED`.
- * @param {Uint8Array | number[]} private_key
- * @param {Uint8Array | number[]} password
- * @param {Uint8Array | number[]} export_key
+ * @param {Uint8Array} private_key
+ * @param {Uint8Array} password
+ * @param {Uint8Array} export_key
  * @param {string} account
  * @returns {string}
  */
@@ -352,7 +357,7 @@ export function wrap_private_key(private_key, password, export_key, account) {
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.wrap_private_key(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+        const ret = wasm.wrap_private_key(ptr0, len0, private_key, ptr1, len1, password, ptr2, len2, export_key, ptr3, len3);
         var ptr5 = ret[0];
         var len5 = ret[1];
         if (ret[3]) {
@@ -369,6 +374,9 @@ export function wrap_private_key(private_key, password, export_key, account) {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg___wbindgen_copy_to_typed_array_680b191e71920dc1: function(arg0, arg1, arg2) {
+            new Uint8Array(arg2.buffer, arg2.byteOffset, arg2.byteLength).set(getArrayU8FromWasm0(arg0, arg1));
+        },
         __wbg___wbindgen_is_function_741ff2bb612836f5: function(arg0) {
             const ret = typeof(arg0) === 'function';
             return ret;

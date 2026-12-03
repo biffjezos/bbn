@@ -84,8 +84,9 @@ function codeOf(e) { return typeof e === 'string' ? e : (e && e.message) || ''; 
 // Opens an hw1 blob. Returns { pkcs8 } or { reason }. DECRYPT_FAILED means "wrong password / export key / account".
 async function openV1(blob, password, exportKey, account) {
   await keysReady;
+  // v0.5.0 zeroes its secret inputs: hand it a copy of the export key (see wrapV1).
   try {
-    return { pkcs8: new Uint8Array(unwrap_private_key(blob, enc.encode(passwordNew(password)), exportKey, account)) };
+    return { pkcs8: new Uint8Array(unwrap_private_key(blob, enc.encode(passwordNew(password)), exportKey.slice(), account)) };
   } catch (e) {
     return { reason: codeOf(e) === 'DECRYPT_FAILED' ? 'wrong_password' : 'bad_blob' };
   }
@@ -93,7 +94,8 @@ async function openV1(blob, password, exportKey, account) {
 
 async function wrapV1(pkcs8, password, exportKey, account) {
   await keysReady;
-  return wrap_private_key(pkcs8, enc.encode(passwordNew(password)), exportKey, account);
+  // hmmly-keys v0.5.0 overwrites its secret inputs with zeros: pass copies, the caller keeps its own.
+  return wrap_private_key(pkcs8.slice(), enc.encode(passwordNew(password)), exportKey.slice(), account);
 }
 
 async function exportPublicKey(key) {

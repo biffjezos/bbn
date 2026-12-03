@@ -57,17 +57,22 @@ export function open_sealed(recipient_private: Uint8Array | number[], sealed: Ui
 export function seal_to_key(recipient_public: Uint8Array | number[], plaintext: Uint8Array | number[], context: Uint8Array | number[]): Uint8Array;
 
 /**
- * Unwrap a blob. Throws `BAD_BLOB`, `PARAMS_BELOW_MINIMUM` or `PARAMS_ABOVE_MAXIMUM` (before any key derivation),
+ * Unwrap a blob. This is also the unlock call: it needs no earlier call and keeps no state. `password` and
+ * `export_key` are overwritten with zeros before the call returns, also on error (the copy inside the WASM memory
+ * and the caller's `Uint8Array`). The returned PKCS#8 bytes are the caller's to import and wipe; one freed copy
+ * stays in the WASM memory until it is overwritten. Throws `BAD_BLOB`, `PARAMS_BELOW_MINIMUM` or `PARAMS_ABOVE_MAXIMUM` (before any key derivation),
  * the input errors above, or `DECRYPT_FAILED` for a wrong password, export key or account or an altered blob.
  */
-export function unwrap_private_key(blob: string, password: Uint8Array | number[], export_key: Uint8Array | number[], account: string): Uint8Array;
+export function unwrap_private_key(blob: string, password: Uint8Array, export_key: Uint8Array, account: string): Uint8Array;
 
 /**
  * Wrap a private key (PKCS#8 bytes) with the password (UTF-8 bytes) and the 64-byte OPAQUE export key, bound to
  * `account`. Salt and nonce are generated inside from the OS RNG. Returns the blob string (`hw1:` + base64).
+ * `private_key`, `password` and `export_key` are overwritten with zeros before the call returns, also on error
+ * (both the copy inside the WASM memory and the caller's `Uint8Array`); pass copies to keep them.
  * Throws `EMPTY_ACCOUNT`, `EMPTY_PASSWORD`, `EMPTY_KEY`, `KEY_TOO_LARGE`, `BAD_EXPORT_KEY` or `RNG_FAILED`.
  */
-export function wrap_private_key(private_key: Uint8Array | number[], password: Uint8Array | number[], export_key: Uint8Array | number[], account: string): string;
+export function wrap_private_key(private_key: Uint8Array, password: Uint8Array, export_key: Uint8Array, account: string): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -82,8 +87,8 @@ export interface InitOutput {
     readonly observe_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly open_sealed: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly seal_to_key: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
-    readonly unwrap_private_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
-    readonly wrap_private_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly unwrap_private_key: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: any, i: number, j: number) => [number, number, number, number];
+    readonly wrap_private_key: (a: number, b: number, c: any, d: number, e: number, f: any, g: number, h: number, i: any, j: number, k: number) => [number, number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
