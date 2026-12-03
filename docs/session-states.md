@@ -56,7 +56,13 @@ A person is in exactly one of three states. The state is **derived from two fact
 3. Implementation behind the tests; the 2-hour/idle patch is replaced by the model above.
 4. The full transition matrix passes before any merge.
 
-## Decisions for the owner
+## Decisions taken (owner, 2026-12-03)
+
+- **A. Server-side lock: YES.**
+- **B. Unlock:** password re-authentication on the existing session (option 1). Alternatives named for later: password plus device (passkey), PIN, no unlock; the owner may change this.
+- **C. Test environment:** the current Railway project IS the testing environment. The database may be wiped at any time, no backward compatibility is needed (no migrations, no legacy paths), and test accounts may be created and deleted on it.
+
+## Decisions for the owner (history of the question)
 
 - **A. Server-side lock (rule 5):** yes (recommended) or client-only lock.
 - **B. Unlock by password re-authentication on the existing session (rule 4):** yes (recommended). It replaces "sign in again" and needs the library work above.
