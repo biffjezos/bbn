@@ -109,6 +109,58 @@ async function deriveSharedKey(theirPublicKeyB64) {
   );
 }
 
+// ── Surviving a page change ──────────────────────────────────
+// A browser ends a (shared) worker as soon as its page goes away, and this app is made of pages: without this the
+// unlocked key (and the sign-in secret) would be gone at EVERY page change and a person who just signed in would be
+// asked to sign in again on the next page, forever. So the UNLOCKED key is kept in IndexedDB as the non-extractable
+// CryptoKey it already is (nobody can read its bytes), with the public key and the account id, for at most
+// KEEP_UNLOCKED_MS. It is deleted on lock, on logout and when it has expired. The export key, the password and the
+// headshot key are NEVER stored: after a lock the person signs in again, as before.
+const KEEP_UNLOCKED_MS = 2 * 60 * 60 * 1000;
+const IDB_NAME = 'bbn-crypto', IDB_STORE = 'session', IDB_ID = 'unlocked';
+
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(IDB_NAME, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(IDB_STORE);
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function idbDo(mode, fn) {
+  const db = await idbOpen();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, mode);
+      const req = fn(tx.objectStore(IDB_STORE));
+      tx.oncomplete = () => resolve(req?.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+
+async function rememberUnlocked(publicKeyB64) {
+  try {
+    if (!_privateKey || !_account || !publicKeyB64) return;
+    await idbDo('readwrite', (s) => s.put({ account: _account, privateKey: _privateKey, publicKeyB64, expiresAt: Date.now() + KEEP_UNLOCKED_MS }, IDB_ID));
+  } catch { /* the person then signs in again after a page change: never fatal */ }
+}
+async function forgetUnlocked() {
+  try { await idbDo('readwrite', (s) => s.delete(IDB_ID)); } catch { /* nothing to forget */ }
+}
+async function restoreUnlocked() {
+  try {
+    const rec = await idbDo('readonly', (s) => s.get(IDB_ID));
+    if (!rec) return;
+    if (!(rec.expiresAt > Date.now()) || !rec.privateKey || !rec.publicKeyB64 || !rec.account) { await forgetUnlocked(); return; }
+    _publicKey  = await crypto.subtle.importKey('raw', b642buf(rec.publicKeyB64), ECDH_PARAMS, true, []);
+    _privateKey = rec.privateKey;
+    _account    = rec.account;
+  } catch { _privateKey = null; _publicKey = null; /* nothing restored: locked */ }
+}
+// Every command waits for this, so a page that starts asks the restored worker, never a half-started one.
+const restored = restoreUnlocked();
+
 function wipeSealKeys() {
   if (_sealPrivate) wipe(_sealPrivate);
   _sealPrivate = null;
@@ -138,6 +190,7 @@ function headshotContext() {
 }
 
 function wipeSession() {
+  forgetUnlocked();
   wipeSealKeys();
   if (_exportKey) wipe(_exportKey);
   _exportKey = null;
@@ -157,8 +210,9 @@ const CMD = {
     return {};
   },
 
-  endSession() {
+  async endSession() {
     wipeSession();
+    await forgetUnlocked();
     return {};
   },
 
@@ -180,7 +234,9 @@ const CMD = {
       deriveSealKeys(pkcs8);
     } finally { wipe(pkcs8); }
     _publicKey = keypair.publicKey;
-    return { publicKeyB64: await exportPublicKey(_publicKey), encBlob };
+    const publicKeyB64 = await exportPublicKey(_publicKey);
+    await rememberUnlocked(publicKeyB64);
+    return { publicKeyB64, encBlob };
   },
 
   // Result: { ok:true, newBlob? } or { ok:false, reason: 'wrong_password' | 'needs_login' | 'bad_blob' }.
@@ -207,6 +263,7 @@ const CMD = {
       _privateKey = await crypto.subtle.importKey('pkcs8', pkcs8, ECDH_PARAMS, false, ['deriveKey']);
       _publicKey  = await crypto.subtle.importKey('raw', b642buf(publicKeyB64), ECDH_PARAMS, true, []);
       deriveSealKeys(pkcs8);
+      await rememberUnlocked(publicKeyB64);
       return { ok: true, newBlob };
     } catch {
       _privateKey = null; _publicKey = null; wipeSealKeys();
@@ -219,7 +276,7 @@ const CMD = {
     _privateKey = null;
     _publicKey  = null;
     wipeSealKeys();
-    return {};
+    return forgetUnlocked().then(() => ({}));
   },
 
   // Password change: open the blob with the OLD password and OLD export key, wrap it for the NEW password and
@@ -295,6 +352,7 @@ function makeHandler(port) {
   return async function ({ data }) {
     const { id, cmd, args } = data;
     try {
+      await restored;
       const handler = CMD[cmd];
       if (!handler) throw new Error(`Unknown command: ${cmd}`);
       const result = await handler(args || {});
