@@ -4,8 +4,14 @@
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '../../ui');
+let breakDerive = false;   // second scenario: the derivation of the headshot key fails inside the worker
 const srv = http.createServer((q, r) => {
   const f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0]));
+  if (breakDerive && f.endsWith('/keys-client/hmmly_keys_wasm.js') && fs.existsSync(f)) {
+    const js = fs.readFileSync(f, 'utf8').replace('export function derive_sealing_keypair(', "export function derive_sealing_keypair() { throw 'BAD_PRIVATE_KEY'; }\nfunction __unused_derive(");
+    r.writeHead(200, { 'content-type': 'application/javascript' });
+    return r.end(js);
+  }
   if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   const ext = path.extname(f);
   r.writeHead(200, { 'content-type': ext === '.wasm' ? 'application/wasm' : ext === '.js' ? 'application/javascript' : 'text/plain' });
@@ -76,6 +82,34 @@ const srv = http.createServer((q, r) => {
     ok('the headshot context names the account', src.includes('bbn/headshot/v1/' + '${_account}'));
     return res;
   });
+  // The headshot is optional: when its key cannot be derived the account must still be created, unlock and message.
+  breakDerive = true;
+  const page2 = await (await b.newContext()).newPage();
+  page2.on('pageerror', e => console.log('PAGEERROR', String(e).slice(0, 300)));
+  await page2.goto('http://127.0.0.1:8770/scripts/keys-client/VERSION');
+  const out2 = await page2.evaluate(async () => {
+    const res = []; const ok = (n, c, x = '') => res.push({ n, c: !!c, x: String(x).slice(0, 140) });
+    const w = new Worker('/scripts/lib/crypto-worker.js', { type: 'module' });
+    let id = 0; const pend = new Map();
+    w.onmessage = ({ data }) => { const q = pend.get(data.id); pend.delete(data.id); data.ok ? q.res(data.result) : q.rej(new Error(data.error)); };
+    const send = (cmd, args = {}) => new Promise((res, rej) => { const i = ++id; pend.set(i, { res, rej }); w.postMessage({ id: i, cmd, args }); });
+    const ek = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(64))));
+    await send('setSession', { exportKeyB64: ek, account: 'acct-x' });
+    const s = await send('setup', { password: 'pw one two' });
+    ok('setup still works when the headshot key cannot be derived', !!s.encBlob && !!s.publicKeyB64);
+    await send('lock');
+    const u = await send('unlock', { encBlob: s.encBlob, password: 'pw one two', publicKeyB64: s.publicKeyB64 });
+    ok('unlock still works with the right password', u.ok === true, JSON.stringify(u));
+    const m = await send('encryptMessage', { plaintext: 'hallo', theirPublicKeyB64: s.publicKeyB64, fromId: 'acct-x', toId: 'acct-x' });
+    ok('messaging yourself still works', (await send('decryptMessage', { payload: m, theirPublicKeyB64: s.publicKeyB64, fromId: 'acct-x', toId: 'acct-x' })).plaintext === 'hallo');
+    let e = ''; try { await send('sealHeadshot', { jpegB64: 'AAAA' }); } catch (x) { e = x.message; }
+    ok('only the headshot is unavailable (NO_SEALING_KEY)', e === 'NO_SEALING_KEY', e);
+    const bad = await send('unlock', { encBlob: s.encBlob, password: 'wrong', publicKeyB64: s.publicKeyB64 });
+    ok('a wrong password is still refused', bad.ok === false);
+    return res;
+  });
+  breakDerive = false;
+  out.push(...out2);
   let fail = 0;
   for (const r of out) { console.log(r.c ? 'PASS' : 'FAIL', r.n, r.c ? '' : '— ' + r.x); if (!r.c) fail++; }
   await b.close(); srv.close();

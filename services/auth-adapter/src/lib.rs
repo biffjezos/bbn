@@ -723,7 +723,7 @@ impl ServiceTokenCache {
 }
 
 
-pub use attest::{page_keys_from_env, AttestationIssuer, KeyProofExt, PassExt, AUDIENCE_AUTHORITY, AUDIENCE_BROWSER, ISSUER as ATTESTATION_ISSUER};
+pub use attest::{page_keys_from_env, AttestationConsumer, AttestationIssuer, PassClaims, KeyProofExt, PassExt, AUDIENCE_AUTHORITY, AUDIENCE_BROWSER, ISSUER as ATTESTATION_ISSUER};
 pub use callee::{CalleeContext, FromGateway};
 
 #[cfg(test)]

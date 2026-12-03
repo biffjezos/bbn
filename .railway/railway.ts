@@ -81,6 +81,7 @@ export default defineRailway(() => {
 
   const authority = svc("authority", {
     ...mongoEnv,
+    ATTESTATION_PUBLIC_KEYS, // optional: accepts the live human check's pass once; without it that feature answers "not configured"
     USER_TOKEN_SIGNING_KEY,
     EMAIL_PEPPER,
     OPAQUE_SERVER_SETUP,

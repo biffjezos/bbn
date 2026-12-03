@@ -1,7 +1,9 @@
 //! The live human check's attestations: made with the verification service's own key, valid for one audience, never
 //! valid as any other kind of token, and the key variables follow the same rules as every other key.
 
-use hmmly_auth_core::{AttestationVerifier, User, Verifier};
+use std::{collections::HashSet, sync::{Arc, Mutex}};
+
+use hmmly_auth_core::{AttestationVerifier, UsedTokens, User, Verifier};
 use hmmly_auth_opaque::wire;
 
 use super::tests_support::*;
@@ -136,4 +138,104 @@ fn the_revocation_hook_fails_closed_when_the_database_cannot_answer() {
         let store = MongoVersions { db: db().await };
         assert!(store.token_revoked(&"a".repeat(32)).await.is_err());
     });
+}
+
+// ── the authority accepts a pass once ─────────────────────────────────────────
+
+/// An atomic insert-if-absent under one lock, like the unique `_id` of the real store.
+#[derive(Default, Clone)]
+struct MemoryUsed(Arc<Mutex<HashSet<String>>>);
+impl UsedTokens for MemoryUsed {
+    async fn first_use(&self, jti: &str, _expires_at: u64) -> Result<bool, AuthError> {
+        Ok(self.0.lock().unwrap().insert(jti.to_string()))
+    }
+}
+
+/// A store that is down.
+struct FailingUsed;
+impl UsedTokens for FailingUsed {
+    async fn first_use(&self, _jti: &str, _expires_at: u64) -> Result<bool, AuthError> {
+        Err(AuthError::internal("store down"))
+    }
+}
+
+fn consumer<U: UsedTokens>(keys: &Keys, used: U) -> AttestationConsumer<U> {
+    AttestationConsumer::with_store(&keys.config(Role::AUTHORITY), used).unwrap().expect("keys are configured")
+}
+
+#[tokio::test]
+async fn a_pass_is_accepted_once_and_names_the_session_the_challenge_and_the_headshot() {
+    let keys = Keys::new();
+    let c = consumer(&keys, MemoryUsed::default());
+    let digest = "cd".repeat(32);
+    let token = issuer(&keys).pass(SESSION, "both_palms", Some(&digest)).unwrap();
+    let pass = c.consume_pass(&token).await.unwrap();
+    assert_eq!(pass, PassClaims { session_id: SESSION.into(), challenge: "both_palms".into(), headshot_sha256: Some(digest) });
+    assert!(matches!(c.consume_pass(&token).await, Err(AuthError::AttestationUsed)), "the second use is refused");
+}
+
+#[tokio::test]
+async fn twenty_parallel_uses_of_one_pass_accept_exactly_one() {
+    let keys = Keys::new();
+    let c = Arc::new(consumer(&keys, MemoryUsed::default()));
+    let token = issuer(&keys).pass(SESSION, "blink", None).unwrap();
+    let handles: Vec<_> = (0..20)
+        .map(|_| {
+            let (c, t) = (c.clone(), token.clone());
+            tokio::spawn(async move { c.consume_pass(&t).await.is_ok() })
+        })
+        .collect();
+    let mut accepted = 0;
+    for h in handles {
+        accepted += usize::from(h.await.unwrap());
+    }
+    assert_eq!(accepted, 1);
+}
+
+#[tokio::test]
+async fn a_refused_token_does_not_burn_a_good_pass_and_a_store_failure_never_accepts() {
+    let keys = Keys::new();
+    let c = consumer(&keys, MemoryUsed::default());
+    let token = issuer(&keys).pass(SESSION, "blink", None).unwrap();
+    // a tampered copy, a key proof (wrong audience) and one signed by a stranger are refused...
+    let mut bytes = token.clone().into_bytes();
+    let n = bytes.len() - 3;
+    bytes[n] = if bytes[n] == b'A' { b'B' } else { b'A' };
+    assert!(c.consume_pass(&String::from_utf8(bytes).unwrap()).await.is_err());
+    assert!(c.consume_pass(&issuer(&keys).key_proof(SESSION, "blink", PK).unwrap()).await.is_err());
+    assert!(c.consume_pass(&issuer(&Keys::new()).pass(SESSION, "blink", None).unwrap()).await.is_err());
+    // ...and none of them used up the good one
+    assert!(c.consume_pass(&token).await.is_ok());
+    // a store that is down accepts nothing
+    let down = consumer(&keys, FailingUsed);
+    let fresh = issuer(&keys).pass(SESSION, "blink", None).unwrap();
+    assert!(down.consume_pass(&fresh).await.is_err());
+}
+
+#[test]
+fn without_a_configured_key_the_authority_has_no_consumer_and_other_roles_cannot_have_one() {
+    let keys = Keys::new();
+    let mut v = keys.vars(Role::AUTHORITY);
+    v.attestation_public = None;
+    let cfg = AuthConfig::from_vars(Role::AUTHORITY, &v).expect("the authority starts without the key");
+    assert!(AttestationConsumer::with_store(&cfg, MemoryUsed::default()).unwrap().is_none());
+    // only a role that consumes may build a consumer
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let cfg = keys.config(Role::USERS);
+        assert!(AttestationConsumer::from_config(&cfg, db().await).is_err());
+    });
+}
+
+#[tokio::test]
+async fn a_correctly_signed_pass_that_lives_longer_than_fifteen_minutes_is_refused() {
+    let keys = Keys::new();
+    let c = consumer(&keys, MemoryUsed::default());
+    let signer = hmmly_auth_core::AttestationSigner::ed25519(&keys.attestation.private, "verification").unwrap();
+    let make = |minutes: u64| {
+        let a = hmmly_auth_core::Attestation::new("verification", SESSION, "authority", std::time::Duration::from_secs(minutes * 60), PassExt { challenge: "blink".into(), hs: None }).unwrap();
+        signer.issue(&a).unwrap()
+    };
+    assert!(c.consume_pass(&make(20)).await.is_err(), "20 minutes is above what this consumer accepts");
+    assert!(c.consume_pass(&make(15)).await.is_ok(), "15 minutes is the limit");
 }
