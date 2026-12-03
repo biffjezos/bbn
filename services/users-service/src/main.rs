@@ -442,7 +442,7 @@ struct SearchQuery {
 
 async fn search_users(
     _svc: ServiceToken,
-    RequireRegistered(_claims): RequireRegistered,
+    RequireRegistered(claims): RequireRegistered,
     State(state): State<AppState>,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
@@ -510,7 +510,9 @@ async fn search_users(
     let mut results: Vec<_> = users.iter().map(|u| {
         let uid = u.id.to_hex();
         // Venues have a fixed location and are always reachable — never offline.
+        // The caller is online by definition (the request proves it), whether or not it shares a location.
         let is_online = u.account_type == "venue"
+            || uid == claims.sub
             || online_set.contains(uid.as_str());
         json!({
             "userId":      uid,
@@ -1949,5 +1951,18 @@ mod verification_mode_moved_tests {
         let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
         assert!(!prod.contains(&["\"verification", "_mode\""].concat()), "the setting must not come back");
         assert!(!prod.contains(&["\"verification", "Mode\""].concat()), "the public config gets the mode from the gateway");
+    }
+}
+
+#[cfg(test)]
+mod search_self_online_tests {
+    // Member search: the caller's own entry is online (the request proves it), not "offline" because it shares no location.
+    #[test]
+    fn the_search_shows_the_caller_as_online() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let start = prod.find("let mut results: Vec<_>").expect("search results");
+        let end = start + prod[start..].find("\"online\":").expect("online field");
+        assert!(prod[start..end].contains(&["uid == claims", ".sub"].concat()));
     }
 }
