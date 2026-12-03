@@ -255,7 +255,7 @@ function wireAuthForms() {
       errorEl.classList.add('d-none');
       btn.disabled = true;
       try {
-        await Auth.register({ email, nickname, password, age, sex, adminSetupCode });
+        await Auth.register({ email, nickname, password, age, sex, adminSetupCode, attestation: getAttestation() });
         await refreshAppState(); // the first admin changes the state of the app
         resetVerified(); // a new attestation is needed for the next registration
         bootstrap.Modal.getInstance(document.getElementById('registerModal'))?.hide();

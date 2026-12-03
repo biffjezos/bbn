@@ -200,6 +200,17 @@ struct RegisterFinishBody {
     /// Only used (and required) while the app waits for its first admin (state SetupOpen).
     #[serde(rename = "adminSetupCode")]
     admin_setup_code:    Option<String>,
+    /// The pass from the live human check (verification service), single use.
+    attestation:         Option<String>,
+    /// Stamped by the GATEWAY from its kept copy of the verification mode (it overwrites whatever the browser sent).
+    /// Missing or unknown counts as `required`: a registration is never let through unchecked by accident.
+    #[serde(rename = "verificationMode")]
+    verification_mode:   Option<String>,
+}
+
+/// Does this registration need a pass from the live human check? Only the two words below switch it off.
+fn pass_required(mode: Option<&str>) -> bool {
+    !matches!(mode, Some("off") | Some("later"))
 }
 
 async fn auth_register_finish(
@@ -228,6 +239,25 @@ async fn auth_register_finish(
         }
         Ok(_) => return closed(),
     };
+    // The live human check (mode `required`): no pass, no account. A pass given in any other mode is accepted too.
+    // It is consumed (single use) before the account is made, so a pass can never open two accounts.
+    let mut verified_challenge: Option<String> = None;
+    let needs_pass = pass_required(body.verification_mode.as_deref());
+    if needs_pass || body.attestation.as_deref().is_some_and(|p| !p.is_empty()) {
+        let Some(consumer) = state.attestations.clone() else {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Verification is not available right now.", "code": "NOT_CONFIGURED" }))).into_response();
+        };
+        let pass = body.attestation.as_deref().unwrap_or("");
+        if pass.is_empty() || pass.len() > 4096 {
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": "Verify with the camera first.", "code": "VERIFICATION_REQUIRED" }))).into_response();
+        }
+        match consumer.consume_pass(pass).await {
+            Ok(p) => verified_challenge = Some(p.challenge),
+            Err(bbn_auth::AuthError::AttestationInvalid) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The check is not valid. Start again.", "code": "ATTESTATION_INVALID" }))).into_response(),
+            Err(bbn_auth::AuthError::AttestationUsed) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The check was already used. Start again.", "code": "ATTESTATION_USED" }))).into_response(),
+            Err(e) => { eprintln!("[authority/register/finish] pass: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        }
+    }
     let record_bytes = match state.opaque.register_finish(&body.registration_upload) {
         Ok(r)  => r,
         Err(e) => return ApiRejection(e).into_response(),
@@ -268,14 +298,19 @@ async fn auth_register_finish(
     };
     let new_role = if admin_registration { bbn_auth::roles::ADMIN } else { bbn_auth::roles::USER };
 
-    let insert_result = state.db.collection::<mongodb::bson::Document>("users").insert_one(doc! {
+    let mut new_user = doc! {
         "_id": new_id,
         "emailHash": &db_email_hash, "emailSalt": &email_salt_b64,
         "nickname": &nickname, "opaqueRecord": opaque_binary,
         "age": age as i32, "sex": &sex,
         "tier": "regular", "role": new_role, "accountType": "user",
         "tokenVersion": 0_i32, "createdAt": DateTime::now(),
-    }).await;
+    };
+    if let Some(challenge) = verified_challenge {
+        new_user.insert("verifiedAt", DateTime::now());
+        new_user.insert("verifiedChallenge", challenge);
+    }
+    let insert_result = state.db.collection::<mongodb::bson::Document>("users").insert_one(new_user).await;
 
     if insert_result.is_err() && claimed {
         release_first_account_claim(&state.db, new_id).await;
@@ -452,4 +487,30 @@ pub fn router() -> Router<AppState> {
         .route("/auth/login/finish",    post(auth_login_finish))
         .route("/auth/logout",          post(auth_logout))
         .route("/auth/status",          get(auth_status))
+}
+
+#[cfg(test)]
+mod register_pass_tests {
+    use super::pass_required;
+
+    #[test]
+    fn only_off_and_later_skip_the_pass() {
+        assert!(!pass_required(Some("off")));
+        assert!(!pass_required(Some("later")));
+        // missing, unknown, wrong case or padded values never switch the check off by accident
+        for m in [None, Some("required"), Some(""), Some("OFF"), Some("Later"), Some("off "), Some("none"), Some("false")] {
+            assert!(pass_required(m), "{m:?} must require the pass");
+        }
+    }
+
+    /// The pass is consumed BEFORE the account is made, and the account gets verifiedAt only from a consumed pass.
+    #[test]
+    fn the_pass_is_consumed_before_the_account_is_inserted() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let consume = body.find(&["consumer.", "consume_pass"].concat()).expect("register/finish must consume the pass");
+        let insert = body.find(&["insert_one(", "new_user)"].concat()).expect("the account insert");
+        assert!(consume < insert, "the pass must be consumed before the account exists");
+        assert!(body.contains(&["new_user.insert(\"verified", "At\""].concat()));
+    }
 }

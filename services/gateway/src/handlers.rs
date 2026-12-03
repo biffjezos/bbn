@@ -118,7 +118,11 @@ pub async fn auth_register_start(State(s): State<AppState>, headers: HeaderMap, 
 }
 pub async fn auth_register_finish(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_register, real_ip(&headers)).await { return rate_limited(wait); }
-    proxy(&s, Method::POST, format!("{}/auth/register/finish", s.authority_url), auth_hdr(&headers), Some(body), None).await
+    // The authority decides about the live human check from the mode the GATEWAY keeps, never from the browser.
+    let Some(stamped) = crate::mode::stamp_register_body(&body, &crate::mode::current(&s.verification_mode)) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid request." }))).into_response();
+    };
+    proxy(&s, Method::POST, format!("{}/auth/register/finish", s.authority_url), auth_hdr(&headers), Some(Bytes::from(stamped)), None).await
 }
 pub async fn auth_login_start(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_login, real_ip(&headers)).await { return rate_limited(wait); }

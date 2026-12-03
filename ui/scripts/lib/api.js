@@ -86,7 +86,7 @@ export const Api = {
 
     // Resolves to the server's answer plus `exportKey` (base64, the OPAQUE export key of the new record). The
     // caller hands it to the crypto worker and must not store it anywhere else.
-    register: async ({ email, nickname, password, age, sex, adminSetupCode }) => {
+    register: async ({ email, nickname, password, age, sex, adminSetupCode, attestation }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
         const regRequest = await opaque.registerStart(password);
@@ -97,7 +97,7 @@ export const Api = {
         const { upload: regUpload, exportKey } = await opaque.registerFinish(password, startRes.registrationResponse);
         const data = await apiFetch('/auth/register/finish', {
             method: 'POST',
-            body: JSON.stringify({ emailHash, registrationUpload: regUpload, nickname, age: Number(age), sex, ...(adminSetupCode ? { adminSetupCode } : {}) }),
+            body: JSON.stringify({ emailHash, registrationUpload: regUpload, nickname, age: Number(age), sex, ...(adminSetupCode ? { adminSetupCode } : {}), ...(attestation ? { attestation } : {}) }),
         });
         return { ...data, exportKey };
     },

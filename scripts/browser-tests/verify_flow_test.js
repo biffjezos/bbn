@@ -481,13 +481,24 @@ const MSG = {
       check('profile: unverified + mode later -> avatar button, no badge', a.btn && !a.badge, JSON.stringify(a));
       check('profile: avatar button is a real button with an aria-label and a title', await page.locator('#verifyAvatarBtn').evaluate(e => e.tagName === 'BUTTON' && !!e.getAttribute('aria-label') && !!e.title));
       s.frames.body = PASS;
+      // a locked account (no sealing key) cannot store the headshot: a headshot is ALWAYS stored, so NOTHING is verified
+      await page.click('#verifyAvatarBtn');
+      await page.waitForSelector('#verifyModal.show');
+      await page.click('#verifyStartBtn');
+      await waitStatus(page, 'could not be saved', 20000);
+      a = await avatar(page);
+      check('profile pass (locked account, no sealing key): refused, the pass is NOT handed in, no headshot, still the button', s.verifyCalls.length === 0 && puts.length === 0 && a.btn && !a.badge, JSON.stringify({ calls: s.verifyCalls.length, puts: puts.length, a }));
+      await closeModal(page);
+      await page.waitForTimeout(800);
+      // the same page with a sealing key (as after a page change): stored, then verified
+      await page.evaluate(() => { window.BBNCrypto = { ready: async () => {}, isUnlocked: () => true, sealHeadshot: async () => 'SEALED-PROFILE' }; });
       await page.click('#verifyAvatarBtn');
       await page.waitForSelector('#verifyModal.show');
       await page.click('#verifyStartBtn');
       await successShown(page);
       await page.waitForTimeout(300);
       check('profile pass: POST /auth/verification with exactly {attestation}', s.verifyCalls.length === 1 && JSON.stringify(s.verifyCalls[0]) === JSON.stringify({ attestation: 'ATT-PROFILE' }), JSON.stringify(s.verifyCalls));
-      check('profile pass (locked account): no headshot stored', puts.length === 0);
+      check('profile pass: the headshot was stored before the pass was handed in', puts.length === 1 && puts[0].sealed === SEALED);
       a = await avatar(page);
       check('profile pass: avatar is now the verified badge, no button', !a.btn && a.badge, JSON.stringify(a));
       check('profile pass: registration state untouched (no attestation held)', await page.evaluate(async () => (await import('/scripts/lib/verify.js')).getAttestation() === ''));
@@ -510,6 +521,7 @@ const MSG = {
 
       // c) 401: error shown, Try again starts a new session and can succeed
       ({ ctx, page, s, puts } = await profilePage({ mode: 'later' }));
+      await page.evaluate(() => { window.BBNCrypto = { ready: async () => {}, isUnlocked: () => true, sealHeadshot: async () => 'SEALED-PROFILE' }; });
       s.frames.body = PASS;
       s.verification = { status: 401, body: { code: 'ATTESTATION_INVALID', error: 'invalid' } };
       await page.click('#verifyAvatarBtn');

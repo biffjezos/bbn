@@ -149,10 +149,11 @@ async function idbDo(mode, fn) {
 async function rememberUnlocked(publicKeyB64) {
   try {
     if (!_privateKey || !_account || !publicKeyB64) return;
-    await idbDo('readwrite', (s) => s.put({ account: _account, privateKey: _privateKey, publicKeyB64, expiresAt: Date.now() + KEEP_UNLOCKED_MS }, IDB_ID));
+    await idbDo('readwrite', (s) => s.put({ account: _account, privateKey: _privateKey, publicKeyB64, sealPublicB64: sealPublicB64(), expiresAt: Date.now() + KEEP_UNLOCKED_MS }, IDB_ID));
     _keptPublicB64 = publicKeyB64;
   } catch { /* the person then signs in again after a page change: never fatal */ }
 }
+function sealPublicB64() { return _sealPublic ? buf2b64(_sealPublic) : null; }
 async function forgetUnlocked() {
   _keptPublicB64 = null;
   try { await idbDo('readwrite', (s) => s.delete(IDB_ID)); } catch { /* nothing to forget */ }
@@ -166,6 +167,12 @@ async function restoreUnlocked() {
     _privateKey = rec.privateKey;
     _account    = rec.account;
     _keptPublicB64 = rec.publicKeyB64;
+    // The PUBLIC sealing key only (it can seal, never open): a headshot can be stored after a page change, while opening
+    // one still needs the account unlocked in this page's session.
+    if (typeof rec.sealPublicB64 === 'string' && rec.sealPublicB64) {
+      const pub = new Uint8Array(b642buf(rec.sealPublicB64));
+      if (pub.length === 65 && pub[0] === 0x04) _sealPublic = pub;
+    }
   } catch { _privateKey = null; _publicKey = null; /* nothing restored: locked */ }
 }
 // Every command waits for this, so a page that starts asks the restored worker, never a half-started one.
@@ -286,7 +293,7 @@ const CMD = {
   async keepUnlocked({ ms }) {
     if (!_privateKey || !_account || !_keptPublicB64) return {};
     const keep = Math.min(KEEP_MAX_MS, Math.max(KEEP_MIN_MS, Number(ms) || KEEP_UNLOCKED_MS));
-    await idbDo('readwrite', (s) => s.put({ account: _account, privateKey: _privateKey, publicKeyB64: _keptPublicB64, expiresAt: Date.now() + keep }, IDB_ID)).catch(() => {});
+    await idbDo('readwrite', (s) => s.put({ account: _account, privateKey: _privateKey, publicKeyB64: _keptPublicB64, sealPublicB64: sealPublicB64(), expiresAt: Date.now() + keep }, IDB_ID)).catch(() => {});
     return {};
   },
 
