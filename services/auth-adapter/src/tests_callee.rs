@@ -127,3 +127,32 @@ async fn a_role_that_does_not_receive_gateway_calls_has_no_callee_context() {
         assert!(CalleeContext::with_config(&keys.config(role)).is_err(), "{}", role.audience);
     }
 }
+
+// ── a call that belongs to no user ────────────────────────────────────────────
+
+fn service_only(keys: &Keys) -> Router {
+    let auth = CalleeContext::with_config(&keys.config(Role::VERIFICATION)).expect("valid context");
+    Router::new().route("/svc", get(|_: GatewayService| async { "ok" })).with_state(State { auth })
+}
+
+async fn call_svc(r: &Router, headers: &[(&str, String)]) -> StatusCode {
+    let mut req = Request::builder().uri("/svc");
+    for (k, v) in headers {
+        req = req.header(*k, v);
+    }
+    r.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn a_service_only_call_needs_the_gateways_service_token_and_nothing_else() {
+    let keys = Keys::new();
+    let r = service_only(&keys);
+    assert_eq!(call_svc(&r, &[("x-service-token", keys.service_token("gateway"))]).await, StatusCode::OK, "no assertion needed");
+    assert_eq!(call_svc(&r, &[("x-service-token", keys.service_token("location"))]).await, StatusCode::FORBIDDEN, "another service");
+    assert_eq!(call_svc(&r, &[]).await, StatusCode::UNAUTHORIZED, "no token");
+    let stranger = Keys::new();
+    assert_eq!(call_svc(&r, &[("x-service-token", stranger.service_token("gateway"))]).await, StatusCode::UNAUTHORIZED, "a token nobody here believes");
+    // a user's token is not a service token
+    let user = keys.guest_token("g").await;
+    assert_eq!(call_svc(&r, &[("authorization", format!("Bearer {user}"))]).await, StatusCode::UNAUTHORIZED);
+}

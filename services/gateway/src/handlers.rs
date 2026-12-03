@@ -262,7 +262,14 @@ pub async fn auth_verification(State(s): State<AppState>, headers: HeaderMap, bo
 }
 pub async fn config_client(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
-    proxy(&s, Method::GET, format!("{}/config/client", s.user_url), String::new(), None, None).await
+    let res = proxy(&s, Method::GET, format!("{}/config/client", s.user_url), String::new(), None, None).await;
+    // The mode of the live human check comes from the copy kept here (see mode.rs), never from a lookup per request.
+    let status = res.status();
+    if !status.is_success() { return res; }
+    let Ok(bytes) = axum::body::to_bytes(res.into_body(), 64 * 1024).await else { return bad_gw(); };
+    let Ok(mut config) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return bad_gw(); };
+    crate::mode::merge_into_config(&mut config, &crate::mode::current(&s.verification_mode));
+    (status, Json(config)).into_response()
 }
 pub async fn tiers_info(State(s): State<AppState>, headers: HeaderMap, NamePath(tier): NamePath) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await { return rate_limited(wait); }
