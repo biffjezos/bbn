@@ -7,9 +7,28 @@ import { Api } from './api.js';
 import { Auth } from './auth.js';
 import { promptBlock } from './blocks.js';
 import { t } from './i18n.js';
+import { openVerifyForAccount } from './verify.js';
+import { verificationMode } from './app-state.js';
 import { PASSWORD_MIN_LENGTH, validateNewPassword } from './password-policy.js';
 
 // ── Utilities ─────────────────────────────────────────────
+
+// The avatar with its corner badge. state: 'verified' (check badge), 'button' (the avatar opens the verify modal,
+// camera badge) or 'none'. Bootstrap classes only.
+function avatarHtml(cls, inner, state, id) {
+  const circle = `<div class="bbn-pub-avatar ${cls} mb-0">${inner}</div>`;
+  if (state === 'button') {
+    const label = escHtml(t('profile.verify_avatar.aria'));
+    return `<div class="position-relative d-inline-block mb-3" id="${id}">
+      <button type="button" class="btn p-0 border-0 rounded-circle" id="verifyAvatarBtn" aria-label="${label}" title="${escHtml(t('profile.verify_avatar.tooltip'))}">${circle}</button>
+      <span class="position-absolute bottom-0 end-0 badge rounded-circle bg-secondary p-2" aria-hidden="true"><i class="bi bi-camera-fill"></i></span>
+    </div>`;
+  }
+  const badge = state === 'verified'
+    ? `<span class="position-absolute bottom-0 end-0 badge rounded-circle bg-success p-2" role="img" aria-label="${escHtml(t('profile.verified.aria'))}" title="${escHtml(t('profile.verified.tooltip'))}"><i class="bi bi-patch-check-fill"></i></span>`
+    : '';
+  return `<div class="position-relative d-inline-block mb-3" id="${id}">${circle}${badge}</div>`;
+}
 function escHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -108,6 +127,12 @@ async function renderMyProfile() {
 
   const isVenue = current.accountType === 'venue';
 
+  // Own avatar: verified badge, or a button to verify later (not when the admin switched the feature off).
+  const myAvatarCls   = isVenue ? 'venue' : sexClass(current.sex);
+  const myAvatarInner = isVenue ? '<i class="bi bi-house-fill"></i>' : sexEmoji(current.sex);
+  const vMode = await verificationMode();
+  const avatarState = vMode === 'off' ? 'none' : current.verified === true ? 'verified' : 'button';
+
   const editableFields = isVenue ? `
       <div class="mb-3">
         <label class="form-label">${t('profile.venue_name.label')}</label>
@@ -144,6 +169,7 @@ async function renderMyProfile() {
   setWideColumn(wrap, false);
   wrap.innerHTML = `
     <div class="bbn-profile-form">
+      ${avatarHtml(myAvatarCls, myAvatarInner, avatarState, 'myAvatar')}
       <div id="profileAlert" class="d-none mb-4"></div>
       <div class="mb-4 d-flex align-items-center gap-2 flex-wrap">
         <span id="tierBadge"
@@ -164,6 +190,14 @@ async function renderMyProfile() {
         </button>
       </div>
     </div>`;
+
+  document.getElementById('verifyAvatarBtn')?.addEventListener('click', () => {
+    // On a pass the avatar turns into the verified badge (the modal shows its own success state).
+    openVerifyForAccount(() => {
+      const el = document.getElementById('myAvatar');
+      if (el) el.outerHTML = avatarHtml(myAvatarCls, myAvatarInner, 'verified', 'myAvatar');
+    });
+  });
 
   const tierBadgeEl = document.getElementById('tierBadge');
   if (tierBadgeEl && window.bootstrap?.Popover) {
@@ -515,7 +549,7 @@ async function renderPublicProfile() {
     page.innerHTML = `
       <div class="bbn-pub-profile-hero">
         <div class="container-fluid px-4 px-md-5">
-          <div class="bbn-pub-avatar ${cls}">${avatarInner}</div>
+          ${avatarHtml(cls, avatarInner, profile.verified === true ? 'verified' : 'none', 'pubAvatar')}
           <h1 class="bbn-pub-name">${escHtml(profile.nickname || displayName)}</h1>
           ${isVenue
             ? `<p class="bbn-pub-meta"><i class="bi bi-house-fill me-1"></i>${t('profile.venue.text')}</p>`

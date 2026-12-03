@@ -1,6 +1,6 @@
 <!-- ============================================================
      MODAL — Verify identity (live human check)
-     Opened from the registration form; closing it returns there.
+     Opened from the registration form (closing it returns there) or from the own profile page.
      ============================================================ -->
 <div class="modal fade" id="verifyModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered u-mw-440px">
@@ -12,8 +12,13 @@
       </div>
 
       <div class="modal-body pt-2">
-        <div class="alert alert-secondary small mb-3" role="note">
+        <div class="alert alert-secondary small mb-3" role="note" id="verifyPrivacy">
           {{ t(key="verify.privacy.text") }}
+        </div>
+
+        <div class="mb-3 d-none" id="verifyCameraWrap">
+          <label class="form-label small mb-1" for="verifyCameraSelect">{{ t(key="verify.camera.label") }}</label>
+          <select class="form-select form-select-sm" id="verifyCameraSelect"></select>
         </div>
 
         <div class="ratio ratio-4x3 mb-3 rounded overflow-hidden bg-black d-none" id="verifyPreview">
@@ -21,8 +26,8 @@
         </div>
 
         <div id="verifyPose" class="d-none">
-          <h6 class="mb-2">{{ t(key="verify.pose.heading") }}</h6>
-          <p class="fs-5 mb-3" id="verifyPoseText"></p>
+          <h6 class="mb-2" id="verifyPoseHeading">{{ t(key="verify.pose.heading") }}</h6>
+          <p class="fs-5 mb-2" id="verifyPoseText"></p>
         </div>
 
         <div id="verifyStatus" class="text-muted-bb small mb-3" role="status"></div>

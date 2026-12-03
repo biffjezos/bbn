@@ -22,7 +22,7 @@ import { OpaqueClient } from './lib/opaque-client.js';
 import { initMyProfile, initPublicProfile } from './lib/profile.js';
 import { PWAInstall } from './lib/pwa-install.js';
 import { initSettings } from './lib/settings.js';
-import { initVerify, getAttestation, resetVerified } from './lib/verify.js';
+import { initVerify, getAttestation, resetVerified, verificationRequiredForRegistration } from './lib/verify.js';
 import { warmUpBackend } from './lib/warmup.js';
 
 // ------------------ Constants ------------------
@@ -237,8 +237,8 @@ function wireAuthForms() {
   if (registerForm) {
     registerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      // The disabled button is not the only guard: no attestation, no registration.
-      if (!getAttestation()) {
+      // The disabled button is not the only guard: in mode "required", no attestation, no registration.
+      if (verificationRequiredForRegistration() && !getAttestation()) {
         const err = document.getElementById('registerError');
         err.textContent = t('register.verify_required.error');
         err.classList.remove('d-none');
@@ -266,7 +266,7 @@ function wireAuthForms() {
         document.getElementById('regPassword').value = '';
         const codeEl = document.getElementById('regAdminCode');
         if (codeEl) codeEl.value = '';
-        btn.disabled = !getAttestation();
+        btn.disabled = verificationRequiredForRegistration() && !getAttestation();
       }
     });
   }
