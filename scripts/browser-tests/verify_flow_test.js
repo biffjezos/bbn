@@ -494,13 +494,17 @@ const MSG = {
       check('profile: unverified + mode later -> avatar button, no badge', a.btn && !a.badge, JSON.stringify(a));
       check('profile: avatar button is a real button with an aria-label and a title', await page.locator('#verifyAvatarBtn').evaluate(e => e.tagName === 'BUTTON' && !!e.getAttribute('aria-label') && !!e.title));
       s.frames.body = PASS;
-      // a locked account (no sealing key) cannot store the headshot: a headshot is ALWAYS stored, so NOTHING is verified
+      // a locked account (no sealing key) cannot store the headshot, and a headshot is ALWAYS stored: so the camera
+      // check does not even start; the password dialog opens instead, and the check opens once the key is unlocked
       await page.click('#verifyAvatarBtn');
-      await page.waitForSelector('#verifyModal.show');
-      await page.click('#verifyStartBtn');
-      await waitStatus(page, 'could not be saved', 20000);
+      await page.waitForSelector('#lockModal.show', { timeout: 10000 });
+      await page.waitForTimeout(500);
       a = await avatar(page);
-      check('profile pass (locked account, no sealing key): refused, the pass is NOT handed in, no headshot, still the button', s.verifyCalls.length === 0 && puts.length === 0 && a.btn && !a.badge, JSON.stringify({ calls: s.verifyCalls.length, puts: puts.length, a }));
+      check('profile (locked account): the unlock dialog opens, not the camera; nothing handed in, no headshot', await page.evaluate(() => !document.getElementById('verifyModal').classList.contains('show')) && s.verifyCalls.length === 0 && puts.length === 0 && a.btn && !a.badge, JSON.stringify({ calls: s.verifyCalls.length, puts: puts.length, a }));
+      await page.evaluate(() => { window.BBNCrypto = { ready: async () => {}, isUnlocked: () => true, sealHeadshot: async () => 'SEALED-PROFILE' }; bootstrap.Modal.getInstance(document.getElementById('lockModal'))?.hide(); window.dispatchEvent(new CustomEvent('bbn:unlocked')); });
+      await page.waitForTimeout(600);   // the real unlock() hides the dialog first
+      await page.waitForSelector('#verifyModal.show', { timeout: 10000 });
+      check('profile (locked account): once unlocked the camera dialog opens by itself', true);
       await closeModal(page);
       await page.waitForTimeout(800);
       // the same page with a sealing key (as after a page change): stored, then verified

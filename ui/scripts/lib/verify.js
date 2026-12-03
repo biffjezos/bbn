@@ -10,6 +10,7 @@
 import { t } from './i18n.js';
 import { Api } from './api.js';
 import { verificationMode, getAppMode } from './app-state.js';
+import { requireUnlocked } from './lock.js';
 
 // The verification service chooses the challenge; this only maps its id to the text.
 const CHALLENGES = {
@@ -456,10 +457,24 @@ function initCameraFlow(verifyEl) {
   reset();
 }
 
+let waitingForUnlock = false;
+
 // Opens the modal from the own profile page: no hand-over to the registration modal, the pass verifies the account.
-export function openVerifyForAccount(onDone) {
+export async function openVerifyForAccount(onDone) {
   const verifyEl = document.getElementById('verifyModal');
   if (!verifyEl) return;
+  // The headshot is sealed with a key only the unlocked account has. After a login the key is still locked: open the
+  // password dialog first and continue once it is unlocked, instead of failing after the camera check.
+  await window.BBNCrypto?.ready?.();
+  let unlocked = true;
+  try { unlocked = !window.BBNCrypto || requireUnlocked(); } catch { /* the dialog could not open: carry on, the headshot step then refuses */ }
+  if (!unlocked) {
+    if (!waitingForUnlock) {
+      waitingForUnlock = true;
+      window.addEventListener('bbn:unlocked', () => { waitingForUnlock = false; openVerifyForAccount(onDone); }, { once: true });
+    }
+    return;
+  }
   initCameraFlow(verifyEl);
   flow.accountMode = true;
   flow.onDone = onDone || null;
