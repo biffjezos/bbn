@@ -338,7 +338,7 @@ async function initApp() {
   // Use the imported MapModule directly (no need for 'new')
   const mapModule = MapModule;
 
-  renderFavourites();
+  // (the favourites list is first rendered below, once auth is known: an earlier render would flash the login button)
   initSearchBar();
   PWAInstall.init();
   initUnlockButton();

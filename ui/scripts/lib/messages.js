@@ -273,7 +273,7 @@ export async function handleConversationsUpdate(messages) {
   });
 
   if (threads.size === 0) {
-    wrap.innerHTML = `<div class="bbn-empty"><p>${escHtml(t('messages.empty.text'))}</p></div>`;
+    wrap.innerHTML = `<div class="bbn-empty"><i class="bi bi-chat-dots"></i><p>${escHtml(t('messages.empty.text'))}</p></div>`;
     return;
   }
 

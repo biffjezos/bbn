@@ -501,6 +501,7 @@ const MSG = {
       await page.waitForTimeout(500);
       a = await avatar(page);
       check('profile (locked account): the unlock dialog opens, not the camera; nothing handed in, no headshot', await page.evaluate(() => !document.getElementById('verifyModal').classList.contains('show')) && s.verifyCalls.length === 0 && puts.length === 0 && a.btn && !a.badge, JSON.stringify({ calls: s.verifyCalls.length, puts: puts.length, a }));
+      check('profile (locked account): the dialog says the password is needed to encrypt the camera picture, not "Session Locked"', await page.evaluate(() => /Password needed/.test(document.getElementById('lockHeading').textContent) && /camera/.test(document.getElementById('lockIntro').textContent) && !/locked/i.test(document.getElementById('lockHeading').textContent)));
       await page.evaluate(() => { window.BBNCrypto = { ready: async () => {}, isUnlocked: () => true, sealHeadshot: async () => 'SEALED-PROFILE' }; bootstrap.Modal.getInstance(document.getElementById('lockModal'))?.hide(); window.dispatchEvent(new CustomEvent('bbn:unlocked')); });
       await page.waitForTimeout(600);   // the real unlock() hides the dialog first
       await page.waitForSelector('#verifyModal.show', { timeout: 10000 });
