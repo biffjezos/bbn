@@ -21,13 +21,14 @@ use axum::{
 };
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Assertion, Claims, Denied, Forwarded, Policy, Signer, TokenVersionStore, User, Verifier, Service,
+    App, Assertion, Claims, Denied, Forwarded, Policy, Signer, TokenStatus, TokenVersionStore, User, Verifier, Service,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
+pub use hmmly_auth_core::TokenStatus as SessionStatus;
 
 mod attest;
 mod callee;
@@ -114,21 +115,30 @@ fn version_from(d: &mongodb::bson::Document) -> Option<i64> {
     }
 }
 
-/// Is this token id on the deny list? A database error is an error, never "not revoked": the check fails closed.
-async fn jti_is_revoked(db: &Database, jti: &str) -> Result<bool, AuthError> {
-    db.collection::<mongodb::bson::Document>(Revocations::COLLECTION)
+/// The state of one session (token id): ONE lookup in `session_states` answers "revoked?" and "locked?". No document
+/// means active. A database error is an error, never "active": the check fails closed. A document with any other
+/// state word counts as revoked (fail closed).
+async fn jti_status(db: &Database, jti: &str) -> Result<TokenStatus, AuthError> {
+    let found = db
+        .collection::<mongodb::bson::Document>(SessionStates::COLLECTION)
         .find_one(doc! { "_id": jti })
-        .projection(doc! { "_id": 1 })
+        .projection(doc! { "state": 1 })
         .await
-        .map(|d| d.is_some())
-        .map_err(AuthError::internal)
+        .map_err(AuthError::internal)?;
+    Ok(match found {
+        None => TokenStatus::Active,
+        Some(d) => match d.get_str("state") {
+            Ok("locked") => TokenStatus::Locked,
+            _ => TokenStatus::Revoked,
+        },
+    })
 }
 
 impl TokenVersionStore for MongoVersions {
     /// The library calls this for every token that carries an id (registered accounts' tokens; guests have none).
     /// Without this method the library refuses such tokens (fail closed), so it must exist.
-    async fn token_revoked(&self, jti: &str) -> Result<bool, AuthError> {
-        jti_is_revoked(&self.db, jti).await
+    async fn token_status(&self, jti: &str) -> Result<TokenStatus, AuthError> {
+        jti_status(&self.db, jti).await
     }
 
     async fn token_version(&self, account: &str) -> Result<Option<u32>, AuthError> {
@@ -145,21 +155,23 @@ impl TokenVersionStore for MongoVersions {
     }
 }
 
-/// Revoked tokens (`revoked_tokens`, one document per token id, removed by a TTL index when the token would have
-/// expired anyway). Only registered accounts are checked, like the token version. A database error is an error,
-/// never "not revoked": the check fails closed.
-pub struct Revocations {
+/// The state of sessions that are not simply active (`session_states`, one document per token id, removed by a TTL index
+/// when the token would have expired anyway): `revoked` (logout) or `locked` (the password must be proven again). Only
+/// registered accounts are checked, like the token version. A database error is an error, never "active": the check
+/// fails closed. This is the only place that writes session states.
+pub struct SessionStates {
     db: Database,
 }
 
-/// The document stored for a revoked token: `_id` = token id, `expiresAt` = when the token expires on its own.
-pub(crate) fn revocation_doc(jti: &str, exp: u64) -> mongodb::bson::Document {
+/// The document stored for a session: `_id` = token id, `state` = `revoked` | `locked`, `expiresAt` = when the token
+/// expires on its own.
+pub(crate) fn state_doc(jti: &str, state: &str, exp: u64) -> mongodb::bson::Document {
     let at = mongodb::bson::DateTime::from_millis(i64::try_from(exp).unwrap_or(i64::MAX / 1000).saturating_mul(1000));
-    doc! { "_id": jti, "expiresAt": at }
+    doc! { "_id": jti, "state": state, "expiresAt": at }
 }
 
-impl Revocations {
-    const COLLECTION: &'static str = "revoked_tokens";
+impl SessionStates {
+    const COLLECTION: &'static str = "session_states";
 
     /// Creates the TTL index (call once at start of the authority).
     pub async fn ensure_index(&self) -> Result<(), String> {
@@ -170,22 +182,59 @@ impl Revocations {
             .create_index(IndexModel::builder().keys(doc! { "expiresAt": 1 }).options(opts).build())
             .await
             .map(|_| ())
-            .map_err(|e| format!("revoked_tokens index: {e}"))
+            .map_err(|e| format!("session_states index: {e}"))
     }
 
+    /// Revoke one session for good (logout). Wins over a lock.
     pub async fn revoke(&self, jti: &str, exp: u64) -> Result<(), AuthError> {
         use mongodb::options::ReplaceOptions;
         self.db
             .collection::<mongodb::bson::Document>(Self::COLLECTION)
-            .replace_one(doc! { "_id": jti }, revocation_doc(jti, exp))
+            .replace_one(doc! { "_id": jti }, state_doc(jti, "revoked", exp))
             .with_options(ReplaceOptions::builder().upsert(true).build())
             .await
             .map(|_| ())
             .map_err(AuthError::internal)
     }
 
+    /// Lock one session: from now on it is refused until the password is proven again. A revoked session stays revoked
+    /// (the duplicate-key answer of the upsert means exactly that, and is not an error).
+    pub async fn lock(&self, jti: &str, exp: u64) -> Result<(), AuthError> {
+        use mongodb::options::UpdateOptions;
+        let mut set = state_doc(jti, "locked", exp);
+        set.remove("_id");
+        let result = self
+            .db
+            .collection::<mongodb::bson::Document>(Self::COLLECTION)
+            .update_one(
+                doc! { "_id": jti, "state": { "$ne": "revoked" } },
+                doc! { "$set": set },
+            )
+            .with_options(UpdateOptions::builder().upsert(true).build())
+            .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(e) if e.to_string().contains("11000") => Ok(()),
+            Err(e) => Err(AuthError::internal(e)),
+        }
+    }
+
+    /// Unlock one session (only after a successful re-authentication). Never touches a revoked session.
+    pub async fn unlock(&self, jti: &str) -> Result<(), AuthError> {
+        self.db
+            .collection::<mongodb::bson::Document>(Self::COLLECTION)
+            .delete_one(doc! { "_id": jti, "state": "locked" })
+            .await
+            .map(|_| ())
+            .map_err(AuthError::internal)
+    }
+
+    pub async fn status(&self, jti: &str) -> Result<TokenStatus, AuthError> {
+        jti_status(&self.db, jti).await
+    }
+
     pub async fn is_revoked(&self, jti: &str) -> Result<bool, AuthError> {
-        jti_is_revoked(&self.db, jti).await
+        Ok(self.status(jti).await? == TokenStatus::Revoked)
     }
 }
 
@@ -209,12 +258,40 @@ impl Policy<Bbn> for AnyUser {
     }
 }
 
+/// Any valid token, locked or not: ONLY for logout (a locked session must always be able to end itself).
+pub struct AnyUserAllowLocked;
+
+impl Policy<Bbn> for AnyUserAllowLocked {
+    fn check(_: &Claims<BbnExt>) -> Result<(), Denied> {
+        Ok(())
+    }
+    fn revocable(claims: &Claims<BbnExt>) -> bool {
+        roles::is_registered(&claims.role)
+    }
+    fn allow_locked(_: &Claims<BbnExt>) -> bool {
+        true
+    }
+}
+
 /// A registered account (not a guest).
 pub struct Registered;
 
 impl Policy<Bbn> for Registered {
     fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
         if roles::is_registered(&claims.role) { Ok(()) } else { Err(Denied("REGISTERED_REQUIRED")) }
+    }
+}
+
+/// A registered account, locked or not: ONLY for what a locked session needs (re-authenticate, lock, log out, status).
+/// Every other route uses [`Registered`], which refuses a locked session with `SESSION_LOCKED`.
+pub struct RegisteredAllowLocked;
+
+impl Policy<Bbn> for RegisteredAllowLocked {
+    fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
+        if roles::is_registered(&claims.role) { Ok(()) } else { Err(Denied("REGISTERED_REQUIRED")) }
+    }
+    fn allow_locked(_: &Claims<BbnExt>) -> bool {
+        true
     }
 }
 
@@ -241,7 +318,7 @@ pub struct AuthContext {
     /// The gateway's public keys; this service's own name is the only accepted audience.
     assertion_verifier: Arc<Verifier<Forwarded>>,
     versions: Arc<MongoVersions>,
-    revocations: Arc<Revocations>,
+    sessions: Arc<SessionStates>,
 }
 
 impl AuthContext {
@@ -269,7 +346,7 @@ impl AuthContext {
             assertion_verifier: Arc::new(cfg.assertion_verifier(cfg.role.audience)?),
             user_signer: signer.map(Arc::new),
             versions: Arc::new(MongoVersions { db: db.clone() }),
-            revocations: Arc::new(Revocations { db }),
+            sessions: Arc::new(SessionStates { db }),
         })
     }
 
@@ -289,9 +366,9 @@ impl AuthContext {
         }
     }
 
-    /// The deny list of revoked tokens (the authority creates its index and writes to it).
-    pub fn revocations(&self) -> &Revocations {
-        &self.revocations
+    /// The state of sessions (revoked, locked): the authority creates its index and is the only one that writes to it.
+    pub fn sessions(&self) -> &SessionStates {
+        &self.sessions
     }
 
     /// Has this registered account's token been revoked (logout)? Guests and tokens without an id are not revocable
@@ -299,12 +376,21 @@ impl AuthContext {
     pub async fn check_not_revoked(&self, claims: &UserClaims) -> Result<(), AuthError> {
         match &claims.jti {
             Some(jti) if roles::is_registered(&claims.role) => {
-                if self.revocations.is_revoked(jti).await? {
+                if self.sessions.is_revoked(jti).await? {
                     return Err(AuthError::TokenRevoked);
                 }
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+
+    /// The state of this token's session (`Active` for guests and tokens without an id). One lookup; a database error
+    /// is an error, never `Active`. The gateway's verification goes through this, so a locked session stops there.
+    pub async fn session_status(&self, claims: &UserClaims) -> Result<TokenStatus, AuthError> {
+        match &claims.jti {
+            Some(jti) if roles::is_registered(&claims.role) => self.sessions.status(jti).await,
+            _ => Ok(TokenStatus::Active),
         }
     }
 
@@ -327,7 +413,25 @@ impl AuthContext {
         let mut claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs), ext);
         // A registered account's token has an id, so one token can be revoked (logout) without signing out everywhere.
         claims.jti = Some(hmmly_auth_core::new_jti()?);
-        self.sign(&claims)
+        // Issued right after a password proof (login or registration): record when.
+        self.sign(&claims.authenticated())
+    }
+
+    /// The same session (same token id) with a fresh lifetime and `auth_time` set to now. Call it ONLY after a
+    /// successful re-authentication (`OpaqueServer::reauth_finish` returned `Ok`).
+    pub fn issue_reauthenticated_token(&self, session: &UserClaims, ttl_secs: u64) -> Result<String, AuthError> {
+        let ext = BbnExt { tier: session.tier.clone(), account_type: session.account_type.clone() };
+        let claims = Claims {
+            sub: session.sub.clone(),
+            role: session.role.clone(),
+            tv: session.tv,
+            iat: session.iat,
+            exp: session.exp,
+            jti: session.jti.clone(),
+            auth_time: None,
+            ext,
+        };
+        self.sign(&claims.reauthenticated(Duration::from_secs(ttl_secs)))
     }
 
     /// Sign a guest token (15 minutes, no token version, NO token id: a guest has nothing to revoke, and a token with
@@ -385,6 +489,7 @@ fn static_message(e: &AuthError) -> &'static str {
         AuthError::NoToken => "No token provided.",
         AuthError::TokenInvalid => "Token invalid or expired.",
         AuthError::TokenRevoked => "Token revoked.",
+        AuthError::SessionLocked => "Session locked. Enter your password to continue.",
         AuthError::NoServiceToken => "No service token.",
         AuthError::ServiceTokenInvalid => "Service token invalid or expired.",
         AuthError::NotServiceToken => "Not a service token.",
@@ -449,6 +554,20 @@ where
     }
 }
 
+/// Any valid user or guest token, also of a locked session (see [`AnyUserAllowLocked`]).
+pub struct AuthTokenAllowLocked(pub UserClaims);
+
+impl<S> FromRequestParts<S> for AuthTokenAllowLocked
+where
+    AuthContext: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = ApiRejection;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
+        authenticate::<AnyUserAllowLocked, S>(parts, state).await.map(Self)
+    }
+}
+
 /// A registered account (rejects guests).
 pub struct RequireRegistered(pub UserClaims);
 
@@ -460,6 +579,25 @@ where
     type Rejection = ApiRejection;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
         authenticate::<Registered, S>(parts, state).await.map(Self)
+    }
+}
+
+/// A registered account whose session may be locked (see [`RegisteredAllowLocked`]); `.1` tells whether it is.
+pub struct RequireRegisteredAllowLocked(pub UserClaims, pub bool);
+
+impl<S> FromRequestParts<S> for RequireRegisteredAllowLocked
+where
+    AuthContext: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = ApiRejection;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
+        let ctx = AuthContext::from_ref(state);
+        let auth = Auth::<Bbn, RegisteredAllowLocked>::from_request_parts(parts, &ctx).await?;
+        let locked = auth.is_locked();
+        let claims: UserClaims = auth.claims.into();
+        ctx.check_not_revoked(&claims).await.map_err(ApiRejection)?;
+        Ok(Self(claims, locked))
     }
 }
 

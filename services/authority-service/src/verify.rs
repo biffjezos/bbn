@@ -76,10 +76,13 @@ pub async fn authority_verify(
     }
 
     // ── 1b. revoked (logged-out) token ────────────────────────────────────────
-    match state.auth.check_not_revoked(&claims).await {
-        Ok(()) => {}
-        Err(bbn_auth::AuthError::TokenRevoked) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
-        Err(e) => { eprintln!("[authority/verify] revocation check: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+    // One lookup says revoked / locked / active. A LOCKED session is refused here, for everything behind the gateway
+    // (the page then asks for the password, see /auth/reauth/*).
+    match state.auth.session_status(&claims).await {
+        Ok(bbn_auth::SessionStatus::Active) => {}
+        Ok(bbn_auth::SessionStatus::Locked) => return (StatusCode::FORBIDDEN, Json(json!({ "error": "Session locked. Enter your password to continue.", "code": "SESSION_LOCKED" }))).into_response(),
+        Ok(_) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
+        Err(e) => { eprintln!("[authority/verify] session state: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
     }
 
     // ── 2. tokenVersion check for registered users (the one shared implementation) ────────────────────
@@ -133,4 +136,19 @@ pub async fn authority_verify(
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/authority/verify", post(authority_verify))
+}
+
+#[cfg(test)]
+mod locked_tests {
+    /// A locked session is refused by the gateway's verification, before the token version and the features.
+    #[test]
+    fn a_locked_session_is_refused_before_anything_else_is_resolved() {
+        let src = include_str!("verify.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let locked = body.find(&["SESSION_", "LOCKED"].concat()).expect("verify must refuse a locked session");
+        let version = body.find("check_token_version").expect("version check");
+        let features = body.find("load_features(").expect("features");
+        assert!(locked < version && locked < features);
+        assert!(body.contains(&["session_", "status(&claims)"].concat()));
+    }
 }

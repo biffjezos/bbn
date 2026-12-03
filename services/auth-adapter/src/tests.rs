@@ -265,9 +265,10 @@ async fn the_revocation_check_fails_closed_for_registered_tokens() {
 }
 
 #[test]
-fn a_revocation_expires_with_the_token() {
-    let d = revocation_doc("abc", 1_800_000_000);
+fn a_session_state_expires_with_the_token() {
+    let d = state_doc("abc", "locked", 1_800_000_000);
     assert_eq!(d.get_str("_id").unwrap(), "abc");
+    assert_eq!(d.get_str("state").unwrap(), "locked");
     assert_eq!(d.get_datetime("expiresAt").unwrap().timestamp_millis(), 1_800_000_000_000);
 }
 
@@ -315,4 +316,44 @@ async fn internal_endpoints_accept_only_the_named_service() {
     assert_eq!(st, StatusCode::FORBIDDEN, "{b}");
     let (st, _) = call(&r, "/only-location", &[]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
+// ── locked sessions ───────────────────────────────────────────────────────────
+
+fn sample_claims(role: &str) -> Claims<BbnExt> {
+    Claims::new("acct", role, Some(0), Duration::from_secs(60), BbnExt { tier: None, account_type: "user".into() })
+}
+
+#[test]
+fn only_the_two_lock_tolerant_policies_let_a_locked_session_pass() {
+    let c = sample_claims("user");
+    assert!(!<AnyUser as Policy<Bbn>>::allow_locked(&c));
+    assert!(!<Registered as Policy<Bbn>>::allow_locked(&c));
+    assert!(!<Admin as Policy<Bbn>>::allow_locked(&c));
+    assert!(<RegisteredAllowLocked as Policy<Bbn>>::allow_locked(&c));
+    assert!(<AnyUserAllowLocked as Policy<Bbn>>::allow_locked(&c));
+    // and a guest is still not a registered account under the lock-tolerant registered policy
+    assert!(<RegisteredAllowLocked as Policy<Bbn>>::check(&sample_claims("guest")).is_err());
+}
+
+/// Nobody else may opt in to locked sessions: the opt-in lives in exactly two policies, in this file only.
+#[test]
+fn allow_locked_is_overridden_in_exactly_two_places() {
+    let src = include_str!("lib.rs");
+    let body = src.split("#[cfg(test)]").next().unwrap();
+    assert_eq!(body.matches(&["fn allow_", "locked("].concat()).count(), 2, "only AnyUserAllowLocked and RegisteredAllowLocked may opt in");
+}
+
+#[tokio::test]
+async fn a_session_with_a_token_id_is_looked_up_and_a_guest_is_not() {
+    // A guest or a token without an id is never "locked": nothing to look up (and nothing that could fail).
+    let keys = Keys::new();
+    let ctx = keys.ctx(Role::USERS).await; // its database is unreachable in tests
+    let mut c = UserClaims { sub: "g".into(), role: "guest".into(), tier: None, tv: None, account_type: "guest".into(), jti: Some("j".into()), exp: 0, iat: 0 };
+    assert_eq!(ctx.session_status(&c).await.unwrap(), SessionStatus::Active);
+    c.role = "user".into();
+    c.jti = None;
+    assert_eq!(ctx.session_status(&c).await.unwrap(), SessionStatus::Active);
+    c.jti = Some("a".repeat(32));
+    assert!(ctx.session_status(&c).await.is_err(), "a database that cannot answer is an error, never Active");
 }

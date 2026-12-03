@@ -128,6 +128,16 @@ impl BbnOpaque {
         self.server.login_finish(state_token, finalization).await
     }
 
+    /// Re-authentication of an existing session: the account comes from the verified session, never from the client.
+    pub async fn reauth_start(&self, account: &str, request: &str) -> Result<LoginChallenge, AuthError> {
+        self.server.reauth_start(account, request).await
+    }
+
+    /// `Ok(())` only if the password of that account was proven again.
+    pub async fn reauth_finish(&self, account: &str, state_token: &str, finalization: &str) -> Result<(), AuthError> {
+        self.server.reauth_finish(account, state_token, finalization).await
+    }
+
     pub async fn change_password_start(
         &self,
         account: &str,

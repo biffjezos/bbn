@@ -13,7 +13,7 @@ use axum::{
     Router,
 };
 use base64::prelude::*;
-use bbn_auth::{ApiRejection, AuthToken, ServiceToken, UserTokenParams};
+use bbn_auth::{ApiRejection, AuthTokenAllowLocked, RequireRegisteredAllowLocked, ServiceToken, UserTokenParams};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime};
 use rand::Rng;
 use serde::Deserialize;
@@ -450,15 +450,100 @@ async fn auth_login_finish(
 // public server's logout, with the user's own token as bearer. Guests and tokens without an id have nothing
 // to revoke.
 
-pub async fn auth_logout(svc: ServiceToken, AuthToken(claims): AuthToken, State(state): State<AppState>) -> impl IntoResponse {
+pub async fn auth_logout(svc: ServiceToken, AuthTokenAllowLocked(claims): AuthTokenAllowLocked, State(state): State<AppState>) -> impl IntoResponse {
     if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
     if let (Some(jti), true) = (&claims.jti, bbn_auth::roles::is_registered(&claims.role)) {
-        if let Err(e) = state.auth.revocations().revoke(jti, claims.exp).await {
+        if let Err(e) = state.auth.sessions().revoke(jti, claims.exp).await {
             eprintln!("[authority/logout] revoke: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
         }
     }
     Json(json!({ "ok": true })).into_response()
+}
+
+// ── Lock, re-authenticate, unlock ─────────────────────────────────────────────
+//
+// A session (token id) is `active`, `locked` or `revoked` in `session_states`. `POST /auth/lock` locks THIS session
+// at once (every request after it is refused with SESSION_LOCKED, except these routes and logout). The only way back
+// is `/auth/reauth/start` + `/auth/reauth/finish`: the password is proven again for the session's own account (the
+// person does not type the email); only then is the session unlocked and its token reissued (same id, fresh
+// `auth_time`). Only the gateway may call these.
+
+#[derive(Deserialize)]
+struct ReauthStartBody {
+    #[serde(rename = "credentialRequest")]
+    credential_request: String,
+}
+
+#[derive(Deserialize)]
+struct ReauthFinishBody {
+    #[serde(rename = "credentialFinalization")]
+    credential_finalization: String,
+    #[serde(rename = "stateToken")]
+    state_token:             String,
+}
+
+fn internal_error() -> axum::response::Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+}
+
+async fn auth_lock(
+    svc: ServiceToken,
+    RequireRegisteredAllowLocked(claims, _locked): RequireRegisteredAllowLocked,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    // A token without an id cannot be locked: refuse loudly, never pretend.
+    let Some(jti) = &claims.jti else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "This session cannot be locked.", "code": "NOT_LOCKABLE" }))).into_response();
+    };
+    match state.auth.sessions().lock(jti, claims.exp).await {
+        Ok(()) => Json(json!({ "locked": true })).into_response(),
+        Err(e) => { eprintln!("[authority/lock] {e}"); internal_error() }
+    }
+}
+
+async fn auth_reauth_start(
+    svc: ServiceToken,
+    RequireRegisteredAllowLocked(claims, _locked): RequireRegisteredAllowLocked,
+    State(state): State<AppState>,
+    Json(body): Json<ReauthStartBody>,
+) -> impl IntoResponse {
+    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    match state.opaque.reauth_start(&claims.sub, &body.credential_request).await {
+        Ok(c)  => Json(json!({ "credentialResponse": c.response, "stateToken": c.state_token })).into_response(),
+        Err(e) => ApiRejection(e).into_response(),
+    }
+}
+
+async fn auth_reauth_finish(
+    svc: ServiceToken,
+    RequireRegisteredAllowLocked(claims, locked): RequireRegisteredAllowLocked,
+    State(state): State<AppState>,
+    Json(body): Json<ReauthFinishBody>,
+) -> impl IntoResponse {
+    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    let Some(jti) = claims.jti.clone() else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "This session cannot be re-authenticated.", "code": "NOT_LOCKABLE" }))).into_response();
+    };
+    // The password must be proven again for THIS session's account, before anything changes.
+    if let Err(e) = state.opaque.reauth_finish(&claims.sub, &body.state_token, &body.credential_finalization).await {
+        return ApiRejection(e).into_response();
+    }
+    // Issue the fresh token first: if that fails the session stays locked.
+    let ttl = *state.user_jwt_ttl_secs.read().unwrap();
+    let token = match state.auth.issue_reauthenticated_token(&claims, ttl) {
+        Ok(t)  => t,
+        Err(e) => { eprintln!("[authority/reauth] token: {e}"); return internal_error(); }
+    };
+    // This write is the only unlock.
+    if locked {
+        if let Err(e) = state.auth.sessions().unlock(&jti).await {
+            eprintln!("[authority/reauth] unlock: {e}");
+            return internal_error();
+        }
+    }
+    Json(json!({ "token": token })).into_response()
 }
 
 // ── GET /auth/status ──────────────────────────────────────────────────────────
@@ -483,6 +568,9 @@ pub fn router() -> Router<AppState> {
         .route("/auth/login/start",     post(auth_login_start))
         .route("/auth/login/finish",    post(auth_login_finish))
         .route("/auth/logout",          post(auth_logout))
+        .route("/auth/lock",            post(auth_lock))
+        .route("/auth/reauth/start",    post(auth_reauth_start))
+        .route("/auth/reauth/finish",   post(auth_reauth_finish))
         .route("/auth/status",          get(auth_status))
 }
 
@@ -510,5 +598,26 @@ mod register_pass_tests {
         let caller = handler.find(&["require_caller(&[", "\"gateway\"])"].concat()).expect("caller check");
         let first_use = handler.find(&["body.", "email_hash"].concat()).expect("first use of the body");
         assert!(caller < first_use, "the caller check must come before the body is used");
+    }
+
+    /// Lock, re-authentication and unlock: gateway only, the password proof comes BEFORE the unlock write, and the
+    /// fresh token is issued before the session is unlocked (a failure leaves it locked).
+    #[test]
+    fn unlock_only_after_the_password_was_proven() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        for name in ["async fn auth_lock(", "async fn auth_reauth_start(", "async fn auth_reauth_finish("] {
+            let h = &body[body.find(name).expect(name)..];
+            let h = &h[..h.find("\n}\n").unwrap()];
+            assert!(h.contains(&["require_caller(&[", "\"gateway\"])"].concat()), "{name}: gateway only");
+            assert!(h.contains(&["RequireRegistered", "AllowLocked"].concat()), "{name}: a registered account's own session");
+        }
+        let f = &body[body.find("async fn auth_reauth_finish(").unwrap()..];
+        let proof = f.find(&["opaque.reauth_", "finish("].concat()).expect("the proof");
+        let token = f.find(&["issue_reauthenticated_", "token("].concat()).expect("the fresh token");
+        let unlock = f.find(&["sessions().un", "lock("].concat()).expect("the unlock");
+        assert!(proof < token && token < unlock, "proof, then token, then unlock");
+        // and nothing else in the authority unlocks a session
+        assert_eq!(body.matches(&["sessions().un", "lock("].concat()).count(), 1);
     }
 }
