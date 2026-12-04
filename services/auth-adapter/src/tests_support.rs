@@ -1,6 +1,6 @@
 //! Shared test fixtures: fresh Ed25519 keys for every test and contexts built the way the services build theirs.
 
-use hmmly_auth_core::{generate_ed25519, Service, ServiceClaims, Signer};
+use hmmly_auth_core::{Service, ServiceClaims, Signer, generate_ed25519};
 use hmmly_auth_opaque::wire;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::Value;
@@ -17,7 +17,10 @@ pub(crate) fn hs256_sign(secret: &str, claims: &Value) -> String {
 }
 
 pub(crate) async fn db() -> Database {
-    mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200").await.unwrap().database("unused")
+    mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200")
+        .await
+        .unwrap()
+        .database("unused")
 }
 
 pub(crate) struct Pair {
@@ -45,11 +48,22 @@ pub(crate) struct Keys {
 
 impl Keys {
     pub fn new() -> Self {
-        Self { user: pair(), gateway_assertion: pair(), gateway: pair(), location: pair(), messages: pair(), favourites: pair(), attestation: pair() }
+        Self {
+            user: pair(),
+            gateway_assertion: pair(),
+            gateway: pair(),
+            location: pair(),
+            messages: pair(),
+            favourites: pair(),
+            attestation: pair(),
+        }
     }
 
     pub fn service_public_list(&self) -> String {
-        format!("gateway:{},location:{},messages:{},favourites:{}", self.gateway.public, self.location.public, self.messages.public, self.favourites.public)
+        format!(
+            "gateway:{},location:{},messages:{},favourites:{}",
+            self.gateway.public, self.location.public, self.messages.public, self.favourites.public
+        )
     }
 
     /// The variables a service with this role gets: everything it needs and nothing it must not have.
@@ -65,11 +79,17 @@ impl Keys {
             user_public: Some(format!("k1:{}", self.user.public)),
             user_signing: role.issues_user_tokens.then(|| wire::encode(&self.user.private)),
             service_public: role.verifies_service_tokens.then(|| self.service_public_list()),
-            service_signing: if role.signs_service_tokens { own_service_key.map(|k| wire::encode(&k.private)) } else { None },
-            assertion_public: (role.verifies_assertions || role.signs_assertions).then(|| format!("gw1:{}", self.gateway_assertion.public)),
+            service_signing: if role.signs_service_tokens {
+                own_service_key.map(|k| wire::encode(&k.private))
+            } else {
+                None
+            },
+            assertion_public: (role.verifies_assertions || role.signs_assertions)
+                .then(|| format!("gw1:{}", self.gateway_assertion.public)),
             assertion_signing: role.signs_assertions.then(|| wire::encode(&self.gateway_assertion.private)),
             attestation_signing: role.signs_attestations.then(|| wire::encode(&self.attestation.private)),
-            attestation_public: (role.signs_attestations || role.serves_attestation_key || role.consumes_attestations).then(|| format!("verification:{}", self.attestation.public)),
+            attestation_public: (role.signs_attestations || role.serves_attestation_key || role.consumes_attestations)
+                .then(|| format!("verification:{}", self.attestation.public)),
             ..KeyVars::default()
         }
     }
@@ -95,7 +115,10 @@ impl Keys {
             "favourites" => &self.favourites,
             other => panic!("no key for {other}"),
         };
-        Signer::<Service>::ed25519(&key.private, name).unwrap().issue(&ServiceClaims::new(name, Duration::from_secs(60))).unwrap()
+        Signer::<Service>::ed25519(&key.private, name)
+            .unwrap()
+            .issue(&ServiceClaims::new(name, Duration::from_secs(60)))
+            .unwrap()
     }
 
     pub async fn guest_token(&self, id: &str) -> String {
@@ -105,7 +128,14 @@ impl Keys {
     pub async fn user_token(&self, role: &str) -> String {
         self.issuer()
             .await
-            .issue_user_token(UserTokenParams { sub: "65f000000000000000000001", role, tier: "regular", tv: 3, account_type: "user", ttl_secs: 600 })
+            .issue_user_token(UserTokenParams {
+                sub: "65f000000000000000000001",
+                role,
+                tier: "regular",
+                tv: 3,
+                account_type: "user",
+                ttl_secs: 600,
+            })
             .unwrap()
     }
 }
@@ -126,4 +156,3 @@ pub(crate) fn b64url_decode(s: &str) -> Vec<u8> {
     }
     out
 }
-

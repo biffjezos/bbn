@@ -11,7 +11,14 @@ fn header(token: &str) -> Value {
 }
 
 fn params() -> UserTokenParams<'static> {
-    UserTokenParams { sub: "65f000000000000000000001", role: "user", tier: "regular", tv: 2, account_type: "user", ttl_secs: 600 }
+    UserTokenParams {
+        sub: "65f000000000000000000001",
+        role: "user",
+        tier: "regular",
+        tv: 2,
+        account_type: "user",
+        ttl_secs: 600,
+    }
 }
 
 fn build(keys: &Keys, role: Role, f: &dyn Fn(&mut KeyVars)) -> Result<AuthConfig, String> {
@@ -31,9 +38,15 @@ async fn the_issuer_signs_with_ed25519_and_every_verifier_accepts_it() {
 
     // a verify-only service, and the standalone decoder used by the gateway and the server
     let claims = keys.ctx(Role::USERS).await.decode_user_token(&token).unwrap();
-    assert_eq!((claims.sub.as_str(), claims.role.as_str(), claims.account_type.as_str()), ("65f000000000000000000001", "user", "user"));
+    assert_eq!(
+        (claims.sub.as_str(), claims.role.as_str(), claims.account_type.as_str()),
+        ("65f000000000000000000001", "user", "user")
+    );
     for role in [Role::SERVER, Role::GATEWAY] {
-        assert_eq!(TokenDecoder::from_config(&keys.config(role)).unwrap().decode(&token).unwrap().sub, "65f000000000000000000001");
+        assert_eq!(
+            TokenDecoder::from_config(&keys.config(role)).unwrap().decode(&token).unwrap().sub,
+            "65f000000000000000000001"
+        );
     }
     assert_eq!(header(&issuer.issue_guest_token("g1").unwrap())["alg"], "EdDSA");
 }
@@ -62,7 +75,10 @@ async fn forged_and_confused_tokens_are_refused() {
     let unknown = AuthContext::with_config(&AuthConfig::from_vars(Role::AUTHORITY, &v).unwrap(), db().await).unwrap();
     assert!(decoder.decode(&unknown.issue_user_token(params()).unwrap()).is_err(), "unknown kid");
     // HS256 token whose secret is the PUBLIC key (the classic confusion attack)
-    let confused = hs256_sign(&keys.user.public, &json!({ "sub": "x", "role": "admin", "account_type": "user", "tv": 0, "exp": now() + 600, "iat": now() }));
+    let confused = hs256_sign(
+        &keys.user.public,
+        &json!({ "sub": "x", "role": "admin", "account_type": "user", "tv": 0, "exp": now() + 600, "iat": now() }),
+    );
     assert!(decoder.decode(&confused).is_err());
     // alg none
     let none = format!("{}.{}.", "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0", "eyJzdWIiOiJ4Iiwicm9sZSI6ImFkbWluIn0");
@@ -72,21 +88,42 @@ async fn forged_and_confused_tokens_are_refused() {
 #[tokio::test]
 async fn every_role_needs_exactly_its_keys() {
     let keys = Keys::new();
-    for role in [Role::AUTHORITY, Role::USERS, Role::BLOCKS, Role::LOCATION, Role::MESSAGES, Role::FAVOURITES, Role::VERIFICATION, Role::GATEWAY, Role::SERVER] {
+    for role in [
+        Role::AUTHORITY,
+        Role::USERS,
+        Role::BLOCKS,
+        Role::LOCATION,
+        Role::MESSAGES,
+        Role::FAVOURITES,
+        Role::VERIFICATION,
+        Role::GATEWAY,
+        Role::SERVER,
+    ] {
         AuthConfig::from_vars(role, &keys.vars(role)).unwrap_or_else(|e| panic!("{}: {e}", role.audience));
     }
     // the public user keys are needed everywhere
     for role in [Role::AUTHORITY, Role::USERS, Role::GATEWAY, Role::SERVER] {
-        assert!(build(&keys, role, &|v| v.user_public = None).err().unwrap().contains("USER_TOKEN_PUBLIC_KEYS"), "{}", role.audience);
+        assert!(
+            build(&keys, role, &|v| v.user_public = None).err().unwrap().contains("USER_TOKEN_PUBLIC_KEYS"),
+            "{}",
+            role.audience
+        );
     }
     // only the authority has the signing key, and it must have it
-    assert!(build(&keys, Role::AUTHORITY, &|v| v.user_signing = None).err().unwrap().contains("USER_TOKEN_SIGNING_KEY"));
+    assert!(
+        build(&keys, Role::AUTHORITY, &|v| v.user_signing = None).err().unwrap().contains("USER_TOKEN_SIGNING_KEY")
+    );
     for role in [Role::USERS, Role::GATEWAY, Role::SERVER, Role::LOCATION] {
         let e = build(&keys, role, &|v| v.user_signing = Some(wire::encode(&keys.user.private))).err().unwrap();
         assert!(e.contains("must not be set"), "{}: {e}", role.audience);
     }
     // gateway assertions are needed by receivers and the gateway, not by the server
-    assert!(build(&keys, Role::MESSAGES, &|v| v.assertion_public = None).err().unwrap().contains("GATEWAY_ASSERTION_PUBLIC_KEYS"));
+    assert!(
+        build(&keys, Role::MESSAGES, &|v| v.assertion_public = None)
+            .err()
+            .unwrap()
+            .contains("GATEWAY_ASSERTION_PUBLIC_KEYS")
+    );
     assert!(build(&keys, Role::SERVER, &|v| v.assertion_public = None).is_ok());
 }
 
@@ -94,7 +131,10 @@ async fn every_role_needs_exactly_its_keys() {
 async fn misconfiguration_stops_the_service_with_a_clear_message() {
     let keys = Keys::new();
     let d = db().await;
-    let start = |f: &dyn Fn(&mut KeyVars)| match AuthContext::with_config(&build(&keys, Role::AUTHORITY, f).unwrap(), d.clone()) {
+    let start = |f: &dyn Fn(&mut KeyVars)| match AuthContext::with_config(
+        &build(&keys, Role::AUTHORITY, f).unwrap(),
+        d.clone(),
+    ) {
         Err(e) => e,
         Ok(_) => panic!("the service should have refused to start"),
     };
@@ -123,5 +163,9 @@ fn the_debug_output_never_contains_a_secret() {
     let shown = format!("{c:?}");
     assert!(!shown.contains(&wire::encode(&keys.user.private)), "{shown}");
     let g = format!("{:?}", keys.config(Role::GATEWAY));
-    assert!(!g.contains(&wire::encode(&keys.gateway_assertion.private)) && !g.contains(&wire::encode(&keys.gateway.private)), "{g}");
+    assert!(
+        !g.contains(&wire::encode(&keys.gateway_assertion.private))
+            && !g.contains(&wire::encode(&keys.gateway.private)),
+        "{g}"
+    );
 }

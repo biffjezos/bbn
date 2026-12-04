@@ -1,5 +1,4 @@
 /// Shared MongoDB document models used across multiple services.
-
 use serde::{Deserialize, Serialize};
 
 /// Block document as stored in the `blocks` collection.

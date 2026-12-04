@@ -43,7 +43,15 @@ async fn app(keys: &Keys) -> Router {
         .route(
             "/gateway",
             get(|AuthedByGateway(i): AuthedByGateway| async move {
-                format!("{}|{}|{}|{}|{:?}|{}", i.sub, i.role, i.tier, i.radii.nearby_m, i.radii.message_m, i.has_feature("x"))
+                format!(
+                    "{}|{}|{}|{}|{:?}|{}",
+                    i.sub,
+                    i.role,
+                    i.tier,
+                    i.radii.nearby_m,
+                    i.radii.message_m,
+                    i.has_feature("x")
+                )
             }),
         )
         .with_state(State { auth })
@@ -103,7 +111,10 @@ async fn issued_tokens_carry_no_personal_data() {
 
     let g = ctx.issue_guest_token("g-1").unwrap();
     let gj: Value = serde_json::from_slice(&b64url_decode(g.split('.').nth(1).unwrap())).unwrap();
-    assert_eq!((gj["role"].as_str(), gj["tier"].as_str(), gj["account_type"].as_str()), (Some("guest"), Some("guest"), Some("guest")));
+    assert_eq!(
+        (gj["role"].as_str(), gj["tier"].as_str(), gj["account_type"].as_str()),
+        (Some("guest"), Some("guest"), Some("guest"))
+    );
     assert!(gj.get("tv").is_none(), "guest tokens carry no token version");
     assert_eq!(gj["exp"].as_u64().unwrap() - gj["iat"].as_u64().unwrap(), 15 * 60);
 }
@@ -160,7 +171,8 @@ async fn hs256_tokens_are_refused_whatever_the_secret() {
         assert_eq!(st, StatusCode::UNAUTHORIZED, "HS256 token with secret '{secret}'");
     }
     // HS256 as a service token and as an identity header carrier
-    let svc = hs256_sign("some-secret", &json!({ "sub": "gateway", "role": "service", "exp": now() + 60, "iat": now() }));
+    let svc =
+        hs256_sign("some-secret", &json!({ "sub": "gateway", "role": "service", "exp": now() + 60, "iat": now() }));
     let (st, _) = call(&r, "/service", &[("x-service-token", svc)]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 }
@@ -254,13 +266,22 @@ async fn the_revocation_check_fails_closed_for_registered_tokens() {
     let keys = Keys::new();
     let ctx = keys.ctx(Role::USERS).await; // its database is unreachable in tests
     let claims = |role: &str, jti: Option<&str>| UserClaims {
-        sub: "65f000000000000000000001".into(), role: role.into(), tier: None, tv: Some(1),
-        account_type: "user".into(), jti: jti.map(String::from), exp: now() + 600, iat: now(),
+        sub: "65f000000000000000000001".into(),
+        role: role.into(),
+        tier: None,
+        tv: Some(1),
+        account_type: "user".into(),
+        jti: jti.map(String::from),
+        exp: now() + 600,
+        iat: now(),
     };
     assert!(ctx.check_not_revoked(&claims("guest", Some("j"))).await.is_ok(), "guests are not revocable");
     assert!(ctx.check_not_revoked(&claims("user", None)).await.is_ok(), "a token without an id cannot be looked up");
     for role in ["user", "admin", "venue_manager"] {
-        assert!(ctx.check_not_revoked(&claims(role, Some("j"))).await.is_err(), "{role}: unknown state is not 'not revoked'");
+        assert!(
+            ctx.check_not_revoked(&claims(role, Some("j"))).await.is_err(),
+            "{role}: unknown state is not 'not revoked'"
+        );
     }
 }
 
@@ -341,7 +362,11 @@ fn only_the_two_lock_tolerant_policies_let_a_locked_session_pass() {
 fn allow_locked_is_overridden_in_exactly_two_places() {
     let src = include_str!("lib.rs");
     let body = src.split("#[cfg(test)]").next().unwrap();
-    assert_eq!(body.matches(&["fn allow_", "locked("].concat()).count(), 2, "only AnyUserAllowLocked and RegisteredAllowLocked may opt in");
+    assert_eq!(
+        body.matches(&["fn allow_", "locked("].concat()).count(),
+        2,
+        "only AnyUserAllowLocked and RegisteredAllowLocked may opt in"
+    );
 }
 
 #[tokio::test]
@@ -349,7 +374,16 @@ async fn a_session_with_a_token_id_is_looked_up_and_a_guest_is_not() {
     // A guest or a token without an id is never "locked": nothing to look up (and nothing that could fail).
     let keys = Keys::new();
     let ctx = keys.ctx(Role::USERS).await; // its database is unreachable in tests
-    let mut c = UserClaims { sub: "g".into(), role: "guest".into(), tier: None, tv: None, account_type: "guest".into(), jti: Some("j".into()), exp: 0, iat: 0 };
+    let mut c = UserClaims {
+        sub: "g".into(),
+        role: "guest".into(),
+        tier: None,
+        tv: None,
+        account_type: "guest".into(),
+        jti: Some("j".into()),
+        exp: 0,
+        iat: 0,
+    };
     assert_eq!(ctx.session_status(&c).await.unwrap(), SessionStatus::Active);
     c.role = "user".into();
     c.jti = None;
@@ -367,7 +401,12 @@ fn a_state_outlives_every_token_of_the_session_even_after_a_reauthentication() {
     let keys_ctx_now = now_secs();
     let ext = || BbnExt { tier: None, account_type: "user".into() };
     // T1: issued long ago (short life); T2: the same session, re-authenticated just now with the longest allowed life
-    let t1 = Claims { jti: Some("j".repeat(32)), iat: keys_ctx_now - 3 * 86_400, exp: keys_ctx_now - 2 * 86_400, ..Claims::new("a", "user", Some(0), Duration::from_secs(60), ext()) };
+    let t1 = Claims {
+        jti: Some("j".repeat(32)),
+        iat: keys_ctx_now - 3 * 86_400,
+        exp: keys_ctx_now - 2 * 86_400,
+        ..Claims::new("a", "user", Some(0), Duration::from_secs(60), ext())
+    };
     let t2 = t1.reauthenticated(Duration::from_secs(MAX_USER_TOKEN_TTL_SECS));
     assert_eq!(t2.jti, t1.jti, "same session");
     let expiry = state_expiry(now_secs());
@@ -383,6 +422,10 @@ fn no_token_can_outlive_the_bound_a_state_is_kept_for() {
     // an admin setting far above the cap is clamped when the token is issued
     let src = include_str!("lib.rs");
     let body = src.split("#[cfg(test)]").next().unwrap();
-    assert_eq!(body.matches(&["ttl_secs.min(MAX_USER_TOKEN_", "TTL_SECS)"].concat()).count(), 2, "both issuing paths clamp the lifetime");
+    assert_eq!(
+        body.matches(&["ttl_secs.min(MAX_USER_TOKEN_", "TTL_SECS)"].concat()).count(),
+        2,
+        "both issuing paths clamp the lifetime"
+    );
     assert!(state_expiry(0) == MAX_USER_TOKEN_TTL_SECS && state_expiry(u64::MAX) == u64::MAX);
 }

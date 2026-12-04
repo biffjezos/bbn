@@ -67,7 +67,7 @@ pub fn current(kept: &RwLock<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{http::StatusCode, routing::get, Json, Router};
+    use axum::{Json, Router, http::StatusCode, routing::get};
     use serde_json::json;
 
     #[test]
@@ -75,7 +75,16 @@ mod tests {
         for w in ["off", "required", "later"] {
             assert_eq!(accept(&json!({ "mode": w })), Some(w));
         }
-        for bad in [json!({ "mode": "on" }), json!({ "mode": "Required" }), json!({ "mode": "" }), json!({ "mode": 1 }), json!({ "mode": null }), json!({}), json!("required"), json!(null)] {
+        for bad in [
+            json!({ "mode": "on" }),
+            json!({ "mode": "Required" }),
+            json!({ "mode": "" }),
+            json!({ "mode": 1 }),
+            json!({ "mode": null }),
+            json!({}),
+            json!("required"),
+            json!(null),
+        ] {
             assert_eq!(accept(&bad), None, "{bad}");
         }
     }
@@ -121,7 +130,9 @@ mod tests {
     async fn serve(app: Router) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
-        tokio::spawn(async move { axum::serve(l, app).await.unwrap(); });
+        tokio::spawn(async move {
+            axum::serve(l, app).await.unwrap();
+        });
         format!("http://127.0.0.1:{port}")
     }
 
@@ -132,11 +143,16 @@ mod tests {
             Json(json!({ "mode": if h.get("x-service-token").map(|v| v == "T").unwrap_or(false) { "later" } else { "off" } }))
         }))).await;
         assert_eq!(fetch(&http, &ok, "T").await, Some("later"), "the token was sent");
-        let err = serve(Router::new().route("/verify/mode", get(|| async { (StatusCode::UNAUTHORIZED, Json(json!({ "mode": "off" }))) }))).await;
+        let err = serve(
+            Router::new()
+                .route("/verify/mode", get(|| async { (StatusCode::UNAUTHORIZED, Json(json!({ "mode": "off" }))) })),
+        )
+        .await;
         assert_eq!(fetch(&http, &err, "T").await, None, "an error status is not an answer, whatever its body says");
         let junk = serve(Router::new().route("/verify/mode", get(|| async { "not json" }))).await;
         assert_eq!(fetch(&http, &junk, "T").await, None);
-        let unknown = serve(Router::new().route("/verify/mode", get(|| async { Json(json!({ "mode": "maybe" })) }))).await;
+        let unknown =
+            serve(Router::new().route("/verify/mode", get(|| async { Json(json!({ "mode": "maybe" })) }))).await;
         assert_eq!(fetch(&http, &unknown, "T").await, None, "an unknown word is not accepted");
         assert_eq!(fetch(&http, "http://127.0.0.1:1", "T").await, None, "unreachable");
     }

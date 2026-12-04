@@ -61,9 +61,20 @@ pub struct Role {
 
 impl Role {
     const fn backend(audience: &'static str, signs_service_tokens: bool) -> Self {
-        Self { audience, issues_user_tokens: false, signs_service_tokens, signs_assertions: false, verifies_service_tokens: true, verifies_assertions: true, signs_attestations: false, serves_attestation_key: false, consumes_attestations: false }
+        Self {
+            audience,
+            issues_user_tokens: false,
+            signs_service_tokens,
+            signs_assertions: false,
+            verifies_service_tokens: true,
+            verifies_assertions: true,
+            signs_attestations: false,
+            serves_attestation_key: false,
+            consumes_attestations: false,
+        }
     }
-    pub const AUTHORITY: Self = Self { issues_user_tokens: true, consumes_attestations: true, ..Self::backend("authority", false) };
+    pub const AUTHORITY: Self =
+        Self { issues_user_tokens: true, consumes_attestations: true, ..Self::backend("authority", false) };
     pub const USERS: Self = Self::backend("users", false);
     pub const BLOCKS: Self = Self::backend("blocks", false);
     pub const LOCATION: Self = Self::backend("location", true);
@@ -73,13 +84,27 @@ impl Role {
     pub const VERIFICATION: Self = Self { signs_attestations: true, ..Self::backend("verification", false) };
     /// The gateway signs service tokens and assertions and only verifies user tokens (cookie token, WebSocket).
     pub const GATEWAY: Self = Self {
-        audience: "gateway", issues_user_tokens: false, signs_service_tokens: true, signs_assertions: true,
-        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: false, consumes_attestations: false,
+        audience: "gateway",
+        issues_user_tokens: false,
+        signs_service_tokens: true,
+        signs_assertions: true,
+        verifies_service_tokens: false,
+        verifies_assertions: false,
+        signs_attestations: false,
+        serves_attestation_key: false,
+        consumes_attestations: false,
     };
     /// The public server only verifies user tokens (page guards, `/api/session`).
     pub const SERVER: Self = Self {
-        audience: "server", issues_user_tokens: false, signs_service_tokens: false, signs_assertions: false,
-        verifies_service_tokens: false, verifies_assertions: false, signs_attestations: false, serves_attestation_key: true, consumes_attestations: false,
+        audience: "server",
+        issues_user_tokens: false,
+        signs_service_tokens: false,
+        signs_assertions: false,
+        verifies_service_tokens: false,
+        verifies_assertions: false,
+        signs_attestations: false,
+        serves_attestation_key: true,
+        consumes_attestations: false,
     };
 }
 
@@ -194,7 +219,10 @@ impl AuthConfig {
     }
 
     pub fn from_vars(role: Role, v: &KeyVars) -> Result<Self, String> {
-        let user_public_keys = parse_public_keys(required(&v.user_public, "USER_TOKEN_PUBLIC_KEYS", "every service verifies login tokens")?, "USER_TOKEN_PUBLIC_KEYS")?;
+        let user_public_keys = parse_public_keys(
+            required(&v.user_public, "USER_TOKEN_PUBLIC_KEYS", "every service verifies login tokens")?,
+            "USER_TOKEN_PUBLIC_KEYS",
+        )?;
         if user_public_keys.is_empty() {
             return Err("USER_TOKEN_PUBLIC_KEYS is empty (no token could ever verify)".into());
         }
@@ -212,7 +240,10 @@ impl AuthConfig {
         };
 
         let service_public_keys = if role.verifies_service_tokens {
-            let keys = parse_public_keys(required(&v.service_public, "SERVICE_PUBLIC_KEYS", "this service receives service calls")?, "SERVICE_PUBLIC_KEYS")?;
+            let keys = parse_public_keys(
+                required(&v.service_public, "SERVICE_PUBLIC_KEYS", "this service receives service calls")?,
+                "SERVICE_PUBLIC_KEYS",
+            )?;
             if keys.is_empty() {
                 return Err("SERVICE_PUBLIC_KEYS is empty (no service call could ever verify)".into());
             }
@@ -229,7 +260,10 @@ impl AuthConfig {
         };
 
         let assertion_public_keys = if role.verifies_assertions || role.signs_assertions {
-            let keys = parse_public_keys(required(&v.assertion_public, "GATEWAY_ASSERTION_PUBLIC_KEYS", "identities come as signed assertions")?, "GATEWAY_ASSERTION_PUBLIC_KEYS")?;
+            let keys = parse_public_keys(
+                required(&v.assertion_public, "GATEWAY_ASSERTION_PUBLIC_KEYS", "identities come as signed assertions")?,
+                "GATEWAY_ASSERTION_PUBLIC_KEYS",
+            )?;
             if keys.is_empty() {
                 return Err("GATEWAY_ASSERTION_PUBLIC_KEYS is empty (no user could ever be identified)".into());
             }
@@ -251,10 +285,18 @@ impl AuthConfig {
         };
 
         let attestation_signing_key = if role.signs_attestations {
-            let b64 = required(&v.attestation_signing, "ATTESTATION_SIGNING_KEY", "this service signs the live human check's attestations")?;
+            let b64 = required(
+                &v.attestation_signing,
+                "ATTESTATION_SIGNING_KEY",
+                "this service signs the live human check's attestations",
+            )?;
             Some(wire::decode(b64).map_err(|_| "ATTESTATION_SIGNING_KEY is not valid base64".to_string())?)
         } else {
-            forbidden(&v.attestation_signing, "ATTESTATION_SIGNING_KEY", "only the verification service signs attestations")?;
+            forbidden(
+                &v.attestation_signing,
+                "ATTESTATION_SIGNING_KEY",
+                "only the verification service signs attestations",
+            )?;
             None
         };
         // Who uses the public key: the signer (required: start-up self-check), the public server (shows it to the page) and
@@ -262,11 +304,23 @@ impl AuthConfig {
         let uses_public = role.signs_attestations || role.serves_attestation_key || role.consumes_attestations;
         let attestation_public_keys = match (&v.attestation_public, uses_public, role.signs_attestations) {
             (Some(raw), true, _) => parse_public_keys(raw, "ATTESTATION_PUBLIC_KEYS")?,
-            (None, true, true) => return Err("ATTESTATION_PUBLIC_KEYS is required (the signer checks its own key at start)".into()),
+            (None, true, true) => {
+                return Err("ATTESTATION_PUBLIC_KEYS is required (the signer checks its own key at start)".into());
+            }
             _ => Vec::new(),
         };
 
-        Ok(Self { role, user_signing_key, user_public_keys, service_public_keys, service_signing_key, assertion_signing_key, assertion_public_keys, attestation_signing_key, attestation_public_keys })
+        Ok(Self {
+            role,
+            user_signing_key,
+            user_public_keys,
+            service_public_keys,
+            service_signing_key,
+            assertion_signing_key,
+            assertion_public_keys,
+            attestation_signing_key,
+            attestation_public_keys,
+        })
     }
 
     /// The verifier a service uses for assertions: the gateway's public keys, issuer `gateway`, and the service's own
@@ -342,11 +396,12 @@ impl AuthConfig {
     pub(crate) fn self_check(&self, signer: &Signer<User>, verifier: &Verifier<User>) -> Result<(), String> {
         let ext = BbnExt { tier: None, account_type: "probe".into() };
         let claims = Claims::new("probe", "guest", None, std::time::Duration::from_secs(60), ext);
-        let token = signer.issue(&claims).map_err(|e| format!("USER_TOKEN_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
-        verifier
-            .verify_user::<BbnExt>(&token)
-            .map(|_| ())
-            .map_err(|_| "USER_TOKEN_PUBLIC_KEYS must contain the public key of USER_TOKEN_SIGNING_KEY (under USER_TOKEN_KEY_ID)".to_string())
+        let token =
+            signer.issue(&claims).map_err(|e| format!("USER_TOKEN_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
+        verifier.verify_user::<BbnExt>(&token).map(|_| ()).map_err(|_| {
+            "USER_TOKEN_PUBLIC_KEYS must contain the public key of USER_TOKEN_SIGNING_KEY (under USER_TOKEN_KEY_ID)"
+                .to_string()
+        })
     }
 }
 

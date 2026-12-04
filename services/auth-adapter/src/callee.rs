@@ -14,8 +14,9 @@ use hmmly_auth_axum::ServiceAuth;
 use hmmly_auth_core::{Forwarded, Service, Verifier};
 
 use crate::{
+    ASSERTION_HEADER, ApiRejection, AssertionExt, AuthError, GatewayIdentity,
     config::{AuthConfig, Role},
-    header, ApiRejection, AssertionExt, AuthError, GatewayIdentity, ASSERTION_HEADER,
+    header,
 };
 
 /// Verify-only keys of a service without a database: the service tokens it accepts and the gateway's assertions

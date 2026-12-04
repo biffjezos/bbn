@@ -1,7 +1,10 @@
 //! The live human check's attestations: made with the verification service's own key, valid for one audience, never
 //! valid as any other kind of token, and the key variables follow the same rules as every other key.
 
-use std::{collections::HashSet, sync::{Arc, Mutex}};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 use hmmly_auth_core::{AttestationVerifier, UsedTokens, User, Verifier};
 use hmmly_auth_opaque::wire;
@@ -15,11 +18,15 @@ fn issuer(keys: &Keys) -> AttestationIssuer {
 
 /// What a consumer does: the public key under the key id `verification`, its own audience.
 fn verifier(keys: &Keys, audience: &str) -> AttestationVerifier {
-    AttestationVerifier::new().with_ed25519("verification", &wire::decode(&keys.attestation.public).unwrap()).unwrap().expect_audience(audience)
+    AttestationVerifier::new()
+        .with_ed25519("verification", &wire::decode(&keys.attestation.public).unwrap())
+        .unwrap()
+        .expect_audience(audience)
 }
 
 const SESSION: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
-const PK: &str = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const PK: &str =
+    "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 #[test]
 fn the_key_proof_names_the_session_the_challenge_and_the_key_for_the_browser() {
@@ -73,7 +80,8 @@ async fn no_other_kind_of_token_accepts_an_attestation() {
     let keys = Keys::new();
     let token = issuer(&keys).pass(SESSION, "blink", None).unwrap();
     // as a login token: the user decoder (the gateway's and the server's) with the attestation key registered too
-    let user_verifier = Verifier::<User>::new().with_ed25519("verification", &wire::decode(&keys.attestation.public).unwrap()).unwrap();
+    let user_verifier =
+        Verifier::<User>::new().with_ed25519("verification", &wire::decode(&keys.attestation.public).unwrap()).unwrap();
     assert!(user_verifier.verify_user::<BbnExt>(&token).is_err());
     assert!(keys.issuer().await.decode_user_token(&token).is_err());
     // and a login token is no attestation
@@ -93,7 +101,16 @@ fn the_key_variables_follow_the_rules_of_every_other_key() {
     v.attestation_public = None;
     assert!(AuthConfig::from_vars(Role::VERIFICATION, &v).err().unwrap().contains("ATTESTATION_PUBLIC_KEYS"));
     // nobody else may hold the signing key
-    for role in [Role::AUTHORITY, Role::USERS, Role::BLOCKS, Role::LOCATION, Role::MESSAGES, Role::FAVOURITES, Role::GATEWAY, Role::SERVER] {
+    for role in [
+        Role::AUTHORITY,
+        Role::USERS,
+        Role::BLOCKS,
+        Role::LOCATION,
+        Role::MESSAGES,
+        Role::FAVOURITES,
+        Role::GATEWAY,
+        Role::SERVER,
+    ] {
         let mut v = keys.vars(role);
         v.attestation_signing = Some(wire::encode(&keys.attestation.private));
         assert!(AuthConfig::from_vars(role, &v).err().unwrap().contains("must not be set"), "{}", role.audience);
@@ -170,7 +187,10 @@ async fn a_pass_is_accepted_once_and_names_the_session_the_challenge_and_the_hea
     let digest = "cd".repeat(32);
     let token = issuer(&keys).pass(SESSION, "both_palms", Some(&digest)).unwrap();
     let pass = c.consume_pass(&token).await.unwrap();
-    assert_eq!(pass, PassClaims { session_id: SESSION.into(), challenge: "both_palms".into(), headshot_sha256: Some(digest) });
+    assert_eq!(
+        pass,
+        PassClaims { session_id: SESSION.into(), challenge: "both_palms".into(), headshot_sha256: Some(digest) }
+    );
     assert!(matches!(c.consume_pass(&token).await, Err(AuthError::AttestationUsed)), "the second use is refused");
 }
 
@@ -233,7 +253,14 @@ async fn a_correctly_signed_pass_that_lives_longer_than_fifteen_minutes_is_refus
     let c = consumer(&keys, MemoryUsed::default());
     let signer = hmmly_auth_core::AttestationSigner::ed25519(&keys.attestation.private, "verification").unwrap();
     let make = |minutes: u64| {
-        let a = hmmly_auth_core::Attestation::new("verification", SESSION, "authority", std::time::Duration::from_secs(minutes * 60), PassExt { challenge: "blink".into(), hs: None }).unwrap();
+        let a = hmmly_auth_core::Attestation::new(
+            "verification",
+            SESSION,
+            "authority",
+            std::time::Duration::from_secs(minutes * 60),
+            PassExt { challenge: "blink".into(), hs: None },
+        )
+        .unwrap();
         signer.issue(&a).unwrap()
     };
     assert!(c.consume_pass(&make(20)).await.is_err(), "20 minutes is above what this consumer accepts");

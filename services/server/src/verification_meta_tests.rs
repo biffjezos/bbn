@@ -5,7 +5,10 @@ use std::fs;
 
 fn meta_line() -> String {
     let base = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/templates/base.html")).unwrap();
-    base.lines().find(|l| l.contains("verification-keys")).expect("base.html has the verification-keys meta line").to_string()
+    base.lines()
+        .find(|l| l.contains("verification-keys"))
+        .expect("base.html has the verification-keys meta line")
+        .to_string()
 }
 
 fn render(keys: Option<&str>) -> String {
@@ -17,7 +20,12 @@ fn render(keys: Option<&str>) -> String {
 #[test]
 fn the_page_shows_the_pinned_key_when_it_is_configured() {
     let html = render(Some("verification:JDLCZEHfGlOgO8o3S3ItLldcl3GfoRdlVbfX8SleHlk="));
-    assert!(html.contains(r#"<meta name="verification-keys" content="verification:JDLCZEHfGlOgO8o3S3ItLldcl3GfoRdlVbfX8SleHlk=">"#), "{html}");
+    assert!(
+        html.contains(
+            r#"<meta name="verification-keys" content="verification:JDLCZEHfGlOgO8o3S3ItLldcl3GfoRdlVbfX8SleHlk=">"#
+        ),
+        "{html}"
+    );
 }
 
 #[test]

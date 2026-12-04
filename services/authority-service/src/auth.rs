@@ -6,20 +6,20 @@
 // account document. EMAIL_PEPPER / OPAQUE_SERVER_SETUP are unchanged env vars.
 
 use axum::{
+    Router,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Json},
     routing::{get, post},
-    Router,
 };
 use base64::prelude::*;
 use bbn_auth::{ApiRejection, AuthTokenAllowLocked, RequireRegisteredAllowLocked, ServiceToken, UserTokenParams};
-use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime};
+use mongodb::bson::{Binary, DateTime, doc, spec::BinarySubtype};
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{gate::View, AppState};
+use crate::{AppState, gate::View};
 
 /// The app is closed for this action (see gate.rs). `APP_CLOSED` also makes the browser sign the user out.
 fn closed() -> axum::response::Response {
@@ -30,7 +30,8 @@ fn closed() -> axum::response::Response {
 async fn gate_view(state: &AppState) -> Result<View, axum::response::Response> {
     state.gate.view(&state.db).await.map_err(|e| {
         eprintln!("[authority/gate] {e}");
-        (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" }))).into_response()
+        (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" })))
+            .into_response()
     })
 }
 
@@ -57,17 +58,17 @@ fn sanitize_role(role: Option<&str>) -> &str {
 #[derive(serde::Deserialize)]
 pub struct UserForLogin {
     #[serde(rename = "_id")]
-    pub id:            mongodb::bson::oid::ObjectId,
-    pub nickname:      String,
-    pub sex:           Option<String>,
-    pub tier:          Option<String>,
-    pub role:          Option<String>,
+    pub id: mongodb::bson::oid::ObjectId,
+    pub nickname: String,
+    pub sex: Option<String>,
+    pub tier: Option<String>,
+    pub role: Option<String>,
     #[serde(rename = "accountType")]
-    pub account_type:  String,
+    pub account_type: String,
     #[serde(rename = "tokenVersion")]
     pub token_version: Option<i32>,
     #[serde(rename = "verifiedAt")]
-    pub verified_at:   Option<mongodb::bson::DateTime>,
+    pub verified_at: Option<mongodb::bson::DateTime>,
 }
 
 const GUEST_TTL_MS: u64 = 15 * 60 * 1000;
@@ -80,11 +81,7 @@ struct GuestBody {
     guest_id: Option<String>,
 }
 
-async fn auth_guest(
-    _: ServiceToken,
-    State(state): State<AppState>,
-    Json(body): Json<GuestBody>,
-) -> impl IntoResponse {
+async fn auth_guest(_: ServiceToken, State(state): State<AppState>, Json(body): Json<GuestBody>) -> impl IntoResponse {
     match gate_view(&state).await {
         Ok(v) if v.mode.allows_guest() => {}
         Ok(_) => return closed(),
@@ -96,20 +93,25 @@ async fn auth_guest(
     if guest_id.is_empty() || guest_id.len() > 64 {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid guestId." }))).into_response();
     }
-    let upsert = state.db
+    let upsert = state
+        .db
         .collection::<mongodb::bson::Document>("sessions")
         .update_one(
             doc! { "guestId": &guest_id },
             doc! { "$set": { "guestId": &guest_id, "createdAt": DateTime::now() } },
         )
-        .upsert(true).await;
+        .upsert(true)
+        .await;
     if let Err(e) = upsert {
         eprintln!("[authority/guest] session upsert: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
     }
     match state.auth.issue_guest_token(&guest_id) {
         Ok(token) => Json(json!({ "token": token, "expiresIn": GUEST_TTL_MS })).into_response(),
-        Err(e)    => { eprintln!("[authority/guest] jwt sign: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Err(e) => {
+            eprintln!("[authority/guest] jwt sign: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -118,7 +120,7 @@ async fn auth_guest(
 #[derive(Deserialize)]
 struct RegisterStartBody {
     #[serde(rename = "emailHash")]
-    email_hash:           String,
+    email_hash: String,
     #[serde(rename = "registrationRequest")]
     registration_request: String,
 }
@@ -138,7 +140,7 @@ async fn auth_register_start(
     }
     match state.opaque.register_start(&body.email_hash, &body.registration_request) {
         Ok(response) => Json(json!({ "registrationResponse": response })).into_response(),
-        Err(e)       => ApiRejection(e).into_response(),
+        Err(e) => ApiRejection(e).into_response(),
     }
 }
 
@@ -160,9 +162,12 @@ async fn claim_first_admin_slot(
     let users = db.collection::<Document>("users");
     let lock = db.collection::<Document>("meta_registration");
     for _ in 0..2 {
-        match lock.insert_one(doc! {
-            "_id": FIRST_ACCOUNT_ID, "userId": new_id, "createdAt": DateTime::now(),
-        }).await {
+        match lock
+            .insert_one(doc! {
+                "_id": FIRST_ACCOUNT_ID, "userId": new_id, "createdAt": DateTime::now(),
+            })
+            .await
+        {
             Ok(_) => return Ok(true),
             Err(e) if e.to_string().contains("11000") => {
                 let Some(held) = lock.find_one(doc! { "_id": FIRST_ACCOUNT_ID }).await? else { continue };
@@ -182,8 +187,10 @@ async fn claim_first_admin_slot(
 }
 
 async fn release_first_account_claim(db: &mongodb::Database, id: mongodb::bson::oid::ObjectId) {
-    let _ = db.collection::<mongodb::bson::Document>("meta_registration")
-        .delete_one(doc! { "_id": FIRST_ACCOUNT_ID, "userId": id }).await;
+    let _ = db
+        .collection::<mongodb::bson::Document>("meta_registration")
+        .delete_one(doc! { "_id": FIRST_ACCOUNT_ID, "userId": id })
+        .await;
 }
 
 // ── POST /auth/register/finish ────────────────────────────────────────────────
@@ -191,23 +198,23 @@ async fn release_first_account_claim(db: &mongodb::Database, id: mongodb::bson::
 #[derive(Deserialize)]
 struct RegisterFinishBody {
     #[serde(rename = "emailHash")]
-    email_hash:          String,
+    email_hash: String,
     #[serde(rename = "registrationUpload")]
     registration_upload: String,
-    nickname:            Option<String>,
-    age:                 Option<serde_json::Value>,
-    sex:                 Option<String>,
+    nickname: Option<String>,
+    age: Option<serde_json::Value>,
+    sex: Option<String>,
     #[serde(rename = "guestId")]
-    guest_id:            Option<String>,
+    guest_id: Option<String>,
     /// Only used (and required) while the app waits for its first admin (state SetupOpen).
     #[serde(rename = "adminSetupCode")]
-    admin_setup_code:    Option<String>,
+    admin_setup_code: Option<String>,
     /// The pass from the live human check (verification service), single use.
-    attestation:         Option<String>,
+    attestation: Option<String>,
     /// Stamped by the GATEWAY from its kept copy of the verification mode (it overwrites whatever the browser sent).
     /// Missing or unknown counts as `required`: a registration is never let through unchecked by accident.
     #[serde(rename = "verificationMode")]
-    verification_mode:   Option<String>,
+    verification_mode: Option<String>,
 }
 
 async fn auth_register_finish(
@@ -216,7 +223,9 @@ async fn auth_register_finish(
     Json(body): Json<RegisterFinishBody>,
 ) -> impl IntoResponse {
     // `verificationMode` in the body is trusted only because ONLY the gateway may call this (it stamps the value).
-    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    if let Err(r) = svc.require_caller(&["gateway"]) {
+        return r.into_response();
+    }
     if !is_valid_email_hash(&body.email_hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid emailHash." }))).into_response();
     }
@@ -228,11 +237,19 @@ async fn auth_register_finish(
         Ok(v) if v.mode.allows_admin_registration() => {
             let Some(code) = &state.gate.setup_code else { return closed() };
             if !state.gate.attempts.allowed() {
-                return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many wrong codes. Try again later.", "code": "SETUP_LOCKED" }))).into_response();
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({ "error": "Too many wrong codes. Try again later.", "code": "SETUP_LOCKED" })),
+                )
+                    .into_response();
             }
             if !body.admin_setup_code.as_deref().is_some_and(|given| code.matches(given)) {
                 state.gate.attempts.failed();
-                return (StatusCode::FORBIDDEN, Json(json!({ "error": "The admin setup code is wrong.", "code": "SETUP_CODE_INVALID" }))).into_response();
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "error": "The admin setup code is wrong.", "code": "SETUP_CODE_INVALID" })),
+                )
+                    .into_response();
             }
             true
         }
@@ -243,28 +260,53 @@ async fn auth_register_finish(
     let mut verified_challenge: Option<String> = None;
     // The first admin (registration with the setup code) needs no camera check: the app is closed then, nobody has a
     // guest token to start one, and the setup code is the proof. Everybody else follows the mode.
-    let needs_pass = !admin_registration && bbn_auth::VerificationMode::registration_needs_pass(body.verification_mode.as_deref());
+    let needs_pass =
+        !admin_registration && bbn_auth::VerificationMode::registration_needs_pass(body.verification_mode.as_deref());
     if needs_pass || body.attestation.as_deref().is_some_and(|p| !p.is_empty()) {
         let Some(consumer) = state.attestations.clone() else {
-            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Verification is not available right now.", "code": "NOT_CONFIGURED" }))).into_response();
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "Verification is not available right now.", "code": "NOT_CONFIGURED" })),
+            )
+                .into_response();
         };
         let pass = body.attestation.as_deref().unwrap_or("");
         if pass.is_empty() || pass.len() > 4096 {
-            return (StatusCode::FORBIDDEN, Json(json!({ "error": "Verify with the camera first.", "code": "VERIFICATION_REQUIRED" }))).into_response();
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "Verify with the camera first.", "code": "VERIFICATION_REQUIRED" })),
+            )
+                .into_response();
         }
         match consumer.consume_pass(pass).await {
             Ok(p) => verified_challenge = Some(p.challenge),
-            Err(bbn_auth::AuthError::AttestationInvalid) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The check is not valid. Start again.", "code": "ATTESTATION_INVALID" }))).into_response(),
-            Err(bbn_auth::AuthError::AttestationUsed) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The check was already used. Start again.", "code": "ATTESTATION_USED" }))).into_response(),
-            Err(e) => { eprintln!("[authority/register/finish] pass: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+            Err(bbn_auth::AuthError::AttestationInvalid) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": "The check is not valid. Start again.", "code": "ATTESTATION_INVALID" })),
+                )
+                    .into_response();
+            }
+            Err(bbn_auth::AuthError::AttestationUsed) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": "The check was already used. Start again.", "code": "ATTESTATION_USED" })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                eprintln!("[authority/register/finish] pass: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
         }
     }
     let record_bytes = match state.opaque.register_finish(&body.registration_upload) {
-        Ok(r)  => r,
+        Ok(r) => r,
         Err(e) => return ApiRejection(e).into_response(),
     };
     let db_email_hash = match state.opaque.stored_identifier(&body.email_hash) {
-        Ok(h)  => h,
+        Ok(h) => h,
         Err(e) => return ApiRejection(e).into_response(),
     };
     let opaque_binary = Binary { subtype: BinarySubtype::Generic, bytes: record_bytes };
@@ -274,7 +316,8 @@ async fn auth_register_finish(
     };
     let nickname = nickname_raw.trim().to_string();
     if nickname.len() < 2 || nickname.len() > 32 {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nickname must be 2–32 characters." }))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nickname must be 2–32 characters." })))
+            .into_response();
     }
     if !["m", "f"].contains(&sex.as_str()) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "sex must be 'm' or 'f'." }))).into_response();
@@ -292,7 +335,11 @@ async fn auth_register_finish(
         match claim_first_admin_slot(&state.db, new_id).await {
             Ok(true) => true,
             Ok(false) => return closed(),
-            Err(e) => { eprintln!("[authority/register/finish] slot: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+            Err(e) => {
+                eprintln!("[authority/register/finish] slot: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
         }
     } else {
         false
@@ -317,12 +364,21 @@ async fn auth_register_finish(
         release_first_account_claim(&state.db, new_id).await;
     }
     let inserted_id = match insert_result {
-        Ok(r)  => match r.inserted_id.as_object_id() {
+        Ok(r) => match r.inserted_id.as_object_id() {
             Some(oid) => oid.to_hex(),
-            None => { eprintln!("[authority/register/finish] non-ObjectId _id"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+            None => {
+                eprintln!("[authority/register/finish] non-ObjectId _id");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
         },
-        Err(e) if e.to_string().contains("11000") => return (StatusCode::CONFLICT, Json(json!({ "error": "Email already in use." }))).into_response(),
-        Err(e) => { eprintln!("[authority/register/finish] insert: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Err(e) if e.to_string().contains("11000") => {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "Email already in use." }))).into_response();
+        }
+        Err(e) => {
+            eprintln!("[authority/register/finish] insert: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     if let Some(ref guest_id) = body.guest_id {
@@ -338,17 +394,27 @@ async fn auth_register_finish(
 
     let token = match state.auth.issue_user_token(UserTokenParams {
         sub: &inserted_id,
-        role: new_role, tier: "regular", tv: 0, account_type: "user",
+        role: new_role,
+        tier: "regular",
+        tv: 0,
+        account_type: "user",
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
-        Ok(t)  => t,
-        Err(e) => { eprintln!("[authority/register/finish] jwt: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[authority/register/finish] jwt: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
     if admin_registration {
         // The app has its admin: its state changes now (to Lockdown while the setup code is still set).
         state.gate.invalidate();
     }
-    (StatusCode::CREATED, Json(json!({ "token": token, "nickname": nickname, "sex": sex, "tier": "regular", "role": new_role }))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(json!({ "token": token, "nickname": nickname, "sex": sex, "tier": "regular", "role": new_role })),
+    )
+        .into_response()
 }
 
 // ── POST /auth/login/start ────────────────────────────────────────────────────
@@ -356,7 +422,7 @@ async fn auth_register_finish(
 #[derive(Deserialize)]
 struct LoginStartBody {
     #[serde(rename = "emailHash")]
-    email_hash:         String,
+    email_hash: String,
     #[serde(rename = "credentialRequest")]
     credential_request: String,
 }
@@ -375,7 +441,7 @@ async fn auth_login_start(
         Err(r) => return r,
     }
     match state.opaque.login_start(&body.email_hash, &body.credential_request).await {
-        Ok(c)  => Json(json!({ "credentialResponse": c.response, "stateToken": c.state_token })).into_response(),
+        Ok(c) => Json(json!({ "credentialResponse": c.response, "stateToken": c.state_token })).into_response(),
         Err(e) => ApiRejection(e).into_response(),
     }
 }
@@ -385,13 +451,13 @@ async fn auth_login_start(
 #[derive(Deserialize)]
 struct LoginFinishBody {
     #[serde(rename = "emailHash")]
-    email_hash:              String,
+    email_hash: String,
     #[serde(rename = "credentialFinalization")]
     credential_finalization: String,
     #[serde(rename = "stateToken")]
-    state_token:             String,
+    state_token: String,
     #[serde(rename = "guestId")]
-    guest_id:                Option<String>,
+    guest_id: Option<String>,
 }
 
 async fn auth_login_finish(
@@ -404,7 +470,7 @@ async fn auth_login_finish(
     }
     // The library verifies the proof and returns the account that was bound at login/start.
     let account = match state.opaque.login_finish(&body.state_token, &body.credential_finalization).await {
-        Ok(a)  => a,
+        Ok(a) => a,
         Err(e) => return ApiRejection(e).into_response(),
     };
     let Ok(account_oid) = mongodb::bson::oid::ObjectId::parse_str(&account) else {
@@ -412,12 +478,17 @@ async fn auth_login_finish(
     };
     let user = match state.db.collection::<UserForLogin>("users").find_one(doc! { "_id": account_oid }).await {
         Ok(Some(u)) => u,
-        Ok(None)    => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Invalid credentials." }))).into_response(),
-        Err(e)      => { eprintln!("[authority/login/finish] db: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(None) => {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Invalid credentials." }))).into_response();
+        }
+        Err(e) => {
+            eprintln!("[authority/login/finish] db: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
     let tier = sanitize_tier(user.tier.as_deref()).to_string();
     let role = sanitize_role(user.role.as_deref()).to_string();
-    let tv   = user.token_version.unwrap_or(0).max(0) as u32;
+    let tv = user.token_version.unwrap_or(0).max(0) as u32;
     // Checked after the password proof, so the answer does not tell who has which account. With an admin and a
     // setup code still set (Lockdown) only the admin gets in.
     match gate_view(&state).await {
@@ -428,7 +499,11 @@ async fn auth_login_finish(
 
     // An api-user must have passed the live human check; the same rule is applied on every request (verify.rs).
     if bbn_auth::roles::needs_verification(&role) && user.verified_at.is_none() {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "This account is not verified.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "This account is not verified.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED })),
+        )
+            .into_response();
     }
 
     if let Some(ref guest_id) = body.guest_id {
@@ -444,11 +519,17 @@ async fn auth_login_finish(
 
     let token = match state.auth.issue_user_token(UserTokenParams {
         sub: &user.id.to_hex(),
-        role: &role, tier: &tier, tv, account_type: &user.account_type,
+        role: &role,
+        tier: &tier,
+        tv,
+        account_type: &user.account_type,
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
-        Ok(t)  => t,
-        Err(e) => { eprintln!("[authority/login/finish] jwt: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[authority/login/finish] jwt: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
     Json(json!({ "token": token, "nickname": user.nickname, "sex": user.sex.as_deref().unwrap_or(""), "tier": tier, "role": role, "accountType": user.account_type })).into_response()
 }
@@ -459,8 +540,14 @@ async fn auth_login_finish(
 // public server's logout, with the user's own token as bearer. Guests and tokens without an id have nothing
 // to revoke.
 
-pub async fn auth_logout(svc: ServiceToken, AuthTokenAllowLocked(claims): AuthTokenAllowLocked, State(state): State<AppState>) -> impl IntoResponse {
-    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+pub async fn auth_logout(
+    svc: ServiceToken,
+    AuthTokenAllowLocked(claims): AuthTokenAllowLocked,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    if let Err(r) = svc.require_caller(&["gateway"]) {
+        return r.into_response();
+    }
     if let (Some(jti), true) = (&claims.jti, bbn_auth::roles::is_registered(&claims.role)) {
         if let Err(e) = state.auth.sessions().revoke(jti).await {
             eprintln!("[authority/logout] revoke: {e}");
@@ -489,7 +576,7 @@ struct ReauthFinishBody {
     #[serde(rename = "credentialFinalization")]
     credential_finalization: String,
     #[serde(rename = "stateToken")]
-    state_token:             String,
+    state_token: String,
 }
 
 fn internal_error() -> axum::response::Response {
@@ -501,14 +588,23 @@ async fn auth_lock(
     RequireRegisteredAllowLocked(claims, _locked): RequireRegisteredAllowLocked,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    if let Err(r) = svc.require_caller(&["gateway"]) {
+        return r.into_response();
+    }
     // A token without an id cannot be locked: refuse loudly, never pretend.
     let Some(jti) = &claims.jti else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "This session cannot be locked.", "code": "NOT_LOCKABLE" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "This session cannot be locked.", "code": "NOT_LOCKABLE" })),
+        )
+            .into_response();
     };
     match state.auth.sessions().lock(jti).await {
         Ok(()) => Json(json!({ "locked": true })).into_response(),
-        Err(e) => { eprintln!("[authority/lock] {e}"); internal_error() }
+        Err(e) => {
+            eprintln!("[authority/lock] {e}");
+            internal_error()
+        }
     }
 }
 
@@ -518,9 +614,11 @@ async fn auth_reauth_start(
     State(state): State<AppState>,
     Json(body): Json<ReauthStartBody>,
 ) -> impl IntoResponse {
-    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    if let Err(r) = svc.require_caller(&["gateway"]) {
+        return r.into_response();
+    }
     match state.opaque.reauth_start(&claims.sub, &body.credential_request).await {
-        Ok(c)  => Json(json!({ "credentialResponse": c.response, "stateToken": c.state_token })).into_response(),
+        Ok(c) => Json(json!({ "credentialResponse": c.response, "stateToken": c.state_token })).into_response(),
         Err(e) => ApiRejection(e).into_response(),
     }
 }
@@ -531,9 +629,15 @@ async fn auth_reauth_finish(
     State(state): State<AppState>,
     Json(body): Json<ReauthFinishBody>,
 ) -> impl IntoResponse {
-    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    if let Err(r) = svc.require_caller(&["gateway"]) {
+        return r.into_response();
+    }
     let Some(jti) = claims.jti.clone() else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "This session cannot be re-authenticated.", "code": "NOT_LOCKABLE" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "This session cannot be re-authenticated.", "code": "NOT_LOCKABLE" })),
+        )
+            .into_response();
     };
     // The password must be proven again for THIS session's account, before anything changes.
     if let Err(e) = state.opaque.reauth_finish(&claims.sub, &body.state_token, &body.credential_finalization).await {
@@ -542,8 +646,11 @@ async fn auth_reauth_finish(
     // Issue the fresh token first: if that fails the session stays locked.
     let ttl = *state.user_jwt_ttl_secs.read().unwrap();
     let token = match state.auth.issue_reauthenticated_token(&claims, ttl) {
-        Ok(t)  => t,
-        Err(e) => { eprintln!("[authority/reauth] token: {e}"); return internal_error(); }
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[authority/reauth] token: {e}");
+            return internal_error();
+        }
     };
     // This write is the only unlock.
     if locked {
@@ -571,16 +678,16 @@ async fn auth_status(_: ServiceToken, State(state): State<AppState>) -> impl Int
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/auth/guest",           post(auth_guest))
-        .route("/auth/register/start",  post(auth_register_start))
+        .route("/auth/guest", post(auth_guest))
+        .route("/auth/register/start", post(auth_register_start))
         .route("/auth/register/finish", post(auth_register_finish))
-        .route("/auth/login/start",     post(auth_login_start))
-        .route("/auth/login/finish",    post(auth_login_finish))
-        .route("/auth/logout",          post(auth_logout))
-        .route("/auth/lock",            post(auth_lock))
-        .route("/auth/reauth/start",    post(auth_reauth_start))
-        .route("/auth/reauth/finish",   post(auth_reauth_finish))
-        .route("/auth/status",          get(auth_status))
+        .route("/auth/login/start", post(auth_login_start))
+        .route("/auth/login/finish", post(auth_login_finish))
+        .route("/auth/logout", post(auth_logout))
+        .route("/auth/lock", post(auth_lock))
+        .route("/auth/reauth/start", post(auth_reauth_start))
+        .route("/auth/reauth/finish", post(auth_reauth_finish))
+        .route("/auth/status", get(auth_status))
 }
 
 #[cfg(test)]
@@ -590,7 +697,8 @@ mod register_pass_tests {
     fn the_pass_is_consumed_before_the_account_is_inserted() {
         let src = include_str!("auth.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
-        let consume = body.find(&["consumer.", "consume_pass"].concat()).expect("register/finish must consume the pass");
+        let consume =
+            body.find(&["consumer.", "consume_pass"].concat()).expect("register/finish must consume the pass");
         let insert = body.find(&["insert_one(", "new_user)"].concat()).expect("the account insert");
         assert!(consume < insert, "the pass must be consumed before the account exists");
         assert!(body.contains(&["new_user.insert(\"verified", "At\""].concat()));
@@ -601,7 +709,9 @@ mod register_pass_tests {
     fn the_first_admin_needs_no_pass_but_everybody_else_does() {
         let src = include_str!("auth.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
-        assert!(body.contains(&["let needs_pass = !admin_", "registration &&"].concat()));
+        // layout-independent: the formatter may break the line anywhere
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        assert!(squash(body).contains(&squash(&["let needs_pass = !admin_", "registration &&"].concat())));
     }
 
     /// Owner decision (2026-12-03): the camera check is waived ONLY for the first admin, i.e. while the app is closed
@@ -660,7 +770,10 @@ mod register_pass_tests {
             let h = &body[body.find(name).expect(name)..];
             let h = &h[..h.find("\n}\n").unwrap()];
             assert!(h.contains(&["require_caller(&[", "\"gateway\"])"].concat()), "{name}: gateway only");
-            assert!(h.contains(&["RequireRegistered", "AllowLocked"].concat()), "{name}: a registered account's own session");
+            assert!(
+                h.contains(&["RequireRegistered", "AllowLocked"].concat()),
+                "{name}: a registered account's own session"
+            );
         }
         let f = &body[body.find("async fn auth_reauth_finish(").unwrap()..];
         let proof = f.find(&["opaque.reauth_", "finish("].concat()).expect("the proof");

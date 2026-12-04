@@ -5,14 +5,14 @@
 //! and short-lived, and one cannot be made without a live capture. That is the property this feature offers.
 
 use axum::{
+    Router,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Json, Response},
     routing::post,
-    Router,
 };
 use bbn_auth::{AuthError, RequireRegistered, ServiceToken};
-use mongodb::bson::{doc, oid::ObjectId, DateTime};
+use mongodb::bson::{DateTime, doc, oid::ObjectId};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -49,8 +49,12 @@ async fn verify_account(
     }
     let pass = match consumer.consume_pass(&body.attestation).await {
         Ok(p) => p,
-        Err(AuthError::AttestationInvalid) => return fail(StatusCode::UNAUTHORIZED, "ATTESTATION_INVALID", "The check is not valid. Start again."),
-        Err(AuthError::AttestationUsed) => return fail(StatusCode::UNAUTHORIZED, "ATTESTATION_USED", "The check was already used. Start again."),
+        Err(AuthError::AttestationInvalid) => {
+            return fail(StatusCode::UNAUTHORIZED, "ATTESTATION_INVALID", "The check is not valid. Start again.");
+        }
+        Err(AuthError::AttestationUsed) => {
+            return fail(StatusCode::UNAUTHORIZED, "ATTESTATION_USED", "The check was already used. Start again.");
+        }
         Err(e) => {
             eprintln!("[authority/verification] {e}");
             return fail(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL", "Internal error.");

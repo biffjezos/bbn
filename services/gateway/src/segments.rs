@@ -12,7 +12,7 @@
 
 use axum::{
     extract::{FromRequestParts, Path},
-    http::{request::Parts, StatusCode},
+    http::{StatusCode, request::Parts},
     response::{IntoResponse, Json, Response},
 };
 use serde_json::json;
@@ -37,7 +37,8 @@ macro_rules! validated_path {
         impl<S: Send + Sync> FromRequestParts<S> for $ty {
             type Rejection = Response;
             async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
-                let Path(raw) = Path::<String>::from_request_parts(parts, state).await.map_err(|e| e.into_response())?;
+                let Path(raw) =
+                    Path::<String>::from_request_parts(parts, state).await.map_err(|e| e.into_response())?;
                 if $check(&raw) { Ok(Self(raw)) } else { Err(bad_segment()) }
             }
         }
@@ -49,24 +50,41 @@ validated_path!(NamePath, is_name);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{routing::get, Router};
+    use axum::{Router, routing::get};
 
     #[test]
     fn ids_and_names() {
         assert!(is_oid("65f000000000000000000001"));
         assert!(is_oid("65F0000000000000000000AB"));
-        for bad in ["", "65f00000000000000000000", "65f0000000000000000000011", "../admin/users", "65f00000000000000000000g", "65f000000000000000000001?x", "65f0000000000000000000 1"] {
+        for bad in [
+            "",
+            "65f00000000000000000000",
+            "65f0000000000000000000011",
+            "../admin/users",
+            "65f00000000000000000000g",
+            "65f000000000000000000001?x",
+            "65f0000000000000000000 1",
+        ] {
             assert!(!is_oid(bad), "{bad:?}");
         }
         assert!(is_name("regular") && is_name("message_online") && is_name("a-b_9"));
-        for bad in ["", "../x", "a/b", "a?b", "a b", "ä", &"x".repeat(65)] { assert!(!is_name(bad), "{bad:?}"); }
+        for bad in ["", "../x", "a/b", "a?b", "a b", "ä", &"x".repeat(65)] {
+            assert!(!is_name(bad), "{bad:?}");
+        }
     }
 
     // Guard: a handler that takes a raw `Path<String>` would bring the traversal back.
     #[test]
     fn handlers_never_take_a_raw_path_parameter() {
-        for (name, src) in [("handlers.rs", include_str!("handlers.rs")), ("ws.rs", include_str!("ws.rs")), ("main.rs", include_str!("main.rs"))] {
-            assert!(!src.contains("Path<String>"), "{name} uses a raw Path<String>: use OidPath or NamePath (segments.rs)");
+        for (name, src) in [
+            ("handlers.rs", include_str!("handlers.rs")),
+            ("ws.rs", include_str!("ws.rs")),
+            ("main.rs", include_str!("main.rs")),
+        ] {
+            assert!(
+                !src.contains("Path<String>"),
+                "{name} uses a raw Path<String>: use OidPath or NamePath (segments.rs)"
+            );
         }
     }
 
@@ -78,12 +96,27 @@ mod tests {
             .route("/api/tiers/{tier}/info", get(|NamePath(t): NamePath| async move { t }));
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
-        tokio::spawn(async move { axum::serve(l, app).await.unwrap(); });
+        tokio::spawn(async move {
+            axum::serve(l, app).await.unwrap();
+        });
         let c = reqwest::Client::new();
-        let get = |p: &str| { let c = c.clone(); let u = format!("http://127.0.0.1:{port}{p}"); async move { let r = c.get(u).send().await.unwrap(); (r.status().as_u16(), r.text().await.unwrap()) } };
+        let get = |p: &str| {
+            let c = c.clone();
+            let u = format!("http://127.0.0.1:{port}{p}");
+            async move {
+                let r = c.get(u).send().await.unwrap();
+                (r.status().as_u16(), r.text().await.unwrap())
+            }
+        };
 
         assert_eq!(get("/api/users/65f000000000000000000001/profile").await, (200, "65f000000000000000000001".into()));
-        for evil in ["..%2Fadmin%2Fusers", "..%2F..%2Finternal%2Fsettings%3F", "65f000000000000000000001%3Fx%3D1", "%2e%2e%2fadmin", "internal%2Frange-sync"] {
+        for evil in [
+            "..%2Fadmin%2Fusers",
+            "..%2F..%2Finternal%2Fsettings%3F",
+            "65f000000000000000000001%3Fx%3D1",
+            "%2e%2e%2fadmin",
+            "internal%2Frange-sync",
+        ] {
             let (st, body) = get(&format!("/api/users/{evil}/profile")).await;
             assert_eq!(st, 400, "{evil}: {body}");
             assert!(body.contains("INVALID_ID"));

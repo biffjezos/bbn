@@ -8,22 +8,20 @@ use std::env;
 use std::sync::Arc;
 
 use axum::{
+    Router,
     extract::{FromRef, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Json},
     routing::{delete, get, patch, post, put},
-    Router,
 };
 use bbn_auth::{ApiRejection, AuthContext, AuthError, AuthToken, BbnOpaque, RequireRegistered, ServiceToken};
-use common::{
-    mongo::safe_object_id,
-};
+use common::mongo::safe_object_id;
 use futures_util::TryStreamExt;
 use mongodb::{
-    bson::{doc, Binary, DateTime as BsonDateTime, Document},
-    bson::spec::BinarySubtype,
-    options::{IndexOptions, ReturnDocument},
     Client, Database, IndexModel,
+    bson::spec::BinarySubtype,
+    bson::{Binary, DateTime as BsonDateTime, Document, doc},
+    options::{IndexOptions, ReturnDocument},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,9 +29,9 @@ use serde_json::json;
 // ── Config ────────────────────────────────────────────────────────────────────
 
 struct Config {
-    port:                   u16,
-    mongo_uri:              String,
-    db_name:                String,
+    port: u16,
+    mongo_uri: String,
+    db_name: String,
     opaque_server_setup_b64: String,
 }
 
@@ -48,9 +46,9 @@ impl Config {
             ));
         }
         Ok(Self {
-            port:                   env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
-            mongo_uri:              env::var("MONGO_URI").unwrap(),
-            db_name:                env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
+            port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
+            mongo_uri: env::var("MONGO_URI").unwrap(),
+            db_name: env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
             opaque_server_setup_b64: env::var("OPAQUE_SERVER_SETUP").unwrap(),
         })
     }
@@ -60,18 +58,22 @@ impl Config {
 
 #[derive(Clone)]
 struct AppState {
-    db:                 Database,
+    db: Database,
     auth: AuthContext,
-    opaque:             Arc<BbnOpaque>,
+    opaque: Arc<BbnOpaque>,
     /// SELF_PROMOTION_GUARD (default on): an admin cannot change their own tier or role.
     self_promotion_guard: bool,
 }
 
 impl FromRef<AppState> for AuthContext {
-    fn from_ref(state: &AppState) -> Self { state.auth.clone() }
+    fn from_ref(state: &AppState) -> Self {
+        state.auth.clone()
+    }
 }
 impl FromRef<AppState> for Database {
-    fn from_ref(state: &AppState) -> Self { state.db.clone() }
+    fn from_ref(state: &AppState) -> Self {
+        state.db.clone()
+    }
 }
 
 // ── DB document types ─────────────────────────────────────────────────────────
@@ -79,57 +81,57 @@ impl FromRef<AppState> for Database {
 #[derive(Deserialize)]
 struct SearchUserDoc {
     #[serde(rename = "_id")]
-    id:           mongodb::bson::oid::ObjectId,
-    nickname:     Option<String>,
-    age:          Option<i32>,
-    sex:          Option<String>,
+    id: mongodb::bson::oid::ObjectId,
+    nickname: Option<String>,
+    age: Option<i32>,
+    sex: Option<String>,
     #[serde(rename = "accountType")]
     account_type: String,
 }
 
 #[derive(Deserialize)]
 struct ProfileDoc {
-    nickname:              Option<String>,
-    age:                   Option<i32>,
-    sex:                   Option<String>,
+    nickname: Option<String>,
+    age: Option<i32>,
+    sex: Option<String>,
     #[serde(rename = "publicKey")]
-    public_key:            Option<String>,
+    public_key: Option<String>,
     #[serde(rename = "accountType")]
-    account_type:          String,
+    account_type: String,
     #[serde(rename = "managerId")]
-    manager_id:            Option<String>,
+    manager_id: Option<String>,
     #[serde(rename = "venueName")]
-    venue_name:            Option<String>,
-    description:           Option<String>,
+    venue_name: Option<String>,
+    description: Option<String>,
     #[serde(rename = "openingHours")]
-    opening_hours:         Option<String>,
+    opening_hours: Option<String>,
     #[serde(rename = "locationType")]
-    location_type:         Option<String>,
-    address:               Option<String>,
+    location_type: Option<String>,
+    address: Option<String>,
     #[serde(rename = "canReceiveMessages")]
-    can_receive_messages:  Option<bool>,
+    can_receive_messages: Option<bool>,
     /// When the account passed the live human check (set by the authority); the page only learns the yes/no.
     #[serde(rename = "verifiedAt")]
-    verified_at:           Option<mongodb::bson::DateTime>,
+    verified_at: Option<mongodb::bson::DateTime>,
 }
 
 #[derive(Deserialize)]
 struct AdminUserDoc {
     #[serde(rename = "_id")]
-    id:            mongodb::bson::oid::ObjectId,
-    nickname:      Option<String>,
-    age:           Option<i32>,
-    sex:           Option<String>,
-    tier:          Option<String>,
-    role:          Option<String>,
+    id: mongodb::bson::oid::ObjectId,
+    nickname: Option<String>,
+    age: Option<i32>,
+    sex: Option<String>,
+    tier: Option<String>,
+    role: Option<String>,
     #[serde(rename = "accountType")]
-    account_type:  String,
+    account_type: String,
     #[serde(rename = "managerId")]
-    manager_id:    Option<String>,
+    manager_id: Option<String>,
     #[serde(rename = "tokenVersion")]
     token_version: Option<i32>,
     #[serde(rename = "createdAt")]
-    created_at:    Option<BsonDateTime>,
+    created_at: Option<BsonDateTime>,
 }
 
 #[derive(Deserialize)]
@@ -148,12 +150,14 @@ struct OnlineLocDoc {
 
 /// Escape regex special characters (matches JS behaviour).
 fn regex_escape(s: &str) -> String {
-    s.chars().flat_map(|c| match c {
-        '.' | '+' | '?' | '^' | '$' | '{' | '}' | '(' | ')' | '|' | '[' | ']' | '\\' | '*' => {
-            vec!['\\', c]
-        }
-        _ => vec![c],
-    }).collect()
+    s.chars()
+        .flat_map(|c| match c {
+            '.' | '+' | '?' | '^' | '$' | '{' | '}' | '(' | ')' | '|' | '[' | ']' | '\\' | '*' => {
+                vec!['\\', c]
+            }
+            _ => vec![c],
+        })
+        .collect()
 }
 
 /// `SELF_PROMOTION_GUARD`: on by default (unset, empty, `on` or `1`), off only with `off` or `0`. Anything else stops the
@@ -183,8 +187,10 @@ fn may_delete_account(role: &str, admin_count: u64) -> bool {
 
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
     match state.db.run_command(doc! { "ping": 1 }).await {
-        Ok(_)  => Json(json!({ "ok": true })).into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "error": "DB unreachable" }))).into_response(),
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "error": "DB unreachable" }))).into_response()
+        }
     }
 }
 
@@ -197,23 +203,26 @@ async fn get_me(
 ) -> impl IntoResponse {
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
     };
 
-    let user: Option<Document> = match state.db.collection::<Document>("users")
+    let user: Option<Document> = match state
+        .db
+        .collection::<Document>("users")
         .find_one(doc! { "_id": oid })
         .projection(doc! { "passwordHash": 0 })
         .await
     {
-        Ok(u)  => u,
-        Err(e) => { eprintln!("[users/me GET] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("[users/me GET] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     match user {
-        None    => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
-        Some(d) => {
-            Json(me_view(&d)).into_response()
-        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Some(d) => Json(me_view(&d)).into_response(),
     }
 }
 
@@ -233,19 +242,18 @@ fn me_view(d: &Document) -> serde_json::Value {
     v
 }
 
-
 // ── PUT /users/me ─────────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
 struct UpdateMeBody {
-    nickname:              Option<String>,
+    nickname: Option<String>,
     #[serde(rename = "venueName")]
-    venue_name:            Option<String>,
-    age:                   Option<serde_json::Value>,
-    sex:                   Option<String>,
-    tier:                  Option<serde_json::Value>,
+    venue_name: Option<String>,
+    age: Option<serde_json::Value>,
+    sex: Option<String>,
+    tier: Option<serde_json::Value>,
     /// Preferred interface language, e.g. "en", "de", "de-AT" (the server picks the closest available one).
-    language:              Option<String>,
+    language: Option<String>,
 }
 
 /// A language code like "de" or "de-AT": letters/digits and single dashes only, max 12 characters.
@@ -268,7 +276,9 @@ async fn put_me(
 
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
+        None => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     let mut update = doc! {};
@@ -276,7 +286,8 @@ async fn put_me(
     if let Some(nick) = body.nickname {
         let nick = nick.trim().to_string();
         if nick.len() < 2 || nick.len() > 32 {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nickname must be 2–32 characters." }))).into_response();
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nickname must be 2–32 characters." })))
+                .into_response();
         }
         update.insert("nickname", &nick);
     }
@@ -284,7 +295,8 @@ async fn put_me(
     if let Some(vname) = body.venue_name {
         let vname = vname.trim().to_string();
         if vname.len() < 2 || vname.len() > 64 {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Venue name must be 2–64 characters." }))).into_response();
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Venue name must be 2–64 characters." })))
+                .into_response();
         }
         update.insert("venueName", &vname);
         // Keep nickname in sync so map/favourites display the venue name
@@ -325,9 +337,8 @@ async fn put_me(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nothing to update." }))).into_response();
     }
 
-    if let Err(e) = state.db.collection::<Document>("users")
-        .update_one(doc! { "_id": oid }, doc! { "$set": update.clone() })
-        .await
+    if let Err(e) =
+        state.db.collection::<Document>("users").update_one(doc! { "_id": oid }, doc! { "$set": update.clone() }).await
     {
         eprintln!("[users/me PUT] update: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
@@ -335,11 +346,19 @@ async fn put_me(
 
     // Keep location doc in sync
     let mut loc_update = doc! {};
-    if let Some(sex) = update.get_str("sex").ok() { loc_update.insert("sex", sex); }
-    if let Some(nick) = update.get_str("nickname").ok() { loc_update.insert("nickname", nick); }
-    if let Some(vname) = update.get_str("venueName").ok() { loc_update.insert("venueName", vname); }
+    if let Some(sex) = update.get_str("sex").ok() {
+        loc_update.insert("sex", sex);
+    }
+    if let Some(nick) = update.get_str("nickname").ok() {
+        loc_update.insert("nickname", nick);
+    }
+    if let Some(vname) = update.get_str("venueName").ok() {
+        loc_update.insert("venueName", vname);
+    }
     if !loc_update.is_empty() {
-        let _ = state.db.collection::<Document>("locations")
+        let _ = state
+            .db
+            .collection::<Document>("locations")
             .update_one(doc! { "userId": &claims.sub }, doc! { "$set": loc_update })
             .await;
     }
@@ -350,17 +369,18 @@ async fn put_me(
 // ── DELETE /users/me ──────────────────────────────────────────────────────────
 
 async fn cascade_delete_venue(db: &mongodb::Database, venue_id_str: &str) {
-    let c_messages  = db.collection::<Document>("messages");
+    let c_messages = db.collection::<Document>("messages");
     let c_favourites = db.collection::<Document>("favourites");
-    let c_blocks    = db.collection::<Document>("blocks");
-    let c_users     = db.collection::<Document>("users");
+    let c_blocks = db.collection::<Document>("blocks");
+    let c_users = db.collection::<Document>("users");
     let oid = match safe_object_id(venue_id_str) {
         Some(id) => id,
-        None     => return,
+        None => return,
     };
     let _ = tokio::join!(
         c_messages.delete_many(doc! { "$or": [{ "fromUserId": venue_id_str }, { "toUserId": venue_id_str }] }),
-        c_favourites.delete_many(doc! { "$or": [{ "ownerUserId": venue_id_str }, { "favouriteUserId": venue_id_str }] }),
+        c_favourites
+            .delete_many(doc! { "$or": [{ "ownerUserId": venue_id_str }, { "favouriteUserId": venue_id_str }] }),
         c_blocks.delete_many(doc! { "$or": [{ "blockerUserId": venue_id_str }, { "blockedUserId": venue_id_str }] }),
         c_users.delete_one(doc! { "_id": oid }),
     );
@@ -373,14 +393,25 @@ async fn delete_me(
 ) -> impl IntoResponse {
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
+        None => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
     let id = &claims.sub;
 
     if bbn_auth::roles::is_admin(&claims.role) {
-        let admins = match state.db.collection::<Document>("users").count_documents(doc! { "role": bbn_auth::roles::ADMIN }).await {
-            Ok(n)  => n,
-            Err(e) => { eprintln!("[users/me DELETE] admin count: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        let admins = match state
+            .db
+            .collection::<Document>("users")
+            .count_documents(doc! { "role": bbn_auth::roles::ADMIN })
+            .await
+        {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("[users/me DELETE] admin count: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
         };
         if !may_delete_account(&claims.role, admins) {
             return (StatusCode::CONFLICT, Json(json!({ "error": "The last admin cannot delete the account: make another account admin first.", "code": "LAST_ADMIN" }))).into_response();
@@ -390,25 +421,34 @@ async fn delete_me(
     // If this is a venue manager, cascade-delete all linked venues first.
     if bbn_auth::roles::is_venue_manager(&claims.role) {
         #[derive(Deserialize)]
-        struct VenueIdDoc { #[serde(rename = "_id")] id: mongodb::bson::oid::ObjectId }
-        let venue_ids: Vec<String> = match state.db
+        struct VenueIdDoc {
+            #[serde(rename = "_id")]
+            id: mongodb::bson::oid::ObjectId,
+        }
+        let venue_ids: Vec<String> = match state
+            .db
             .collection::<VenueIdDoc>("users")
             .find(doc! { "accountType": "venue", "managerId": id })
             .projection(doc! { "_id": 1 })
             .await
         {
-            Ok(cursor) => cursor.try_collect::<Vec<_>>().await.unwrap_or_default()
-                .into_iter().map(|v| v.id.to_hex()).collect(),
-            Err(e) => { eprintln!("[users/me DELETE] venue lookup: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+            Ok(cursor) => {
+                cursor.try_collect::<Vec<_>>().await.unwrap_or_default().into_iter().map(|v| v.id.to_hex()).collect()
+            }
+            Err(e) => {
+                eprintln!("[users/me DELETE] venue lookup: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
         };
         for vid in venue_ids {
             cascade_delete_venue(&state.db, &vid).await;
         }
     }
 
-    let c_users     = state.db.collection::<Document>("users");
-    let c_locs      = state.db.collection::<Document>("locations");
-    let c_messages  = state.db.collection::<Document>("messages");
+    let c_users = state.db.collection::<Document>("users");
+    let c_locs = state.db.collection::<Document>("locations");
+    let c_messages = state.db.collection::<Document>("messages");
     let c_favourites = state.db.collection::<Document>("favourites");
     let (r1, r2, r3, r4) = tokio::join!(
         c_users.delete_one(doc! { "_id": oid }),
@@ -429,13 +469,13 @@ async fn delete_me(
 
 #[derive(Deserialize)]
 struct SearchQuery {
-    nickname:     Option<String>,
+    nickname: Option<String>,
     #[serde(rename = "ageMin")]
-    age_min:      Option<i32>,
+    age_min: Option<i32>,
     #[serde(rename = "ageMax")]
-    age_max:      Option<i32>,
-    sex:          Option<String>,
-    online:       Option<String>,
+    age_max: Option<i32>,
+    sex: Option<String>,
+    online: Option<String>,
     #[serde(rename = "accountType")]
     account_type: Option<String>,
 }
@@ -472,19 +512,29 @@ async fn search_users(
     }
 
     let mut age_filter = doc! {};
-    if let Some(min) = q.age_min { age_filter.insert("$gte", min); }
-    if let Some(max) = q.age_max { age_filter.insert("$lte", max); }
-    if !age_filter.is_empty() { filter.insert("age", age_filter); }
+    if let Some(min) = q.age_min {
+        age_filter.insert("$gte", min);
+    }
+    if let Some(max) = q.age_max {
+        age_filter.insert("$lte", max);
+    }
+    if !age_filter.is_empty() {
+        filter.insert("age", age_filter);
+    }
 
-    let users: Vec<SearchUserDoc> = match state.db
+    let users: Vec<SearchUserDoc> = match state
+        .db
         .collection::<SearchUserDoc>("users")
         .find(filter)
         .projection(doc! { "nickname": 1, "age": 1, "sex": 1, "accountType": 1 })
         .limit(50)
         .await
     {
-        Ok(c)  => c.try_collect().await.unwrap_or_default(),
-        Err(e) => { eprintln!("[users/search] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(c) => c.try_collect().await.unwrap_or_default(),
+        Err(e) => {
+            eprintln!("[users/search] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     if users.is_empty() {
@@ -493,43 +543,48 @@ async fn search_users(
 
     let user_ids: Vec<String> = users.iter().map(|u| u.id.to_hex()).collect();
     let cutoff = BsonDateTime::from_millis(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64 - 10 * 60 * 1000,
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 - 10 * 60 * 1000,
     );
 
-    let online_docs: Vec<OnlineLocDoc> = match state.db
+    let online_docs: Vec<OnlineLocDoc> = match state
+        .db
         .collection::<OnlineLocDoc>("locations")
         .find(doc! { "userId": { "$in": &user_ids }, "updatedAt": { "$gt": cutoff } })
         .projection(doc! { "userId": 1 })
         .await
     {
-        Ok(c)  => c.try_collect().await.unwrap_or_default(),
+        Ok(c) => c.try_collect().await.unwrap_or_default(),
         Err(_) => vec![],
     };
 
-    let online_set: std::collections::HashSet<&str> = online_docs.iter()
-        .map(|l| l.user_id.as_str())
-        .collect();
+    let online_set: std::collections::HashSet<&str> = online_docs.iter().map(|l| l.user_id.as_str()).collect();
 
-    let mut results: Vec<_> = users.iter().map(|u| {
-        let uid = u.id.to_hex();
-        let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
-        json!({
-            "userId":      uid,
-            "nickname":    u.nickname.as_deref(),
-            "age":         u.age,
-            "sex":         u.sex.as_deref(),
-            "online":      is_online,
-            "accountType": u.account_type,
+    let mut results: Vec<_> = users
+        .iter()
+        .map(|u| {
+            let uid = u.id.to_hex();
+            let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
+            json!({
+                "userId":      uid,
+                "nickname":    u.nickname.as_deref(),
+                "age":         u.age,
+                "sex":         u.sex.as_deref(),
+                "online":      is_online,
+                "accountType": u.account_type,
+            })
         })
-    }).collect();
+        .collect();
 
     if let Some(ref online_filter) = q.online {
         results.retain(|r| {
             let is_online = r["online"].as_bool().unwrap_or(false);
-            if online_filter == "yes" { is_online } else if online_filter == "no" { !is_online } else { true }
+            if online_filter == "yes" {
+                is_online
+            } else if online_filter == "no" {
+                !is_online
+            } else {
+                true
+            }
         });
     }
 
@@ -546,7 +601,7 @@ async fn get_profile(
 ) -> impl IntoResponse {
     let oid = match safe_object_id(&user_id) {
         Some(id) => id,
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
     };
 
     // Block check — registered viewers only (guests cannot block or be blocked)
@@ -554,7 +609,9 @@ async fn get_profile(
     if bbn_auth::roles::is_registered(&claims.role) && !bbn_auth::roles::is_admin(&claims.role) {
         let viewer_id = &claims.sub;
         let target_id = &user_id;
-        let block = match state.db.collection::<Document>("blocks")
+        let block = match state
+            .db
+            .collection::<Document>("blocks")
             .find_one(doc! {
                 "$or": [
                     { "blockerUserId": viewer_id, "blockedUserId": target_id },
@@ -563,8 +620,12 @@ async fn get_profile(
             })
             .await
         {
-            Ok(b)  => b,
-            Err(e) => { eprintln!("[users/profile GET] block check: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("[users/profile GET] block check: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
         };
 
         if let Some(ref b) = block {
@@ -597,7 +658,8 @@ async fn get_profile(
                 "canReceiveMessages":  user.can_receive_messages.unwrap_or(true),
                 "verified":            user.verified_at.is_some(),
                 "blockedByViewer":     true,
-            })).into_response();
+            }))
+            .into_response();
         }
     }
 
@@ -625,7 +687,8 @@ async fn get_profile(
         "address":            user.address.as_deref(),
         "canReceiveMessages": user.can_receive_messages.unwrap_or(true),
         "verified":           user.verified_at.is_some(),
-    })).into_response()
+    }))
+    .into_response()
 }
 
 // ── PUT /users/me/keys ────────────────────────────────────────────────────────
@@ -633,7 +696,7 @@ async fn get_profile(
 #[derive(Deserialize)]
 struct KeysBody {
     #[serde(rename = "publicKey")]
-    public_key:            Option<String>,
+    public_key: Option<String>,
     #[serde(rename = "encryptedPrivateKey")]
     encrypted_private_key: Option<serde_json::Value>,
 }
@@ -645,28 +708,38 @@ async fn put_keys(
     Json(body): Json<KeysBody>,
 ) -> impl IntoResponse {
     let (Some(pk), Some(epk)) = (body.public_key, body.encrypted_private_key) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "publicKey and encryptedPrivateKey required." }))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "publicKey and encryptedPrivateKey required." })))
+            .into_response();
     };
     let epk_bson = match mongodb::bson::to_bson(&epk) {
-        Ok(b)  => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid encryptedPrivateKey." }))).into_response(),
+        Ok(b) => b,
+        Err(_) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid encryptedPrivateKey." }))).into_response();
+        }
     };
 
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
+        None => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     // The public key is fixed once set (contacts pin it). Setting it for the first time, or re-sending the same
     // key with a new wrapped private key, is allowed; any other key is refused.
     let filter = doc! { "$and": [ doc! { "_id": oid }, key_unchanged_filter(&pk) ] };
-    match state.db.collection::<Document>("users")
+    match state
+        .db
+        .collection::<Document>("users")
         .update_one(filter, doc! { "$set": { "publicKey": pk, "encryptedPrivateKey": epk_bson } })
         .await
     {
         Ok(r) if r.matched_count == 1 => Json(json!({ "ok": true })).into_response(),
-        Ok(_)  => key_locked(),
-        Err(e) => { eprintln!("[users/me/keys PUT] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Ok(_) => key_locked(),
+        Err(e) => {
+            eprintln!("[users/me/keys PUT] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -679,22 +752,29 @@ async fn get_keys(
 ) -> impl IntoResponse {
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
+        None => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
-    match state.db.collection::<Document>("users")
+    match state
+        .db
+        .collection::<Document>("users")
         .find_one(doc! { "_id": oid })
         .projection(doc! { "publicKey": 1, "encryptedPrivateKey": 1, "_id": 0 })
         .await
     {
         Ok(Some(d)) => {
-            let pk:  Option<&str>          = d.get_str("publicKey").ok();
-            let epk: Option<serde_json::Value> = d.get("encryptedPrivateKey")
-                .and_then(|b| mongodb::bson::from_bson(b.clone()).ok());
+            let pk: Option<&str> = d.get_str("publicKey").ok();
+            let epk: Option<serde_json::Value> =
+                d.get("encryptedPrivateKey").and_then(|b| mongodb::bson::from_bson(b.clone()).ok());
             Json(json!({ "publicKey": pk, "encryptedPrivateKey": epk })).into_response()
         }
-        Ok(None)    => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
-        Err(e)      => { eprintln!("[users/me/keys GET] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[users/me/keys GET] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -707,20 +787,25 @@ async fn get_preferences(
 ) -> impl IntoResponse {
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
     };
 
-    let user: Option<Document> = match state.db.collection::<Document>("users")
+    let user: Option<Document> = match state
+        .db
+        .collection::<Document>("users")
         .find_one(doc! { "_id": oid })
         .projection(doc! { "preferences": 1 })
         .await
     {
-        Ok(u)  => u,
-        Err(e) => { eprintln!("[users/me/preferences GET] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("[users/me/preferences GET] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
-    let prefs        = user.as_ref().and_then(|d| d.get_document("preferences").ok());
-    let map_zoom     = prefs.and_then(|p| p.get_i32("mapZoom").ok()).unwrap_or(17);
+    let prefs = user.as_ref().and_then(|d| d.get_document("preferences").ok());
+    let map_zoom = prefs.and_then(|p| p.get_i32("mapZoom").ok()).unwrap_or(17);
     let show_fav_pins = prefs.and_then(|p| p.get_bool("showFavPins").ok()).unwrap_or(true);
 
     Json(json!({ "mapZoom": map_zoom, "showFavPins": show_fav_pins })).into_response()
@@ -731,7 +816,7 @@ async fn get_preferences(
 #[derive(Deserialize)]
 struct PreferencesBody {
     #[serde(rename = "mapZoom")]
-    map_zoom:      Option<serde_json::Value>,
+    map_zoom: Option<serde_json::Value>,
     #[serde(rename = "showFavPins")]
     show_fav_pins: Option<bool>,
 }
@@ -744,7 +829,7 @@ async fn put_preferences(
 ) -> impl IntoResponse {
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
     };
 
     let mut update = doc! {};
@@ -769,12 +854,12 @@ async fn put_preferences(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nothing to update." }))).into_response();
     }
 
-    match state.db.collection::<Document>("users")
-        .update_one(doc! { "_id": oid }, doc! { "$set": update })
-        .await
-    {
-        Ok(_)  => Json(json!({ "ok": true })).into_response(),
-        Err(e) => { eprintln!("[users/me/preferences PUT] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+    match state.db.collection::<Document>("users").update_one(doc! { "_id": oid }, doc! { "$set": update }).await {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => {
+            eprintln!("[users/me/preferences PUT] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -782,8 +867,8 @@ async fn put_preferences(
 
 #[derive(Deserialize)]
 struct AdminSearchQuery {
-    q:            Option<String>,
-    by:           Option<String>,
+    q: Option<String>,
+    by: Option<String>,
     #[serde(rename = "accountType")]
     account_type: Option<String>,
 }
@@ -795,7 +880,8 @@ async fn admin_get_users(
     Query(q): Query<AdminSearchQuery>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
 
     let mut filter = doc! {};
@@ -803,13 +889,15 @@ async fn admin_get_users(
         let trimmed = query_str.trim();
         if !trimmed.is_empty() {
             match q.by.as_deref() {
-                Some("id")    => {
-                    match safe_object_id(trimmed) {
-                        Some(oid) => { filter.insert("_id", oid); }
-                        None      => return Json(json!({ "users": [] })).into_response(),
+                Some("id") => match safe_object_id(trimmed) {
+                    Some(oid) => {
+                        filter.insert("_id", oid);
                     }
+                    None => return Json(json!({ "users": [] })).into_response(),
+                },
+                Some("role") => {
+                    filter.insert("role", trimmed);
                 }
-                Some("role")  => { filter.insert("role", trimmed); }
                 _ => {
                     let esc = regex_escape(trimmed);
                     filter.insert("nickname", doc! { "$regex": esc, "$options": "i" });
@@ -824,15 +912,19 @@ async fn admin_get_users(
         }
     }
 
-    let users: Vec<AdminUserDoc> = match state.db
+    let users: Vec<AdminUserDoc> = match state
+        .db
         .collection::<AdminUserDoc>("users")
         .find(filter)
         .projection(doc! { "passwordHash": 0, "publicKey": 0, "encryptedPrivateKey": 0 })
         .limit(50)
         .await
     {
-        Ok(c)  => c.try_collect().await.unwrap_or_default(),
-        Err(e) => { eprintln!("[admin/users GET] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(c) => c.try_collect().await.unwrap_or_default(),
+        Err(e) => {
+            eprintln!("[admin/users GET] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     if users.is_empty() {
@@ -841,43 +933,42 @@ async fn admin_get_users(
 
     let user_ids: Vec<String> = users.iter().map(|u| u.id.to_hex()).collect();
     let cutoff = BsonDateTime::from_millis(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64 - 10 * 60_000,
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 - 10 * 60_000,
     );
 
-    let online_docs: Vec<OnlineLocDoc> = match state.db
+    let online_docs: Vec<OnlineLocDoc> = match state
+        .db
         .collection::<OnlineLocDoc>("locations")
         .find(doc! { "userId": { "$in": &user_ids }, "updatedAt": { "$gt": cutoff } })
         .projection(doc! { "userId": 1 })
         .await
     {
-        Ok(c)  => c.try_collect().await.unwrap_or_default(),
+        Ok(c) => c.try_collect().await.unwrap_or_default(),
         Err(_) => vec![],
     };
 
-    let online_set: std::collections::HashSet<&str> = online_docs.iter()
-        .map(|l| l.user_id.as_str())
-        .collect();
+    let online_set: std::collections::HashSet<&str> = online_docs.iter().map(|l| l.user_id.as_str()).collect();
 
-    let result: Vec<_> = users.iter().map(|u| {
-        let uid = u.id.to_hex();
-        let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
-        json!({
-            "userId":       uid,
-            "nickname":     u.nickname.as_deref(),
-            "age":          u.age,
-            "sex":          u.sex.as_deref(),
-            "tier":         u.tier.as_deref().unwrap_or("regular"),
-            "role":         u.role.as_deref().unwrap_or(bbn_auth::roles::USER),
-            "tokenVersion": u.token_version.unwrap_or(0),
-            "accountType":  u.account_type,
-            "managerId":    u.manager_id.as_deref(),
-            "online":       is_online,
-            "createdAt":    u.created_at.and_then(|d| d.try_to_rfc3339_string().ok()),
+    let result: Vec<_> = users
+        .iter()
+        .map(|u| {
+            let uid = u.id.to_hex();
+            let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
+            json!({
+                "userId":       uid,
+                "nickname":     u.nickname.as_deref(),
+                "age":          u.age,
+                "sex":          u.sex.as_deref(),
+                "tier":         u.tier.as_deref().unwrap_or("regular"),
+                "role":         u.role.as_deref().unwrap_or(bbn_auth::roles::USER),
+                "tokenVersion": u.token_version.unwrap_or(0),
+                "accountType":  u.account_type,
+                "managerId":    u.manager_id.as_deref(),
+                "online":       is_online,
+                "createdAt":    u.created_at.and_then(|d| d.try_to_rfc3339_string().ok()),
+            })
         })
-    }).collect();
+        .collect();
 
     Json(json!({ "users": result })).into_response()
 }
@@ -890,7 +981,8 @@ async fn admin_get_config(
     State(state): State<AppState>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
     Json(json!({ "selfPromotionGuard": state.self_promotion_guard })).into_response()
 }
@@ -899,11 +991,11 @@ async fn admin_get_config(
 
 #[derive(Deserialize, Serialize)]
 struct AdminSettingDoc {
-    key:              String,
-    value:            i64,
-    section:          String,
-    label:            String,
-    description:      String,
+    key: String,
+    value: i64,
+    section: String,
+    label: String,
+    description: String,
     #[serde(rename = "restartRequired")]
     restart_required: bool,
 }
@@ -912,59 +1004,215 @@ struct AdminSettingDoc {
 /// Idempotent ($setOnInsert only; never overwrites existing docs) and non-fatal.
 async fn seed_default_settings(db: &Database) {
     let col = db.collection::<Document>("meta_settings");
-    if let Err(e) = col.create_index(
-        IndexModel::builder()
-            .keys(doc! { "key": 1 })
-            .options(IndexOptions::builder().unique(true).build())
-            .build(),
-    ).await {
+    if let Err(e) = col
+        .create_index(
+            IndexModel::builder().keys(doc! { "key": 1 }).options(IndexOptions::builder().unique(true).build()).build(),
+        )
+        .await
+    {
         eprintln!("[users] meta_settings index: {e}");
     }
 
     // (key, value, section, label, description, restart_required)
     let seeds: &[(&str, i64, &str, &str, &str, bool)] = &[
-        ("login_rate_max",             10,       "rate_limits", "Login: max requests",              "Maximum login attempts per window (per IP).",                        false),
-        ("login_rate_window_secs",     900,      "rate_limits", "Login: window (s)",                "Window size in seconds for login rate limiter.",                     false),
-        ("register_rate_max",          5,        "rate_limits", "Register: max requests",           "Maximum registration attempts per window (per IP).",                 false),
-        ("register_rate_window_secs",  3600,     "rate_limits", "Register: window (s)",             "Window size in seconds for register rate limiter.",                  false),
-        ("verify_rate_max",            60,       "rate_limits", "Verification: max requests",       "Maximum live human check requests per window (per IP); one check is two requests. Default 60 (30 tries per hour); raise it while testing.", false),
-        ("verify_rate_window_secs",    3600,     "rate_limits", "Verification: window (s)",         "Window size in seconds for the live human check limiter.",           false),
-        ("api_rate_max",               120,      "rate_limits", "API: max requests",                "Maximum general API requests per window (per IP).",                  false),
-        ("api_rate_window_secs",       60,       "rate_limits", "API: window (s)",                  "Window size in seconds for general API rate limiter.",               false),
-        ("guest_rate_max",             40,       "rate_limits", "Guest session: max requests",      "Maximum guest-session creations per window (per IP).",               false),
-        ("guest_rate_window_secs",     3600,     "rate_limits", "Guest session: window (s)",        "Window size in seconds for guest rate limiter.",                     false),
-        ("msg_ip_rate_max",            30,       "rate_limits", "Msg send: max (per IP)",           "Maximum message-send requests per window at the gateway (per IP).", false),
-        ("msg_ip_rate_window_secs",    60,       "rate_limits", "Msg send: window (s)",             "Window size in seconds for gateway message-send rate limiter.",      false),
-        ("msg_user_rate_max",          10,       "rate_limits", "Msg send: max (per user)",         "Maximum message sends per window per authenticated user.",           false),
-        ("msg_user_rate_window_secs",  10,       "rate_limits", "Msg send: user window (s)",        "Window size in seconds for per-user message-send rate limiter.",     false),
-        ("jwt_user_ttl_secs",          86400,    "auth",        "User JWT TTL (s)",                 "Lifetime of issued user JWTs in seconds. Default: 86 400 (24 h).",  false),
-        ("message_ttl_ms",             14400000, "messages",    "Message TTL (ms)",                 "Time before stored messages are auto-deleted. Default: 4 h.",        false),
-        ("message_max_chars",          4096,     "messages",    "Message max length (chars)",       "Maximum length of the E2EE ciphertext string per message.",          false),
-        ("http_body_limit_bytes",      65536,    "requests",    "HTTP body limit (bytes)",          "Maximum allowed request body size at the gateway. Requires restart.", true),
-        ("lock_inactivity_secs",       900,      "security",    "Auto-lock: inactivity (s)",        "Seconds without any activity before the encryption key is locked and the unlock dialog appears. Default: 900 (15 min). Allowed: 10-86400.", false),
-        ("lock_hidden_secs",           300,      "security",    "Auto-lock: tab hidden (s)",        "Seconds after the tab or app is hidden (tab switch, screen off) before the encryption key is locked. Default: 300 (5 min). Allowed: 10-86400.", false),
-        ("ip_location_fallback",       1,        "security",    "IP-based location fallback",       "1 = when the browser cannot give a position (no permission or no location service), the visitor's approximate position is looked up from their IP address with a third-party service (ipwho.org, iplocate.io or api.ipapi.is, one at a time, in random order). 0 = no third-party service is ever called: such users send no position and are not shown on the map. Default: 1 (on).", false),
-        ("meet_max_targets",           5,        "meeting",     "Max tracked people per user",      "Upper limit of favourites a user can track at once with the compass (distance pill on the map). It is only a maximum: users track nobody until they choose to, and one person is enough to use the tracker. Default: 5. Allowed: 1-50.", false),
+        (
+            "login_rate_max",
+            10,
+            "rate_limits",
+            "Login: max requests",
+            "Maximum login attempts per window (per IP).",
+            false,
+        ),
+        (
+            "login_rate_window_secs",
+            900,
+            "rate_limits",
+            "Login: window (s)",
+            "Window size in seconds for login rate limiter.",
+            false,
+        ),
+        (
+            "register_rate_max",
+            5,
+            "rate_limits",
+            "Register: max requests",
+            "Maximum registration attempts per window (per IP).",
+            false,
+        ),
+        (
+            "register_rate_window_secs",
+            3600,
+            "rate_limits",
+            "Register: window (s)",
+            "Window size in seconds for register rate limiter.",
+            false,
+        ),
+        (
+            "verify_rate_max",
+            60,
+            "rate_limits",
+            "Verification: max requests",
+            "Maximum live human check requests per window (per IP); one check is two requests. Default 60 (30 tries per hour); raise it while testing.",
+            false,
+        ),
+        (
+            "verify_rate_window_secs",
+            3600,
+            "rate_limits",
+            "Verification: window (s)",
+            "Window size in seconds for the live human check limiter.",
+            false,
+        ),
+        (
+            "api_rate_max",
+            120,
+            "rate_limits",
+            "API: max requests",
+            "Maximum general API requests per window (per IP).",
+            false,
+        ),
+        (
+            "api_rate_window_secs",
+            60,
+            "rate_limits",
+            "API: window (s)",
+            "Window size in seconds for general API rate limiter.",
+            false,
+        ),
+        (
+            "guest_rate_max",
+            40,
+            "rate_limits",
+            "Guest session: max requests",
+            "Maximum guest-session creations per window (per IP).",
+            false,
+        ),
+        (
+            "guest_rate_window_secs",
+            3600,
+            "rate_limits",
+            "Guest session: window (s)",
+            "Window size in seconds for guest rate limiter.",
+            false,
+        ),
+        (
+            "msg_ip_rate_max",
+            30,
+            "rate_limits",
+            "Msg send: max (per IP)",
+            "Maximum message-send requests per window at the gateway (per IP).",
+            false,
+        ),
+        (
+            "msg_ip_rate_window_secs",
+            60,
+            "rate_limits",
+            "Msg send: window (s)",
+            "Window size in seconds for gateway message-send rate limiter.",
+            false,
+        ),
+        (
+            "msg_user_rate_max",
+            10,
+            "rate_limits",
+            "Msg send: max (per user)",
+            "Maximum message sends per window per authenticated user.",
+            false,
+        ),
+        (
+            "msg_user_rate_window_secs",
+            10,
+            "rate_limits",
+            "Msg send: user window (s)",
+            "Window size in seconds for per-user message-send rate limiter.",
+            false,
+        ),
+        (
+            "jwt_user_ttl_secs",
+            86400,
+            "auth",
+            "User JWT TTL (s)",
+            "Lifetime of issued user JWTs in seconds. Default: 86 400 (24 h).",
+            false,
+        ),
+        (
+            "message_ttl_ms",
+            14400000,
+            "messages",
+            "Message TTL (ms)",
+            "Time before stored messages are auto-deleted. Default: 4 h.",
+            false,
+        ),
+        (
+            "message_max_chars",
+            4096,
+            "messages",
+            "Message max length (chars)",
+            "Maximum length of the E2EE ciphertext string per message.",
+            false,
+        ),
+        (
+            "http_body_limit_bytes",
+            65536,
+            "requests",
+            "HTTP body limit (bytes)",
+            "Maximum allowed request body size at the gateway. Requires restart.",
+            true,
+        ),
+        (
+            "lock_inactivity_secs",
+            900,
+            "security",
+            "Auto-lock: inactivity (s)",
+            "Seconds without any activity before the encryption key is locked and the unlock dialog appears. Default: 900 (15 min). Allowed: 10-86400.",
+            false,
+        ),
+        (
+            "lock_hidden_secs",
+            300,
+            "security",
+            "Auto-lock: tab hidden (s)",
+            "Seconds after the tab or app is hidden (tab switch, screen off) before the encryption key is locked. Default: 300 (5 min). Allowed: 10-86400.",
+            false,
+        ),
+        (
+            "ip_location_fallback",
+            1,
+            "security",
+            "IP-based location fallback",
+            "1 = when the browser cannot give a position (no permission or no location service), the visitor's approximate position is looked up from their IP address with a third-party service (ipwho.org, iplocate.io or api.ipapi.is, one at a time, in random order). 0 = no third-party service is ever called: such users send no position and are not shown on the map. Default: 1 (on).",
+            false,
+        ),
+        (
+            "meet_max_targets",
+            5,
+            "meeting",
+            "Max tracked people per user",
+            "Upper limit of favourites a user can track at once with the compass (distance pill on the map). It is only a maximum: users track nobody until they choose to, and one person is enough to use the tracker. Default: 5. Allowed: 1-50.",
+            false,
+        ),
     ];
 
     for (key, value, section, label, description, restart_required) in seeds {
-        if let Err(e) = col.update_one(
-            doc! { "key": *key },
-            // The value is only written when the setting is first created, so values
-            // edited by an admin are never touched. Section, label, description and
-            // the restart flag follow the code, so wording changes reach existing databases.
-            doc! {
-                "$setOnInsert": doc! { "key": *key, "value": *value },
-                "$set": doc! {
-                    "section":         *section,
-                    "label":           *label,
-                    "description":     *description,
-                    "restartRequired": *restart_required,
+        if let Err(e) = col
+            .update_one(
+                doc! { "key": *key },
+                // The value is only written when the setting is first created, so values
+                // edited by an admin are never touched. Section, label, description and
+                // the restart flag follow the code, so wording changes reach existing databases.
+                doc! {
+                    "$setOnInsert": doc! { "key": *key, "value": *value },
+                    "$set": doc! {
+                        "section":         *section,
+                        "label":           *label,
+                        "description":     *description,
+                        "restartRequired": *restart_required,
+                    },
                 },
-            },
-        )
-        .upsert(true)
-        .await {
+            )
+            .upsert(true)
+            .await
+        {
             eprintln!("[users] seed setting '{key}': {e}");
         }
     }
@@ -1002,17 +1250,22 @@ async fn admin_get_settings(
     State(state): State<AppState>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
-    let cursor = state.db.collection::<AdminSettingDoc>("meta_settings")
-        .find(doc! {})
-        .await;
+    let cursor = state.db.collection::<AdminSettingDoc>("meta_settings").find(doc! {}).await;
     match cursor {
         Ok(c) => match c.try_collect::<Vec<_>>().await {
             Ok(docs) => Json(json!({ "settings": docs })).into_response(),
-            Err(e) => { eprintln!("[admin/settings GET] collect: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+            Err(e) => {
+                eprintln!("[admin/settings GET] collect: {e}");
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+            }
         },
-        Err(e) => { eprintln!("[admin/settings GET] find: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Err(e) => {
+            eprintln!("[admin/settings GET] find: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -1030,23 +1283,33 @@ async fn admin_put_setting(
     Json(body): Json<SettingValueBody>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
     if body.value < 0 {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "value must be non-negative." }))).into_response();
     }
     if key == "ip_location_fallback" && !matches!(body.value, 0 | 1) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "ip_location_fallback must be 0 (off) or 1 (on)." }))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "ip_location_fallback must be 0 (off) or 1 (on)." })))
+            .into_response();
     }
     if key == "meet_max_targets" && !(MEET_MAX_MIN..=MEET_MAX_MAX).contains(&body.value) {
-        return (StatusCode::BAD_REQUEST, Json(json!({
-            "error": format!("Max tracked people must be between {MEET_MAX_MIN} and {MEET_MAX_MAX}."),
-        }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": format!("Max tracked people must be between {MEET_MAX_MIN} and {MEET_MAX_MAX}."),
+            })),
+        )
+            .into_response();
     }
     if key.starts_with("lock_") && !(LOCK_SECS_MIN..=LOCK_SECS_MAX).contains(&body.value) {
-        return (StatusCode::BAD_REQUEST, Json(json!({
-            "error": format!("Lock timeouts must be between {LOCK_SECS_MIN} and {LOCK_SECS_MAX} seconds."),
-        }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": format!("Lock timeouts must be between {LOCK_SECS_MIN} and {LOCK_SECS_MAX} seconds."),
+            })),
+        )
+            .into_response();
     }
     // Only allow updating keys that exist in the collection (reject unknown keys).
     let col = state.db.collection::<Document>("meta_settings");
@@ -1054,12 +1317,12 @@ async fn admin_put_setting(
     if !exists {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "Unknown setting key." }))).into_response();
     }
-    match col.update_one(
-        doc! { "key": &key },
-        doc! { "$set": { "value": body.value } },
-    ).await {
+    match col.update_one(doc! { "key": &key }, doc! { "$set": { "value": body.value } }).await {
         Ok(_) => Json(json!({ "ok": true })).into_response(),
-        Err(e) => { eprintln!("[admin/settings PUT] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Err(e) => {
+            eprintln!("[admin/settings PUT] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -1070,27 +1333,21 @@ const MEET_MAX_MAX: i64 = 50;
 
 /// GET /config/client — the few settings the browser needs, readable without
 /// login (service token only; the gateway exposes it as /api/config/client).
-async fn client_config(
-    _svc: ServiceToken,
-    State(state): State<AppState>,
-) -> impl IntoResponse {
+async fn client_config(_svc: ServiceToken, State(state): State<AppState>) -> impl IntoResponse {
     let inactivity = read_setting(&state.db, "lock_inactivity_secs", 900).await.clamp(LOCK_SECS_MIN, LOCK_SECS_MAX);
-    let hidden     = read_setting(&state.db, "lock_hidden_secs", 300).await.clamp(LOCK_SECS_MIN, LOCK_SECS_MAX);
-    let meet_max   = read_setting(&state.db, "meet_max_targets", 5).await.clamp(MEET_MAX_MIN, MEET_MAX_MAX);
+    let hidden = read_setting(&state.db, "lock_hidden_secs", 300).await.clamp(LOCK_SECS_MIN, LOCK_SECS_MAX);
+    let meet_max = read_setting(&state.db, "meet_max_targets", 5).await.clamp(MEET_MAX_MIN, MEET_MAX_MAX);
     // Anything but an explicit 0 means on (the default), so a missing or odd value never switches it off by accident.
     let ip_fallback = read_setting(&state.db, "ip_location_fallback", 1).await != 0;
     Json(json!({ "lockInactivitySecs": inactivity, "lockHiddenSecs": hidden, "meetMaxTargets": meet_max, "ipLocationFallback": ip_fallback })).into_response()
 }
 
-
-
 /// GET /internal/settings — returns all admin settings as flat JSON (service token auth).
-async fn internal_get_settings(
-    svc: ServiceToken,
-    State(state): State<AppState>,
-) -> impl IntoResponse {
+async fn internal_get_settings(svc: ServiceToken, State(state): State<AppState>) -> impl IntoResponse {
     // Only the gateway reads these (it applies the rate limits); it must not hand them to a user's request.
-    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    if let Err(r) = svc.require_caller(&["gateway"]) {
+        return r.into_response();
+    }
     Json(load_all_settings_flat(&state.db).await).into_response()
 }
 
@@ -1109,16 +1366,21 @@ async fn admin_patch_tier(
     Json(body): Json<TierBody>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
 
     if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own tier.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cannot modify your own tier.", "code": "SELF_MODIFICATION_FORBIDDEN" })),
+        )
+            .into_response();
     }
 
     let oid = match safe_object_id(&id) {
         Some(o) => o,
-        None    => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
     };
 
     let tier = match body.tier {
@@ -1126,23 +1388,27 @@ async fn admin_patch_tier(
         _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Valid tier name required." }))).into_response(),
     };
 
-    let result = match state.db.collection::<TvDoc>("users")
-        .find_one_and_update(
-            doc! { "_id": oid },
-            doc! { "$set": { "tier": &tier }, "$inc": { "tokenVersion": 1 } },
-        )
+    let result = match state
+        .db
+        .collection::<TvDoc>("users")
+        .find_one_and_update(doc! { "_id": oid }, doc! { "$set": { "tier": &tier }, "$inc": { "tokenVersion": 1 } })
         .return_document(ReturnDocument::After)
         .projection(doc! { "tokenVersion": 1 })
         .await
     {
         Ok(Some(u)) => u,
-        Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
-        Err(e)      => { eprintln!("[admin/tier PATCH] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[admin/tier PATCH] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     // Reset withinRange for all favourites involving this user so range-sync
     // recalculates with the new tier's radius on the next location push.
-    let _ = state.db.collection::<Document>("favourites")
+    let _ = state
+        .db
+        .collection::<Document>("favourites")
         .update_many(
             doc! { "$or": [{ "ownerUserId": &id }, { "favouriteUserId": &id }] },
             doc! { "$unset": { "withinRange": "" } },
@@ -1162,8 +1428,14 @@ struct RoleBody {
 /// An account may only be given a role that needs verification (api-user) when it has passed the live human check
 /// earlier (`users.verifiedAt`, set only from a consumed pass): a bot cannot be face-checked at login, so the account
 /// that holds the role must already be verified. Returns the refusal, or None when the role may be given.
-async fn refuse_unverified_for_role(state: &AppState, oid: mongodb::bson::oid::ObjectId, role: &str) -> Option<axum::response::Response> {
-    if !bbn_auth::roles::needs_verification(role) { return None; }
+async fn refuse_unverified_for_role(
+    state: &AppState,
+    oid: mongodb::bson::oid::ObjectId,
+    role: &str,
+) -> Option<axum::response::Response> {
+    if !bbn_auth::roles::needs_verification(role) {
+        return None;
+    }
     match bbn_auth::verified::is_verified(&state.db, oid).await {
         Ok(true) => None,
         Ok(false) => Some((StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can be an api-user.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response()),
@@ -1179,37 +1451,52 @@ async fn admin_patch_role(
     Json(body): Json<RoleBody>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
 
     if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own role.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cannot modify your own role.", "code": "SELF_MODIFICATION_FORBIDDEN" })),
+        )
+            .into_response();
     }
 
     let oid = match safe_object_id(&id) {
         Some(o) => o,
-        None    => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
     };
 
     let role = match body.role.as_deref() {
         Some(r) if bbn_auth::roles::is_assignable(r) => body.role.unwrap(),
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." })),
+            )
+                .into_response();
+        }
     };
 
-    if let Some(refusal) = refuse_unverified_for_role(&state, oid, &role).await { return refusal; }
+    if let Some(refusal) = refuse_unverified_for_role(&state, oid, &role).await {
+        return refusal;
+    }
 
-    let result = match state.db.collection::<TvDoc>("users")
-        .find_one_and_update(
-            doc! { "_id": oid },
-            doc! { "$set": { "role": &role }, "$inc": { "tokenVersion": 1 } },
-        )
+    let result = match state
+        .db
+        .collection::<TvDoc>("users")
+        .find_one_and_update(doc! { "_id": oid }, doc! { "$set": { "role": &role }, "$inc": { "tokenVersion": 1 } })
         .return_document(ReturnDocument::After)
         .projection(doc! { "tokenVersion": 1 })
         .await
     {
         Ok(Some(u)) => u,
-        Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
-        Err(e)      => { eprintln!("[admin/role PATCH] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[admin/role PATCH] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     Json(json!({ "ok": true, "tokenVersion": result.token_version.unwrap_or(0) })).into_response()
@@ -1221,28 +1508,47 @@ async fn admin_patch_role(
 // user does it for themselves; an admin can do it for anybody (for example after a lost device or abuse). An admin
 // signing out their own account is allowed: it promotes nobody.
 
-async fn bump_token_version(state: &AppState, oid: mongodb::bson::oid::ObjectId, who: &str) -> axum::response::Response {
-    match state.db.collection::<TvDoc>("users")
+async fn bump_token_version(
+    state: &AppState,
+    oid: mongodb::bson::oid::ObjectId,
+    who: &str,
+) -> axum::response::Response {
+    match state
+        .db
+        .collection::<TvDoc>("users")
         .find_one_and_update(doc! { "_id": oid }, doc! { "$inc": { "tokenVersion": 1 } })
         .projection(doc! { "tokenVersion": 1 })
         .await
     {
         Ok(Some(_)) => Json(json!({ "ok": true })).into_response(),
-        Ok(None)    => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
-        Err(e)      => { eprintln!("[{who} signout] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[{who} signout] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
-async fn signout_all_me(_svc: ServiceToken, RequireRegistered(claims): RequireRegistered, State(state): State<AppState>) -> impl IntoResponse {
+async fn signout_all_me(
+    _svc: ServiceToken,
+    RequireRegistered(claims): RequireRegistered,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
     let Some(oid) = safe_object_id(&claims.sub) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
     };
     bump_token_version(&state, oid, "me").await
 }
 
-async fn admin_signout_user(_svc: ServiceToken, AuthToken(claims): AuthToken, State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+async fn admin_signout_user(
+    _svc: ServiceToken,
+    AuthToken(claims): AuthToken,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
     let Some(oid) = safe_object_id(&id) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
@@ -1268,15 +1574,20 @@ async fn admin_patch_user(
     Json(body): Json<AdminPatchBody>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
     if self_change_forbidden(state.self_promotion_guard, &claims.sub, &id) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Cannot modify your own tier or role.", "code": "SELF_MODIFICATION_FORBIDDEN" }))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cannot modify your own tier or role.", "code": "SELF_MODIFICATION_FORBIDDEN" })),
+        )
+            .into_response();
     }
 
     let oid = match safe_object_id(&id) {
         Some(o) => o,
-        None    => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response(),
     };
 
     let mut set_doc = Document::new();
@@ -1289,35 +1600,47 @@ async fn admin_patch_user(
     if let Some(ref role) = body.role {
         match role.as_str() {
             r if bbn_auth::roles::is_assignable(r) => {
-                if let Some(refusal) = refuse_unverified_for_role(&state, oid, r).await { return refusal; }
+                if let Some(refusal) = refuse_unverified_for_role(&state, oid, r).await {
+                    return refusal;
+                }
                 set_doc.insert("role", role.as_str());
             }
-            _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." }))).into_response(),
+            _ => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." })),
+                )
+                    .into_response();
+            }
         }
     }
     if set_doc.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "No changes provided." }))).into_response();
     }
 
-    let result = match state.db.collection::<TvDoc>("users")
-        .find_one_and_update(
-            doc! { "_id": oid },
-            doc! { "$set": set_doc, "$inc": { "tokenVersion": 1 } },
-        )
+    let result = match state
+        .db
+        .collection::<TvDoc>("users")
+        .find_one_and_update(doc! { "_id": oid }, doc! { "$set": set_doc, "$inc": { "tokenVersion": 1 } })
         .return_document(ReturnDocument::After)
         .projection(doc! { "tokenVersion": 1 })
         .await
     {
         Ok(Some(u)) => u,
-        Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
-        Err(e)      => { eprintln!("[admin/users PATCH] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[admin/users PATCH] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     let tv = result.token_version.unwrap_or(0).max(0) as u32;
 
     // Reset withinRange for all favourites so range-sync recalculates with the new tier.
     if body.tier.is_some() {
-        let _ = state.db.collection::<Document>("favourites")
+        let _ = state
+            .db
+            .collection::<Document>("favourites")
             .update_many(
                 doc! { "$or": [{ "ownerUserId": &id }, { "favouriteUserId": &id }] },
                 doc! { "$unset": { "withinRange": "" } },
@@ -1351,49 +1674,70 @@ async fn admin_patch_venue_manager(
     Json(body): Json<ReassignManagerBody>,
 ) -> impl IntoResponse {
     if !bbn_auth::roles::is_admin(&claims.role) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
     }
 
     let venue_oid = match safe_object_id(&venue_id) {
         Some(o) => o,
-        None    => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid venue id." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid venue id." }))).into_response(),
     };
 
     let new_manager_id = match body.new_manager_id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         Some(id) => id.to_string(),
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "newManagerId is required." }))).into_response(),
+        None => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "newManagerId is required." }))).into_response();
+        }
     };
 
     let manager_oid = match safe_object_id(&new_manager_id) {
         Some(o) => o,
-        None    => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid newManagerId." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid newManagerId." }))).into_response(),
     };
 
     // Verify new manager exists and has the venue_manager role.
-    let manager_doc = match state.db.collection::<RoleOnlyDoc>("users")
+    let manager_doc = match state
+        .db
+        .collection::<RoleOnlyDoc>("users")
         .find_one(doc! { "_id": manager_oid })
         .projection(doc! { "role": 1 })
         .await
     {
         Ok(Some(u)) => u,
-        Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "New manager account not found." }))).into_response(),
-        Err(e)      => { eprintln!("[admin/venues PATCH manager] manager lookup: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(None) => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": "New manager account not found." }))).into_response();
+        }
+        Err(e) => {
+            eprintln!("[admin/venues PATCH manager] manager lookup: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
     if !manager_doc.role.as_deref().is_some_and(bbn_auth::roles::is_venue_manager) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Target account does not have the venue_manager role." }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Target account does not have the venue_manager role." })),
+        )
+            .into_response();
     }
 
     // Verify venue exists.
-    match state.db.collection::<Document>("users")
+    match state
+        .db
+        .collection::<Document>("users")
         .update_one(
             doc! { "_id": venue_oid, "accountType": "venue" },
             doc! { "$set": { "managerId": &new_manager_id } },
         )
         .await
     {
-        Ok(r) if r.matched_count == 0 => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Venue not found." }))).into_response(),
-        Ok(_)  => {},
-        Err(e) => { eprintln!("[admin/venues PATCH manager] update: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(r) if r.matched_count == 0 => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": "Venue not found." }))).into_response();
+        }
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("[admin/venues PATCH manager] update: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     }
 
     Json(json!({ "ok": true })).into_response()
@@ -1405,16 +1749,16 @@ async fn admin_patch_venue_manager(
 struct VenueCreateBody {
     #[serde(rename = "venueName")]
     venue_name: Option<String>,
-    address:    Option<String>,
+    address: Option<String>,
     #[serde(rename = "fixedLat")]
-    fixed_lat:  Option<f64>,
+    fixed_lat: Option<f64>,
     #[serde(rename = "fixedLon")]
-    fixed_lon:  Option<f64>,
+    fixed_lon: Option<f64>,
 }
 
 #[derive(Deserialize)]
 struct VenueUpdateBody {
-    description:   Option<String>,
+    description: Option<String>,
     #[serde(rename = "openingHours")]
     opening_hours: Option<String>,
     #[serde(rename = "locationType")]
@@ -1426,22 +1770,22 @@ struct VenueUpdateBody {
 #[derive(Deserialize)]
 struct VenueDoc2 {
     #[serde(rename = "_id")]
-    id:            mongodb::bson::oid::ObjectId,
+    id: mongodb::bson::oid::ObjectId,
     #[serde(rename = "venueName")]
-    venue_name:    Option<String>,
-    address:       Option<String>,
+    venue_name: Option<String>,
+    address: Option<String>,
     #[serde(rename = "fixedLat")]
-    fixed_lat:     f64,
+    fixed_lat: f64,
     #[serde(rename = "fixedLon")]
-    fixed_lon:     f64,
-    tier:          Option<String>,
-    description:   Option<String>,
+    fixed_lon: f64,
+    tier: Option<String>,
+    description: Option<String>,
     #[serde(rename = "openingHours")]
     opening_hours: Option<String>,
     #[serde(rename = "locationType")]
     location_type: Option<String>,
     #[serde(rename = "managerId")]
-    manager_id:          Option<String>,
+    manager_id: Option<String>,
     #[serde(rename = "canReceiveMessages")]
     can_receive_messages: Option<bool>,
 }
@@ -1457,27 +1801,36 @@ async fn get_manager_venues(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Venue manager role required." }))).into_response();
     }
 
-    let venues: Vec<VenueDoc2> = match state.db
+    let venues: Vec<VenueDoc2> = match state
+        .db
         .collection::<VenueDoc2>("users")
         .find(doc! { "accountType": "venue", "managerId": &claims.sub })
         .await
     {
-        Ok(c)  => c.try_collect().await.unwrap_or_default(),
-        Err(e) => { eprintln!("[manager/venues GET] {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(c) => c.try_collect().await.unwrap_or_default(),
+        Err(e) => {
+            eprintln!("[manager/venues GET] {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
-    let list: Vec<_> = venues.iter().map(|v| json!({
-        "id":                 v.id.to_hex(),
-        "venueName":          v.venue_name.as_deref(),
-        "address":            v.address.as_deref(),
-        "fixedLat":           v.fixed_lat,
-        "fixedLon":           v.fixed_lon,
-        "tier":               v.tier.as_deref().unwrap_or("regular"),
-        "description":        v.description.as_deref(),
-        "openingHours":       v.opening_hours.as_deref(),
-        "locationType":       v.location_type.as_deref(),
-        "canReceiveMessages": v.can_receive_messages.unwrap_or(true),
-    })).collect();
+    let list: Vec<_> = venues
+        .iter()
+        .map(|v| {
+            json!({
+                "id":                 v.id.to_hex(),
+                "venueName":          v.venue_name.as_deref(),
+                "address":            v.address.as_deref(),
+                "fixedLat":           v.fixed_lat,
+                "fixedLon":           v.fixed_lon,
+                "tier":               v.tier.as_deref().unwrap_or("regular"),
+                "description":        v.description.as_deref(),
+                "openingHours":       v.opening_hours.as_deref(),
+                "locationType":       v.location_type.as_deref(),
+                "canReceiveMessages": v.can_receive_messages.unwrap_or(true),
+            })
+        })
+        .collect();
 
     Json(json!({ "venues": list })).into_response()
 }
@@ -1496,7 +1849,10 @@ async fn post_manager_venues(
 
     let venue_name = match body.venue_name.as_ref().map(|s| s.trim().to_string()) {
         Some(s) if s.len() >= 2 && s.len() <= 64 => s,
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "venueName must be 2–64 characters." }))).into_response(),
+        _ => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "venueName must be 2–64 characters." })))
+                .into_response();
+        }
     };
     let fixed_lat = match body.fixed_lat {
         Some(v) if (-90.0..=90.0).contains(&v) => v,
@@ -1509,19 +1865,24 @@ async fn post_manager_venues(
     let address = body.address.unwrap_or_default().trim().to_string();
 
     // Venue limit per manager (9999 = effectively unlimited; see T-14 for tiered quotas)
-    let existing_count = match state.db
+    let existing_count = match state
+        .db
         .collection::<Document>("users")
         .count_documents(doc! { "accountType": "venue", "managerId": &claims.sub })
         .await
     {
-        Ok(n)  => n,
-        Err(e) => { eprintln!("[manager/venues POST] count: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("[manager/venues POST] count: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
     if existing_count >= 9999 {
         return (StatusCode::CONFLICT, Json(json!({ "error": "Venue limit reached." }))).into_response();
     }
 
-    let result = match state.db
+    let result = match state
+        .db
         .collection::<Document>("users")
         .insert_one(doc! {
             "accountType":        "venue",
@@ -1536,8 +1897,11 @@ async fn post_manager_venues(
         })
         .await
     {
-        Ok(r)  => r,
-        Err(e) => { eprintln!("[manager/venues POST] insert: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[manager/venues POST] insert: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     let id = result.inserted_id.as_object_id().map(|o| o.to_hex()).unwrap_or_default();
@@ -1559,39 +1923,48 @@ async fn put_manager_venue(
 
     let oid = match safe_object_id(&venue_id) {
         Some(id) => id,
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid venue id." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid venue id." }))).into_response(),
     };
 
     // Ownership check
-    let existing = match state.db
-        .collection::<VenueDoc2>("users")
-        .find_one(doc! { "_id": oid, "accountType": "venue" })
-        .await
-    {
-        Ok(Some(v)) => v,
-        Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Venue not found." }))).into_response(),
-        Err(e)      => { eprintln!("[manager/venues PUT] find: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
-    };
+    let existing =
+        match state.db.collection::<VenueDoc2>("users").find_one(doc! { "_id": oid, "accountType": "venue" }).await {
+            Ok(Some(v)) => v,
+            Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Venue not found." }))).into_response(),
+            Err(e) => {
+                eprintln!("[manager/venues PUT] find: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
+        };
     if existing.manager_id.as_deref() != Some(&claims.sub) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Not your venue." }))).into_response();
     }
 
     let mut update = doc! {};
-    if let Some(d) = body.description          { update.insert("description",        d.trim().to_string()); }
-    if let Some(o) = body.opening_hours        { update.insert("openingHours",       o.trim().to_string()); }
-    if let Some(t) = body.location_type        { update.insert("locationType",       t.trim().to_string()); }
-    if let Some(m) = body.can_receive_messages { update.insert("canReceiveMessages", m); }
+    if let Some(d) = body.description {
+        update.insert("description", d.trim().to_string());
+    }
+    if let Some(o) = body.opening_hours {
+        update.insert("openingHours", o.trim().to_string());
+    }
+    if let Some(t) = body.location_type {
+        update.insert("locationType", t.trim().to_string());
+    }
+    if let Some(m) = body.can_receive_messages {
+        update.insert("canReceiveMessages", m);
+    }
 
     if update.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Nothing to update." }))).into_response();
     }
 
-    match state.db.collection::<Document>("users")
-        .update_one(doc! { "_id": oid }, doc! { "$set": update })
-        .await
-    {
-        Ok(_)  => Json(json!({ "ok": true })).into_response(),
-        Err(e) => { eprintln!("[manager/venues PUT] update: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+    match state.db.collection::<Document>("users").update_one(doc! { "_id": oid }, doc! { "$set": update }).await {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => {
+            eprintln!("[manager/venues PUT] update: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -1609,19 +1982,20 @@ async fn delete_manager_venue(
 
     let oid = match safe_object_id(&venue_id) {
         Some(id) => id,
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid venue id." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid venue id." }))).into_response(),
     };
 
     // Ownership check
-    let existing = match state.db
-        .collection::<VenueDoc2>("users")
-        .find_one(doc! { "_id": oid, "accountType": "venue" })
-        .await
-    {
-        Ok(Some(v)) => v,
-        Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Venue not found." }))).into_response(),
-        Err(e)      => { eprintln!("[manager/venues DELETE] find: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
-    };
+    let existing =
+        match state.db.collection::<VenueDoc2>("users").find_one(doc! { "_id": oid, "accountType": "venue" }).await {
+            Ok(Some(v)) => v,
+            Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Venue not found." }))).into_response(),
+            Err(e) => {
+                eprintln!("[manager/venues DELETE] find: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
+        };
     if existing.manager_id.as_deref() != Some(&claims.sub) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Not your venue." }))).into_response();
     }
@@ -1644,12 +2018,17 @@ async fn delete_manager_venue(
 
 fn pw_error(e: AuthError) -> axum::response::Response {
     match e {
-        AuthError::LoginSessionExpired => pw_err(StatusCode::BAD_REQUEST, "Password change session expired or not found."),
-        AuthError::NoCredential        => pw_err(StatusCode::BAD_REQUEST, "Password change is not available for this account."),
+        AuthError::LoginSessionExpired => {
+            pw_err(StatusCode::BAD_REQUEST, "Password change session expired or not found.")
+        }
+        AuthError::NoCredential => {
+            pw_err(StatusCode::BAD_REQUEST, "Password change is not available for this account.")
+        }
         AuthError::InvalidCurrentPassword => (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "Current password is incorrect.", "code": "INVALID_CURRENT_PASSWORD" })),
-        ).into_response(),
+        )
+            .into_response(),
         // Too many attempts (429), malformed messages (400), internal errors (500, logged).
         other => ApiRejection(other).into_response(),
     }
@@ -1664,7 +2043,7 @@ struct PwChangeStartBody {
     #[serde(rename = "registrationRequest")]
     registration_request: String, // base64 RegistrationRequest (new password)
     #[serde(rename = "credentialRequest")]
-    credential_request:   String, // base64 CredentialRequest (current password)
+    credential_request: String, // base64 CredentialRequest (current password)
 }
 
 async fn users_me_password_start(
@@ -1673,15 +2052,13 @@ async fn users_me_password_start(
     State(state): State<AppState>,
     Json(body): Json<PwChangeStartBody>,
 ) -> impl IntoResponse {
-    match state.opaque
-        .change_password_start(&claims.sub, &body.credential_request, &body.registration_request)
-        .await
-    {
+    match state.opaque.change_password_start(&claims.sub, &body.credential_request, &body.registration_request).await {
         Ok(c) => Json(json!({
             "credentialResponse":   c.credential_response,
             "registrationResponse": c.registration_response,
             "stateToken":           c.state_token,
-        })).into_response(),
+        }))
+        .into_response(),
         Err(e) => pw_error(e),
     }
 }
@@ -1689,23 +2066,25 @@ async fn users_me_password_start(
 #[derive(Deserialize)]
 struct PwChangeFinishBody {
     #[serde(rename = "stateToken")]
-    state_token:             String,
+    state_token: String,
     #[serde(rename = "credentialFinalization")]
     credential_finalization: String, // base64 proof of the current password
     #[serde(rename = "registrationUpload")]
-    registration_upload:     String, // base64 RegistrationUpload (new password)
+    registration_upload: String, // base64 RegistrationUpload (new password)
     /// Wrapped private key for the NEW record (hmmly-keys `hw1:` blob). Stored in the same update as the
     /// record: the blob is wrapped with the export key of the new record, so one without the other
     /// would lock the user out. Both or neither.
     #[serde(rename = "publicKey", default)]
-    public_key:              Option<String>,
+    public_key: Option<String>,
     #[serde(rename = "encryptedPrivateKey", default)]
-    encrypted_private_key:   Option<String>,
+    encrypted_private_key: Option<String>,
 }
 
 /// An `hw1:` blob is one short ASCII string; anything else is refused before it is stored.
 fn valid_wrapped_key(blob: &str) -> bool {
-    blob.len() <= 24 * 1024 && blob.starts_with("hw1:") && blob[4..].bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    blob.len() <= 24 * 1024
+        && blob.starts_with("hw1:")
+        && blob[4..].bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
 /// Filter part that keeps an account's public key fixed: the update only matches while the account has no public
@@ -1719,7 +2098,11 @@ fn key_unchanged_filter(public_key: &str) -> Document {
 }
 
 fn key_locked() -> axum::response::Response {
-    (StatusCode::CONFLICT, Json(json!({ "error": "The account's public key cannot be changed.", "code": "KEY_LOCKED" }))).into_response()
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "error": "The account's public key cannot be changed.", "code": "KEY_LOCKED" })),
+    )
+        .into_response()
 }
 
 async fn users_me_password_finish(
@@ -1731,24 +2114,32 @@ async fn users_me_password_finish(
     // Both parts of the key pair, or none (a client that does not wrap keys yet).
     let new_keys = match (&body.public_key, &body.encrypted_private_key) {
         (None, None) => None,
-        (Some(pk), Some(blob)) if !pk.is_empty() && pk.len() <= 256 && valid_wrapped_key(blob) => Some((pk.clone(), blob.clone())),
+        (Some(pk), Some(blob)) if !pk.is_empty() && pk.len() <= 256 && valid_wrapped_key(blob) => {
+            Some((pk.clone(), blob.clone()))
+        }
         _ => return pw_err(StatusCode::BAD_REQUEST, "Invalid key data."),
     };
 
     // The library returns the new record ONLY if the current password was proven; the one-time
     // state is bound to this account and expires after 120 s.
-    let record_bytes = match state.opaque
-        .change_password_finish(&claims.sub, &body.state_token, &body.credential_finalization, &body.registration_upload)
+    let record_bytes = match state
+        .opaque
+        .change_password_finish(
+            &claims.sub,
+            &body.state_token,
+            &body.credential_finalization,
+            &body.registration_upload,
+        )
         .await
     {
-        Ok(r)  => r,
+        Ok(r) => r,
         Err(e) => return pw_error(e),
     };
     let opaque_record = Binary { subtype: BinarySubtype::Generic, bytes: record_bytes };
 
     let oid = match safe_object_id(&claims.sub) {
         Some(id) => id,
-        None     => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+        None => return pw_err(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
     };
 
     // Update the record (and the wrapped key, if sent) in ONE update and bump tokenVersion
@@ -1761,7 +2152,9 @@ async fn users_me_password_finish(
         set.insert("publicKey", pk);
         set.insert("encryptedPrivateKey", blob);
     }
-    match state.db.collection::<Document>("users")
+    match state
+        .db
+        .collection::<Document>("users")
         .update_one(filter, doc! { "$set": set, "$inc": { "tokenVersion": 1 } })
         .await
     {
@@ -1782,71 +2175,70 @@ async fn users_me_password_finish(
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
 
     let cfg = Config::from_env().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
 
-    let db = Client::with_uri_str(&cfg.mongo_uri)
-        .await
-        .expect("Failed to connect to MongoDB")
-        .database(&cfg.db_name);
+    let db = Client::with_uri_str(&cfg.mongo_uri).await.expect("Failed to connect to MongoDB").database(&cfg.db_name);
     println!("[users] DB connected.");
 
     seed_default_settings(&db).await;
 
-    let opaque = Arc::new(
-        BbnOpaque::for_existing_accounts(&cfg.opaque_server_setup_b64, db.clone())
-            .unwrap_or_else(|e| { eprintln!("FATAL: OPAQUE_SERVER_SETUP rejected: {e}"); std::process::exit(1); }),
-    );
+    let opaque =
+        Arc::new(BbnOpaque::for_existing_accounts(&cfg.opaque_server_setup_b64, db.clone()).unwrap_or_else(|e| {
+            eprintln!("FATAL: OPAQUE_SERVER_SETUP rejected: {e}");
+            std::process::exit(1);
+        }));
 
     let self_promotion_guard = parse_self_promotion_guard(env::var("SELF_PROMOTION_GUARD").ok().as_deref())
-        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+        .unwrap_or_else(|e| {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        });
 
     let state = AppState {
-        auth: AuthContext::configure(bbn_auth::Role::USERS, db.clone())
-            .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
+        auth: AuthContext::configure(bbn_auth::Role::USERS, db.clone()).unwrap_or_else(|e| {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        }),
         db,
         opaque,
         self_promotion_guard,
     };
 
     let app = Router::new()
-        .route("/health",                    get(health))
-        .route("/users/me",                  get(get_me))
-        .route("/users/me",                  put(put_me))
-        .route("/users/me",                  delete(delete_me))
-        .route("/users/search",              get(search_users))
-        .route("/users/{user_id}/profile",   get(get_profile))
-        .route("/users/me/keys",             put(put_keys))
-        .route("/users/me/keys",             get(get_keys))
-        .route("/users/me/preferences",      get(get_preferences).put(put_preferences))
-        .route("/users/me/signout-all",      post(signout_all_me))
-        .route("/users/me/password/start",   post(users_me_password_start))
-        .route("/users/me/password/finish",  post(users_me_password_finish))
-        .route("/admin/config",              get(admin_get_config))
-        .route("/admin/settings",            get(admin_get_settings))
-        .route("/admin/settings/{key}",      put(admin_put_setting))
-        .route("/admin/users",               get(admin_get_users))
-        .route("/admin/users/{id}",              patch(admin_patch_user))
-        .route("/admin/users/{id}/tier",         patch(admin_patch_tier))
-        .route("/admin/users/{id}/role",         patch(admin_patch_role))
-        .route("/admin/users/{id}/signout",      post(admin_signout_user))
-        .route("/admin/venues/{id}/manager",     patch(admin_patch_venue_manager))
-        .route("/manager/venues",            get(get_manager_venues).post(post_manager_venues))
-        .route("/manager/venues/{id}",       put(put_manager_venue).delete(delete_manager_venue))
-        .route("/internal/settings",         get(internal_get_settings))
-        .route("/config/client",             get(client_config))
+        .route("/health", get(health))
+        .route("/users/me", get(get_me))
+        .route("/users/me", put(put_me))
+        .route("/users/me", delete(delete_me))
+        .route("/users/search", get(search_users))
+        .route("/users/{user_id}/profile", get(get_profile))
+        .route("/users/me/keys", put(put_keys))
+        .route("/users/me/keys", get(get_keys))
+        .route("/users/me/preferences", get(get_preferences).put(put_preferences))
+        .route("/users/me/signout-all", post(signout_all_me))
+        .route("/users/me/password/start", post(users_me_password_start))
+        .route("/users/me/password/finish", post(users_me_password_finish))
+        .route("/admin/config", get(admin_get_config))
+        .route("/admin/settings", get(admin_get_settings))
+        .route("/admin/settings/{key}", put(admin_put_setting))
+        .route("/admin/users", get(admin_get_users))
+        .route("/admin/users/{id}", patch(admin_patch_user))
+        .route("/admin/users/{id}/tier", patch(admin_patch_tier))
+        .route("/admin/users/{id}/role", patch(admin_patch_role))
+        .route("/admin/users/{id}/signout", post(admin_signout_user))
+        .route("/admin/venues/{id}/manager", patch(admin_patch_venue_manager))
+        .route("/manager/venues", get(get_manager_venues).post(post_manager_venues))
+        .route("/manager/venues/{id}", put(put_manager_venue).delete(delete_manager_venue))
+        .route("/internal/settings", get(internal_get_settings))
+        .route("/config/client", get(client_config))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found." }))) })
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port))
-        .await
-        .unwrap();
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[users] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
 }
@@ -1857,8 +2249,12 @@ mod language_tests {
 
     #[test]
     fn language_codes() {
-        for ok in ["en", "de", "fil", "de-AT", "zh-Hans"] { assert!(is_valid_language_code(ok), "{ok}"); }
-        for bad in ["", "1de", "de_AT", "../x", "de--AT", "-de", "de-", "abcdefghijklm", "de AT", "<s>"] { assert!(!is_valid_language_code(bad), "{bad}"); }
+        for ok in ["en", "de", "fil", "de-AT", "zh-Hans"] {
+            assert!(is_valid_language_code(ok), "{ok}");
+        }
+        for bad in ["", "1de", "de_AT", "../x", "de--AT", "-de", "de-", "abcdefghijklm", "de AT", "<s>"] {
+            assert!(!is_valid_language_code(bad), "{bad}");
+        }
     }
 }
 
@@ -1871,7 +2267,10 @@ mod wrapped_key_tests {
         assert!(valid_wrapped_key("hw1:AQABAAAAAAADAAAAARAREhMU+/0="));
         for bad in ["", "hw1:", "hw2:AAAA", "{\"saltB64\":\"x\"}", "hw1:AA AA", "hw1:AA\nAA", "hw1:<script>"] {
             // "hw1:" alone is an empty payload; the library rejects it on unwrap, here only the alphabet and size matter
-            if bad == "hw1:" { assert!(valid_wrapped_key(bad)); continue; }
+            if bad == "hw1:" {
+                assert!(valid_wrapped_key(bad));
+                continue;
+            }
             assert!(!valid_wrapped_key(bad), "{bad}");
         }
         assert!(!valid_wrapped_key(&format!("hw1:{}", "A".repeat(24 * 1024))));
@@ -1900,7 +2299,8 @@ mod key_write_sites {
     fn public_key_has_two_guarded_writers() {
         let src = include_str!("main.rs");
         let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
-        let writes = prod.lines()
+        let writes = prod
+            .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
             .filter(|l| l.contains("insert(\"publicKey\"") || l.contains("\"$set\": { \"publicKey\""))
             .count();
@@ -1916,9 +2316,15 @@ mod admin_safety_tests {
 
     #[test]
     fn the_guard_is_on_by_default_and_a_typo_stops_the_service() {
-        for on in [None, Some(""), Some("1"), Some("on"), Some(" ON ")] { assert_eq!(parse(on), Ok(true), "{on:?}"); }
-        for off in [Some("0"), Some("off"), Some("OFF")] { assert_eq!(parse(off), Ok(false), "{off:?}"); }
-        for bad in ["true", "yes", "false", "2", "of"] { assert!(parse(Some(bad)).is_err(), "{bad}"); }
+        for on in [None, Some(""), Some("1"), Some("on"), Some(" ON ")] {
+            assert_eq!(parse(on), Ok(true), "{on:?}");
+        }
+        for off in [Some("0"), Some("off"), Some("OFF")] {
+            assert_eq!(parse(off), Ok(false), "{off:?}");
+        }
+        for bad in ["true", "yes", "false", "2", "of"] {
+            assert!(parse(Some(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -1937,7 +2343,6 @@ mod admin_safety_tests {
         assert!(may_delete_account("venue_manager", 0));
     }
 }
-
 
 #[cfg(test)]
 mod me_view_tests {
@@ -1967,7 +2372,10 @@ mod verification_mode_moved_tests {
         let src = include_str!("main.rs");
         let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
         assert!(!prod.contains(&["\"verification", "_mode\""].concat()), "the setting must not come back");
-        assert!(!prod.contains(&["\"verification", "Mode\""].concat()), "the public config gets the mode from the gateway");
+        assert!(
+            !prod.contains(&["\"verification", "Mode\""].concat()),
+            "the public config gets the mode from the gateway"
+        );
     }
 }
 
@@ -2004,7 +2412,10 @@ mod role_needs_verified_account_tests {
         assert!(!prod.contains(&["\"verified", "At\": { \"$exists"].concat()), "no second copy of the filter");
         assert!(!prod.contains(&["\"ACCOUNT_NOT_", "VERIFIED\""].concat()), "no second spelling of the code");
         assert_eq!(prod.matches("refuse_unverified_for_role(&state").count(), 2, "both role paths");
-        for (name, write) in [("async fn admin_patch_role(", "find_one_and_update("), ("async fn admin_patch_user(", "find_one_and_update(")] {
+        for (name, write) in [
+            ("async fn admin_patch_role(", "find_one_and_update("),
+            ("async fn admin_patch_user(", "find_one_and_update("),
+        ] {
             let s = prod.find(name).expect(name);
             let h = &prod[s..];
             let check = h.find("refuse_unverified_for_role(&state").expect("check");

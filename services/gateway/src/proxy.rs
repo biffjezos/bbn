@@ -4,12 +4,12 @@ use std::net::IpAddr;
 
 use axum::{
     body::Bytes,
-    http::{header, HeaderMap, Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Json},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::{guards::VerifyResponse, AppState};
+use crate::{AppState, guards::VerifyResponse};
 
 // ── Common responses ──────────────────────────────────────────────────────────
 
@@ -89,11 +89,18 @@ pub fn set_log_shape(mode: u8) {
 fn log_shape(headers: &HeaderMap) {
     use std::sync::atomic::Ordering::Relaxed;
     let mode = LOG_SHAPE.get().copied().unwrap_or(0);
-    if mode == 0 { return; }
+    if mode == 0 {
+        return;
+    }
     let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
-    if SHAPE_WINDOW.swap(minute, Relaxed) != minute { SHAPE_COUNT.store(0, Relaxed); }
-    if SHAPE_COUNT.fetch_add(1, Relaxed) >= 20 { return; }
-    let entries = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).count();
+    if SHAPE_WINDOW.swap(minute, Relaxed) != minute {
+        SHAPE_COUNT.store(0, Relaxed);
+    }
+    if SHAPE_COUNT.fetch_add(1, Relaxed) >= 20 {
+        return;
+    }
+    let entries =
+        headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).count();
     let lines = headers.get_all("x-forwarded-for").iter().count();
     // Mode 2: a 4-hex fingerprint of every entry, made with a random key that exists only in this process
     // (std's RandomState) and is never logged. It cannot be reversed to an address and changes at every start;
@@ -101,14 +108,26 @@ fn log_shape(headers: &HeaderMap) {
     let fingerprints = if mode >= 2 {
         use std::hash::BuildHasher;
         let state = SHAPE_SALT.get_or_init(std::collections::hash_map::RandomState::new);
-        let fp: Vec<String> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(',')).map(|e| format!("{:04x}", state.hash_one(e.trim()) & 0xffff)).collect();
-        let real = headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| format!("{:04x}", state.hash_one(v.trim()) & 0xffff));
+        let fp: Vec<String> = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(|e| format!("{:04x}", state.hash_one(e.trim()) & 0xffff))
+            .collect();
+        let real = headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| format!("{:04x}", state.hash_one(v.trim()) & 0xffff));
         format!(", fp [{}], x-real-ip fp {}", fp.join(" "), real.unwrap_or_else(|| "-".into()))
-    } else { String::new() };
-    eprintln!("[gateway] xff shape: {entries} entries in {lines} header line(s), cf-connecting-ip {}, x-real-ip {}{fingerprints}",
+    } else {
+        String::new()
+    };
+    eprintln!(
+        "[gateway] xff shape: {entries} entries in {lines} header line(s), cf-connecting-ip {}, x-real-ip {}{fingerprints}",
         if headers.contains_key("cf-connecting-ip") { "present" } else { "absent" },
-        if headers.contains_key("x-real-ip") { "present" } else { "absent" });
+        if headers.contains_key("x-real-ip") { "present" } else { "absent" }
+    );
 }
 
 pub fn real_ip(headers: &HeaderMap) -> IpAddr {
@@ -122,10 +141,14 @@ mod ip_tests {
 
     fn h(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut m = HeaderMap::new();
-        for (k, v) in pairs { m.append(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), v.parse().unwrap()); }
+        for (k, v) in pairs {
+            m.append(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), v.parse().unwrap());
+        }
         m
     }
-    fn ip(s: &str) -> IpAddr { s.parse().unwrap() }
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
 
     #[test]
     fn the_entry_our_proxy_wrote_wins_over_anything_the_client_sent() {
@@ -144,8 +167,16 @@ mod ip_tests {
         let b = h(&[("x-forwarded-for", "203.0.113.9, 10.9.0.2")]);
         let other = h(&[("x-forwarded-for", "198.51.100.4, 10.9.0.1")]);
         assert_eq!(client_ip(&a, DEFAULT_HOPS), ip("203.0.113.9"));
-        assert_eq!(client_ip(&a, DEFAULT_HOPS), client_ip(&b, DEFAULT_HOPS), "the same client behind different edge nodes is one bucket");
-        assert_ne!(client_ip(&a, DEFAULT_HOPS), client_ip(&other, DEFAULT_HOPS), "two clients behind the same edge node are two buckets");
+        assert_eq!(
+            client_ip(&a, DEFAULT_HOPS),
+            client_ip(&b, DEFAULT_HOPS),
+            "the same client behind different edge nodes is one bucket"
+        );
+        assert_ne!(
+            client_ip(&a, DEFAULT_HOPS),
+            client_ip(&other, DEFAULT_HOPS),
+            "two clients behind the same edge node are two buckets"
+        );
     }
 
     #[test]
@@ -157,17 +188,30 @@ mod ip_tests {
 
     #[test]
     fn cf_connecting_ip_and_x_real_ip_are_ignored() {
-        let headers = h(&[("cf-connecting-ip", "192.0.2.55"), ("x-real-ip", "192.0.2.56"), ("x-forwarded-for", "203.0.113.9")]);
+        let headers =
+            h(&[("cf-connecting-ip", "192.0.2.55"), ("x-real-ip", "192.0.2.56"), ("x-forwarded-for", "203.0.113.9")]);
         assert_eq!(client_ip(&headers, 1), ip("203.0.113.9"));
-        assert_eq!(client_ip(&h(&[("cf-connecting-ip", "192.0.2.55")]), 1), ip("127.0.0.1"), "without an XFF entry there is no client address to trust");
+        assert_eq!(
+            client_ip(&h(&[("cf-connecting-ip", "192.0.2.55")]), 1),
+            ip("127.0.0.1"),
+            "without an XFF entry there is no client address to trust"
+        );
     }
 
     #[test]
     fn missing_short_or_garbage_headers_fall_back_to_one_shared_bucket() {
         assert_eq!(client_ip(&HeaderMap::new(), 1), ip("127.0.0.1"));
-        assert_eq!(client_ip(&h(&[("x-forwarded-for", "203.0.113.9")]), 2), ip("127.0.0.1"), "fewer entries than trusted hops");
+        assert_eq!(
+            client_ip(&h(&[("x-forwarded-for", "203.0.113.9")]), 2),
+            ip("127.0.0.1"),
+            "fewer entries than trusted hops"
+        );
         assert_eq!(client_ip(&h(&[("x-forwarded-for", "not-an-ip")]), 1), ip("127.0.0.1"));
-        assert_eq!(client_ip(&h(&[("x-forwarded-for", "203.0.113.9,")]), 1), ip("127.0.0.1"), "an empty last entry is not an address");
+        assert_eq!(
+            client_ip(&h(&[("x-forwarded-for", "203.0.113.9,")]), 1),
+            ip("127.0.0.1"),
+            "an empty last entry is not an address"
+        );
     }
 
     #[test]
@@ -180,15 +224,14 @@ mod ip_tests {
     fn hops_setting_is_validated() {
         assert_eq!(parse_trusted_hops(None), Ok(2), "the default matches Railway's [client, edge node]");
         assert_eq!(parse_trusted_hops(Some(" 2 ")), Ok(2));
-        for bad in ["0", "6", "-1", "x", "1.5"] { assert!(parse_trusted_hops(Some(bad)).is_err(), "{bad}"); }
+        for bad in ["0", "6", "-1", "x", "1.5"] {
+            assert!(parse_trusted_hops(Some(bad)).is_err(), "{bad}");
+        }
     }
 }
 
 pub fn auth_hdr(headers: &HeaderMap) -> String {
-    headers.get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string()
+    headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_string()
 }
 
 // ── Service token ─────────────────────────────────────────────────────────────
@@ -203,17 +246,22 @@ pub async fn get_svc_token(state: &AppState) -> Option<String> {
 // so that service need not decode the JWT or hit the DB itself (AuthedByGateway extractor in bbn-auth).
 
 pub async fn proxy(
-    state:    &AppState,
-    method:   Method,
-    url:      String,
-    auth:     String,
-    body:     Option<Bytes>,
+    state: &AppState,
+    method: Method,
+    url: String,
+    auth: String,
+    body: Option<Bytes>,
     identity: Option<VerifyResponse>,
 ) -> axum::response::Response {
     // SSRF guard — reject any URL not rooted at a known internal service.
     let allowed = [
-        &state.authority_url, &state.user_url, &state.loc_url,
-        &state.msg_url, &state.fav_url, &state.blocks_url, &state.verify_url,
+        &state.authority_url,
+        &state.user_url,
+        &state.loc_url,
+        &state.msg_url,
+        &state.fav_url,
+        &state.blocks_url,
+        &state.verify_url,
     ];
     if !allowed.iter().any(|base| url.starts_with(base.as_str())) {
         eprintln!("[gateway] proxy: rejected non-internal URL: {url}");
@@ -222,41 +270,57 @@ pub async fn proxy(
 
     let token = match get_svc_token(state).await {
         Some(t) => t,
-        None    => return bad_gw(),
+        None => return bad_gw(),
     };
 
-    let mut req = state.http
+    let mut req = state
+        .http
         .request(method, &url)
         .header("X-Service-Token", &token)
-        .header("Authorization",   &auth)
-        .header("Content-Type",    "application/json");
+        .header("Authorization", &auth)
+        .header("Content-Type", "application/json");
 
     if let Some(ref id) = identity {
         // A signed assertion for exactly the service this request goes to (valid 30 s): the only way a service
         // learns who the user is. No plain identity headers are sent (and none would be believed).
-        let audience = audience_for_url(&url, [&state.authority_url, &state.user_url, &state.loc_url, &state.msg_url, &state.fav_url, &state.verify_url]);
+        let audience = audience_for_url(
+            &url,
+            [&state.authority_url, &state.user_url, &state.loc_url, &state.msg_url, &state.fav_url, &state.verify_url],
+        );
         let gi = bbn_auth::GatewayIdentity {
-            sub: id.sub.clone(), role: id.role.clone(), account_type: id.account_type.clone(), tier: id.tier.clone(),
-            tv: id.tv, features: id.features.clone(),
+            sub: id.sub.clone(),
+            role: id.role.clone(),
+            account_type: id.account_type.clone(),
+            tier: id.tier.clone(),
+            tv: id.tv,
+            features: id.features.clone(),
             radii: bbn_auth::GatewayRadii { nearby_m: id.radii.nearby_m, message_m: id.radii.message_m },
         };
         match state.assertions.issue(&gi, audience) {
             Ok(token) => req = req.header("x-hmmly-assertion", token),
-            Err(e) => { eprintln!("[gateway] assertion: {e}"); return bad_gw(); }
+            Err(e) => {
+                eprintln!("[gateway] assertion: {e}");
+                return bad_gw();
+            }
         }
     }
 
-    if let Some(b) = body { req = req.body(b); }
+    if let Some(b) = body {
+        req = req.body(b);
+    }
 
     match req.send().await {
         Ok(resp) => {
             let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             match resp.json::<Value>().await {
                 Ok(data) => (status, Json(data)).into_response(),
-                Err(_)   => (status, Json(json!({}))).into_response(),
+                Err(_) => (status, Json(json!({}))).into_response(),
             }
         }
-        Err(e) => { eprintln!("[gateway] proxy: {e}"); bad_gw() }
+        Err(e) => {
+            eprintln!("[gateway] proxy: {e}");
+            bad_gw()
+        }
     }
 }
 
@@ -281,7 +345,15 @@ mod audience_tests {
 
     #[test]
     fn every_internal_url_gets_the_audience_of_its_service() {
-        let [a, u, l, m, f, v] = ["http://authority:8081", "http://users:8082", "http://location:8083", "http://messages:8084", "http://favourites:8085", "http://verification:8087"].map(String::from);
+        let [a, u, l, m, f, v] = [
+            "http://authority:8081",
+            "http://users:8082",
+            "http://location:8083",
+            "http://messages:8084",
+            "http://favourites:8085",
+            "http://verification:8087",
+        ]
+        .map(String::from);
         let bases = [&a, &u, &l, &m, &f, &v];
         assert_eq!(audience_for_url("http://authority:8081/tiers/info", bases), "authority");
         assert_eq!(audience_for_url("http://users:8082/users/me", bases), "users");
@@ -296,11 +368,11 @@ mod audience_tests {
 /// Convenience: verify identity via authority-service, then proxy with
 /// X-Auth-* headers injected. Used by all authenticated routes.
 pub async fn verified_proxy(
-    state:   &AppState,
+    state: &AppState,
     headers: &HeaderMap,
-    method:  Method,
-    url:     String,
-    body:    Option<Bytes>,
+    method: Method,
+    url: String,
+    body: Option<Bytes>,
     feature: Option<&str>,
 ) -> axum::response::Response {
     use crate::guards::authority_guard;

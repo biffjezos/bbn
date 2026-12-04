@@ -9,8 +9,8 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use mongodb::{
-    bson::{doc, spec::BinarySubtype, Binary, DateTime},
     Collection,
+    bson::{Binary, DateTime, doc, spec::BinarySubtype},
 };
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -64,7 +64,9 @@ impl Store {
     pub async fn get(&self, account: &str) -> Result<Option<Headshot>, String> {
         match self {
             Self::Mongo(c) => {
-                let Some(d) = c.find_one(doc! { "_id": account }).await.map_err(|e| e.to_string())? else { return Ok(None) };
+                let Some(d) = c.find_one(doc! { "_id": account }).await.map_err(|e| e.to_string())? else {
+                    return Ok(None);
+                };
                 let sealed = d.get_binary_generic("sealed").map_err(|e| e.to_string())?.clone();
                 let created_ms = d.get_datetime("createdAt").map(|t| t.timestamp_millis()).unwrap_or(0);
                 Ok(Some(Headshot { sealed, created_ms }))
@@ -76,7 +78,9 @@ impl Store {
     /// Delete the account's headshot; true if there was one.
     pub async fn delete(&self, account: &str) -> Result<bool, String> {
         match self {
-            Self::Mongo(c) => c.delete_one(doc! { "_id": account }).await.map(|r| r.deleted_count > 0).map_err(|e| e.to_string()),
+            Self::Mongo(c) => {
+                c.delete_one(doc! { "_id": account }).await.map(|r| r.deleted_count > 0).map_err(|e| e.to_string())
+            }
             Self::Memory(m) => Ok(m.lock().unwrap().remove(account).is_some()),
         }
     }

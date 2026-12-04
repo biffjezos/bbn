@@ -12,15 +12,15 @@
 // ============================================================
 
 use axum::{
-    extract::State,
-    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
-    response::{IntoResponse, Response},
     Json,
+    extract::State,
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::{guards::extract_cookie, AppState};
+use crate::{AppState, guards::extract_cookie};
 
 pub const COOKIE_NAME: &str = "bbn_tok";
 /// Required value of the `X-Requested-With` header on every request that is not GET/HEAD/OPTIONS.
@@ -28,7 +28,10 @@ pub const CSRF_HEADER_VALUE: &str = "bbn";
 
 /// The authority answers whose `token` moves into the cookie.
 pub fn is_token_issuing_path(path: &str) -> bool {
-    matches!(path, "/api/auth/guest" | "/api/auth/register/finish" | "/api/auth/login/finish" | "/api/auth/reauth/finish")
+    matches!(
+        path,
+        "/api/auth/guest" | "/api/auth/register/finish" | "/api/auth/login/finish" | "/api/auth/reauth/finish"
+    )
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -87,7 +90,9 @@ pub fn from_website(headers: &HeaderMap) -> bool {
         return site == "same-origin";
     }
     let host_matches = |authority: &str| {
-        ["host", "x-forwarded-host"].iter().any(|n| header_str(headers, n).is_some_and(|h| authority.eq_ignore_ascii_case(h)))
+        ["host", "x-forwarded-host"]
+            .iter()
+            .any(|n| header_str(headers, n).is_some_and(|h| authority.eq_ignore_ascii_case(h)))
     };
     if let Some(origin) = header_str(headers, "origin") {
         return origin_authority(origin).is_some_and(host_matches);
@@ -101,11 +106,19 @@ pub fn websocket_from_website(headers: &HeaderMap) -> bool {
 }
 
 pub fn website_only() -> Response {
-    (StatusCode::FORBIDDEN, Json(json!({ "error": "This API can only be used through the website.", "code": "WEBSITE_ONLY" }))).into_response()
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": "This API can only be used through the website.", "code": "WEBSITE_ONLY" })),
+    )
+        .into_response()
 }
 
 pub fn api_access_required() -> Response {
-    (StatusCode::FORBIDDEN, Json(json!({ "error": "API access with a token needs an API-user account.", "code": "API_ACCESS_REQUIRED" }))).into_response()
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": "API access with a token needs an API-user account.", "code": "API_ACCESS_REQUIRED" })),
+    )
+        .into_response()
 }
 
 pub fn set_cookie_value(token: &str) -> String {
@@ -282,12 +295,23 @@ mod tests {
         let host = ("host", "boom.example");
         let w = |extra: &[(&str, &str)]| from_website(&h(&[&[host][..], extra].concat()));
         assert!(w(&[("sec-fetch-site", "same-origin")]));
-        assert!(!w(&[("sec-fetch-site", "cross-site")]) && !w(&[("sec-fetch-site", "same-site")]) && !w(&[("sec-fetch-site", "none")]));
+        assert!(
+            !w(&[("sec-fetch-site", "cross-site")])
+                && !w(&[("sec-fetch-site", "same-site")])
+                && !w(&[("sec-fetch-site", "none")])
+        );
         // a browser that sends Sec-Fetch-Site is judged by it alone, whatever else is claimed
         assert!(!w(&[("sec-fetch-site", "cross-site"), ("origin", "https://boom.example")]));
         // without it: Origin, then Referer
-        assert!(w(&[("origin", "https://boom.example")]) && !w(&[("origin", "https://evil.example")]) && !w(&[("origin", "null")]));
-        assert!(w(&[("referer", "https://boom.example/profile/")]) && !w(&[("referer", "https://evil.example/boom.example")]));
+        assert!(
+            w(&[("origin", "https://boom.example")])
+                && !w(&[("origin", "https://evil.example")])
+                && !w(&[("origin", "null")])
+        );
+        assert!(
+            w(&[("referer", "https://boom.example/profile/")])
+                && !w(&[("referer", "https://evil.example/boom.example")])
+        );
         // curl: nothing at all
         assert!(!w(&[]));
     }

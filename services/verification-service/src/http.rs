@@ -5,25 +5,25 @@
 use std::sync::Arc;
 
 use axum::{
+    Json, Router,
     extract::{DefaultBodyLimit, State},
-    http::{header::RETRY_AFTER, HeaderValue, StatusCode},
+    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
-use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use bbn_auth::{CalleeContext, FromGateway, GatewayService};
 use hmmly_keys_core::seal;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::{
     attest::Attester,
     channel::{self, ChannelError, MAX_FRAMES, MAX_SEALED_FRAME, MIN_FRAMES},
     detect::{Challenge, Detector, Reason, Verdict},
-    session::{self, OpenError, Sessions},
     mode::Mode,
+    session::{self, OpenError, Sessions},
     store::Store,
 };
 
@@ -75,7 +75,10 @@ pub fn router(state: AppState) -> Router {
         .route("/verify/mode", get(get_mode))
         .route("/verify/session", post(open_session))
         .route("/verify/frames", post(check_frames).layer(DefaultBodyLimit::max(MAX_BODY)))
-        .route("/verify/headshot", get(get_headshot).put(put_headshot).delete(delete_headshot).layer(DefaultBodyLimit::max(MAX_HEADSHOT_BODY)))
+        .route(
+            "/verify/headshot",
+            get(get_headshot).put(put_headshot).delete(delete_headshot).layer(DefaultBodyLimit::max(MAX_HEADSHOT_BODY)),
+        )
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found." }))) })
         .with_state(state)
 }
@@ -155,7 +158,11 @@ pub struct FramesBody {
     pub frames: Vec<String>,
 }
 
-async fn check_frames(State(s): State<AppState>, FromGateway(identity): FromGateway, Json(body): Json<FramesBody>) -> Response {
+async fn check_frames(
+    State(s): State<AppState>,
+    FromGateway(identity): FromGateway,
+    Json(body): Json<FramesBody>,
+) -> Response {
     respond(run_check(&s.core, &identity.sub, body).await)
 }
 
@@ -237,7 +244,10 @@ pub async fn run_check(s: &Core, owner: &str, body: FramesBody) -> Reply {
     }
     let name = session::wire_name(challenge);
     match s.attester.pass(&session_id, name, &headshot_sha256) {
-        Ok(attestation) => (StatusCode::OK, json!({ "passed": true, "reason": "passed", "challenge": name, "attestation": attestation })),
+        Ok(attestation) => (
+            StatusCode::OK,
+            json!({ "passed": true, "reason": "passed", "challenge": name, "attestation": attestation }),
+        ),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "SIGNING_FAILED", "The check failed. Start again."),
     }
 }
@@ -251,7 +261,11 @@ pub struct HeadshotBody {
     pub sealed: String,
 }
 
-async fn put_headshot(State(s): State<AppState>, FromGateway(identity): FromGateway, Json(body): Json<HeadshotBody>) -> Response {
+async fn put_headshot(
+    State(s): State<AppState>,
+    FromGateway(identity): FromGateway,
+    Json(body): Json<HeadshotBody>,
+) -> Response {
     respond(store_headshot(&s.core, &identity.sub, identity.is_registered(), body).await)
 }
 async fn get_headshot(State(s): State<AppState>, FromGateway(identity): FromGateway) -> Response {
@@ -340,7 +354,17 @@ mod tests {
 
     fn core(v: Verdict) -> (Core, Arc<FakePose>) {
         let pose = FakePose::new(v);
-        (Core { sessions: Sessions::default(), store: Store::memory(), mode: Mode::Required, pose: pose.clone(), attester: Arc::new(FakeAttester), busy: Arc::new(Semaphore::new(MAX_PARALLEL_CHECKS)) }, pose)
+        (
+            Core {
+                sessions: Sessions::default(),
+                store: Store::memory(),
+                mode: Mode::Required,
+                pose: pose.clone(),
+                attester: Arc::new(FakeAttester),
+                busy: Arc::new(Semaphore::new(MAX_PARALLEL_CHECKS)),
+            },
+            pose,
+        )
     }
 
     const PASS: Verdict = Verdict { passed: true, reason: Reason::Passed };
@@ -351,7 +375,11 @@ mod tests {
         let sid = reply["sessionId"].as_str().unwrap().to_string();
         let public = B64.decode(reply["publicKey"].as_str().unwrap()).unwrap();
         let frames = (0..n)
-            .map(|i| B64.encode(seal::seal(&public, format!("jpeg {i}").as_bytes(), &channel::frame_context(&sid, n, i)).unwrap()))
+            .map(|i| {
+                B64.encode(
+                    seal::seal(&public, format!("jpeg {i}").as_bytes(), &channel::frame_context(&sid, n, i)).unwrap(),
+                )
+            })
             .collect();
         FramesBody { session_id: sid, frames }
     }
@@ -369,9 +397,19 @@ mod tests {
         assert_eq!(out["passed"], true);
         // the pass names the session and carries the digest of the LAST frame (the headshot): "jpeg 5" is what browser_frames made
         let sid = reply["sessionId"].as_str().unwrap();
-        assert_eq!(out["attestation"], json!(format!("pass:{sid}:{}:{}", out["challenge"].as_str().unwrap(), sha256_hex(b"jpeg 5"))));
+        assert_eq!(
+            out["attestation"],
+            json!(format!("pass:{sid}:{}:{}", out["challenge"].as_str().unwrap(), sha256_hex(b"jpeg 5")))
+        );
         // the key proof names exactly the public key text the browser got
-        assert_eq!(reply["keyProof"], json!(format!("proof:{sid}:{}:{}", reply["challenge"].as_str().unwrap(), reply["publicKey"].as_str().unwrap())));
+        assert_eq!(
+            reply["keyProof"],
+            json!(format!(
+                "proof:{sid}:{}:{}",
+                reply["challenge"].as_str().unwrap(),
+                reply["publicKey"].as_str().unwrap()
+            ))
+        );
         let seen = pose.1.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0, 6, "the detector got all six frames, opened");
@@ -382,7 +420,10 @@ mod tests {
         let (c, _) = core(FAIL);
         let (_, reply) = start_session(&c, "g");
         let (st, out) = run_check(&c, "g", browser_frames(&reply, 5)).await;
-        assert_eq!((st, out["passed"].clone(), out["reason"].clone()), (StatusCode::OK, json!(false), json!("no_hand")));
+        assert_eq!(
+            (st, out["passed"].clone(), out["reason"].clone()),
+            (StatusCode::OK, json!(false), json!("no_hand"))
+        );
         assert!(out.get("attestation").is_none());
         // one attempt only
         let (st, out) = run_check(&c, "g", browser_frames(&reply, 5)).await;
@@ -449,7 +490,10 @@ mod tests {
         let (_, reply) = start_session(&c, "g");
         let held: Vec<_> = (0..MAX_PARALLEL_CHECKS).map(|_| c.busy.clone().try_acquire_owned().unwrap()).collect();
         let (st, out) = run_check(&c, "g", browser_frames(&reply, 5)).await;
-        assert_eq!((st, out["code"].clone(), out["retryAfter"].clone()), (StatusCode::SERVICE_UNAVAILABLE, json!("BUSY"), json!(3)));
+        assert_eq!(
+            (st, out["code"].clone(), out["retryAfter"].clone()),
+            (StatusCode::SERVICE_UNAVAILABLE, json!("BUSY"), json!(3))
+        );
         drop(held);
         let (st, out) = run_check(&c, "g", browser_frames(&reply, 5)).await;
         assert_eq!((st, out["passed"].clone()), (StatusCode::OK, json!(true)));
@@ -535,10 +579,10 @@ mod tests {
         not_sealed[0] = 0x02; // wrong version byte
         let cases = [
             ("not base64".to_string()),
-            (B64.encode(vec![1u8; 99])),                         // too short to be a sealed box
-            (B64.encode(not_sealed)),                            // not version 1
-            (B64.encode(vec![1u8; MAX_HEADSHOT_SEALED + 1])),    // too large
-            ("A".repeat(MAX_HEADSHOT_SEALED * 2)),               // refused before decoding
+            (B64.encode(vec![1u8; 99])),                      // too short to be a sealed box
+            (B64.encode(not_sealed)),                         // not version 1
+            (B64.encode(vec![1u8; MAX_HEADSHOT_SEALED + 1])), // too large
+            ("A".repeat(MAX_HEADSHOT_SEALED * 2)),            // refused before decoding
             (String::new()),
         ];
         for sealed in cases {
@@ -569,6 +613,9 @@ mod tests {
         let src = include_str!("http.rs");
         let start = src.find(["async fn get_", "mode("].concat().as_str()).expect("the handler");
         let head = &src[start..start + 140];
-        assert!(head.contains(&["_gateway: ", "GatewayService"].concat()), "get_mode lost its gateway-only extractor: {head}");
+        assert!(
+            head.contains(&["_gateway: ", "GatewayService"].concat()),
+            "get_mode lost its gateway-only extractor: {head}"
+        );
     }
 }

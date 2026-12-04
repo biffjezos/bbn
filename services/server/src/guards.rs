@@ -23,23 +23,16 @@ use bbn_auth::{TokenDecoder, UserClaims};
 #[derive(Debug)]
 pub struct AuthContext {
     pub is_logged_in: bool,
-    pub nickname:     Option<String>,
-    pub tier:         Option<String>,
-    pub role:         Option<String>,
-    pub sex:          Option<String>,
-    pub raw_token:    Option<String>,
+    pub nickname: Option<String>,
+    pub tier: Option<String>,
+    pub role: Option<String>,
+    pub sex: Option<String>,
+    pub raw_token: Option<String>,
 }
 
 impl AuthContext {
     pub fn guest() -> Self {
-        Self {
-            is_logged_in: false,
-            nickname:     None,
-            tier:         None,
-            role:         None,
-            sex:          None,
-            raw_token:    None,
-        }
+        Self { is_logged_in: false, nickname: None, tier: None, role: None, sex: None, raw_token: None }
     }
 }
 
@@ -51,11 +44,7 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     raw.split(';').find_map(|part| {
         let part = part.trim();
         let (k, v) = part.split_once('=')?;
-        if k.trim() == name {
-            Some(v.trim().to_owned())
-        } else {
-            None
-        }
+        if k.trim() == name { Some(v.trim().to_owned()) } else { None }
     })
 }
 
@@ -78,11 +67,11 @@ pub fn check_auth(headers: &HeaderMap, decoder: &TokenDecoder) -> AuthContext {
         Some((token, c)) => AuthContext {
             is_logged_in: true,
             // Tokens carry no personal data; the page fills the nickname in the browser.
-            nickname:     None,
-            tier:         c.tier,
-            role:         Some(c.role),
-            sex:          None,
-            raw_token:    Some(token),
+            nickname: None,
+            tier: c.tier,
+            role: Some(c.role),
+            sex: None,
+            raw_token: Some(token),
         },
         None => AuthContext::guest(),
     }
@@ -92,9 +81,7 @@ pub fn check_auth(headers: &HeaderMap, decoder: &TokenDecoder) -> AuthContext {
 /// Returns `Err(302 → /)` if the cookie is missing, expired, or role is wrong.
 pub fn require_user(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthContext, Response> {
     let ctx = check_auth(headers, decoder);
-    if ctx.is_logged_in
-        && ctx.role.as_deref().is_some_and(bbn_auth::roles::is_registered)
-    {
+    if ctx.is_logged_in && ctx.role.as_deref().is_some_and(bbn_auth::roles::is_registered) {
         Ok(ctx)
     } else {
         Err(Redirect::to("/").into_response())

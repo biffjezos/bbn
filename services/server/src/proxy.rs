@@ -8,14 +8,14 @@
 
 use axum::{
     body::Body,
-    extract::{ws::WebSocketUpgrade, OriginalUri, State},
+    extract::{OriginalUri, State, ws::WebSocketUpgrade},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 
-use crate::{guards::extract_cookie, session, AppState};
+use crate::{AppState, guards::extract_cookie, session};
 
 /// Hop-by-hop headers that must not be forwarded.
 const HOP_HEADERS: &[&str] = &[
@@ -37,10 +37,7 @@ pub async fn proxy_api(
     original_uri: OriginalUri,
     req: axum::extract::Request,
 ) -> Response {
-    let path_and_query = original_uri
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or(original_uri.path());
+    let path_and_query = original_uri.path_and_query().map(|pq| pq.as_str()).unwrap_or(original_uri.path());
 
     let url = format!("{}{}", state.gateway_url, path_and_query);
     let method = req.method().clone();
@@ -53,7 +50,11 @@ pub async fn proxy_api(
     let bearer = headers.get("authorization").is_some();
     if path != "/api/health" {
         if bearer {
-            let token = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|a| a.strip_prefix("Bearer ")).map(str::trim);
+            let token = headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|a| a.strip_prefix("Bearer "))
+                .map(str::trim);
             match token.and_then(|t| state.decoder.decode(t).ok()) {
                 Some(c) if session::bearer_allowed(&c.role) => {}
                 _ => return session::api_access_required(),
@@ -97,8 +98,7 @@ pub async fn proxy_api(
 
     match proxy_req.send().await {
         Ok(resp) => {
-            let status =
-                StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
             let resp_headers = resp.headers().clone();
             let mut body = resp.bytes().await.unwrap_or_default();
 
@@ -124,9 +124,7 @@ pub async fn proxy_api(
             if let Some(c) = set_cookie {
                 builder = builder.header("set-cookie", c).header("cache-control", "no-store");
             }
-            builder
-                .body(Body::from(body))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            builder.body(Body::from(body)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
         Err(e) => {
             tracing::error!("proxy error: {e}");
@@ -156,19 +154,10 @@ pub async fn proxy_ws(
     headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let path_and_query = original_uri
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or(original_uri.path());
+    let path_and_query = original_uri.path_and_query().map(|pq| pq.as_str()).unwrap_or(original_uri.path());
 
-    let upstream_url = format!(
-        "{}{}",
-        state
-            .gateway_url
-            .replace("http://", "ws://")
-            .replace("https://", "wss://"),
-        path_and_query,
-    );
+    let upstream_url =
+        format!("{}{}", state.gateway_url.replace("http://", "ws://").replace("https://", "wss://"), path_and_query,);
 
     // A WebSocket handshake is not covered by the CSRF header: the Origin must be this site.
     if !session::websocket_from_website(&headers) {
@@ -177,10 +166,7 @@ pub async fn proxy_ws(
     let cookie_token = extract_cookie(&headers, session::COOKIE_NAME);
 
     // Forward the browser's Origin header so the gateway origin check passes
-    let origin = headers
-        .get("origin")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_owned());
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok()).map(|s| s.to_owned());
 
     ws.on_upgrade(move |socket| tunnel_ws(socket, upstream_url, origin, cookie_token))
 }
@@ -192,8 +178,8 @@ async fn tunnel_ws(
     cookie_token: Option<String>,
 ) {
     use axum::extract::ws::Message as AMsg;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Message as TMsg;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
     let upstream_req = {
         let mut req = upstream_url.into_client_request().unwrap();

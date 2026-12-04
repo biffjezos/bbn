@@ -29,9 +29,13 @@ fn every_dockerfile_supplies_every_workspace_member() {
         for member in &members {
             let copied = text.lines().any(|l| {
                 let mut parts = l.split_whitespace();
-                parts.next() == Some("COPY") && parts.any(|p| p == format!("services/{member}") || p == format!("services/{member}/Cargo.toml"))
+                parts.next() == Some("COPY")
+                    && parts.any(|p| p == format!("services/{member}") || p == format!("services/{member}/Cargo.toml"))
             });
-            assert!(copied, "{name} does not copy services/{member} (the whole directory, or its Cargo.toml as a stub): the image would not build");
+            assert!(
+                copied,
+                "{name} does not copy services/{member} (the whole directory, or its Cargo.toml as a stub): the image would not build"
+            );
         }
         checked += 1;
     }
@@ -41,6 +45,12 @@ fn every_dockerfile_supplies_every_workspace_member() {
 #[test]
 fn the_verification_image_ships_its_models_inside_the_binary_only() {
     let text = fs::read_to_string(services_dir().join("Dockerfile.verification")).unwrap();
-    assert!(text.contains("COPY services/verification-service ./verification-service"), "the models are compiled in from this directory");
-    assert!(!text.to_lowercase().contains("curl") && !text.to_lowercase().contains("wget"), "nothing is downloaded at build or run time");
+    assert!(
+        text.contains("COPY services/verification-service ./verification-service"),
+        "the models are compiled in from this directory"
+    );
+    assert!(
+        !text.to_lowercase().contains("curl") && !text.to_lowercase().contains("wget"),
+        "nothing is downloaded at build or run time"
+    );
 }

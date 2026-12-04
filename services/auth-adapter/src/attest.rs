@@ -9,17 +9,17 @@
 
 use std::time::Duration;
 
-use hmmly_auth_core::{consume_attestation, Attestation, AttestationSigner, AttestationVerifier, UsedTokens};
+use hmmly_auth_core::{Attestation, AttestationSigner, AttestationVerifier, UsedTokens, consume_attestation};
 use mongodb::{
-    bson::{doc, DateTime, Document},
-    error::{ErrorKind, WriteFailure},
     Database,
+    bson::{DateTime, Document, doc},
+    error::{ErrorKind, WriteFailure},
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{AuthConfig, Role},
     AuthError,
+    config::{AuthConfig, Role},
 };
 
 /// The issuer AND the key id: the library refuses a token whose `iss` differs from the key id it was signed with.
@@ -60,11 +60,18 @@ impl AttestationIssuer {
 
     pub(crate) fn from_config(cfg: &AuthConfig) -> Result<Self, String> {
         let key = cfg.attestation_signing_key.as_ref().ok_or("this service has no attestation signing key")?;
-        let signer = AttestationSigner::ed25519(key, ISSUER).map_err(|e| format!("ATTESTATION_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
+        let signer = AttestationSigner::ed25519(key, ISSUER)
+            .map_err(|e| format!("ATTESTATION_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
         // Start-up self-check: what this key signs must verify with the configured public key (catches a pair that
         // does not match, or a public key listed under another key id).
-        let probe = Attestation::new(ISSUER, "probe", "probe", Duration::from_secs(60), PassExt { challenge: "probe".into(), hs: None })
-            .map_err(|e| format!("attestation probe: {e}"))?;
+        let probe = Attestation::new(
+            ISSUER,
+            "probe",
+            "probe",
+            Duration::from_secs(60),
+            PassExt { challenge: "probe".into(), hs: None },
+        )
+        .map_err(|e| format!("attestation probe: {e}"))?;
         let token = signer.issue(&probe).map_err(|e| format!("ATTESTATION_SIGNING_KEY cannot sign: {e}"))?;
         let mut verifier = AttestationVerifier::new();
         for (kid, key) in &cfg.attestation_public_keys {
@@ -110,7 +117,13 @@ pub fn public_keys_for_page(cfg: &AuthConfig) -> Option<String> {
     if cfg.attestation_public_keys.is_empty() {
         return None;
     }
-    Some(cfg.attestation_public_keys.iter().map(|(kid, key)| format!("{kid}:{}", wire::encode(key))).collect::<Vec<_>>().join(","))
+    Some(
+        cfg.attestation_public_keys
+            .iter()
+            .map(|(kid, key)| format!("{kid}:{}", wire::encode(key)))
+            .collect::<Vec<_>>()
+            .join(","),
+    )
 }
 
 /// For the public server: the validated public keys as text, or `None` if they are not configured.
@@ -177,7 +190,7 @@ impl AttestationConsumer<MongoUsed> {
 
     /// Creates the TTL index that removes used ids after their pass has expired (call once at start).
     pub async fn ensure_index(&self) -> Result<(), String> {
-        use mongodb::{options::IndexOptions, IndexModel};
+        use mongodb::{IndexModel, options::IndexOptions};
         let opts = IndexOptions::builder().expire_after(Duration::from_secs(0)).build();
         self.used
             .db

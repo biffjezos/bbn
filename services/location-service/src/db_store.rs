@@ -15,8 +15,8 @@ use common::{
 };
 use futures_util::TryStreamExt;
 use mongodb::{
-    bson::{doc, Bson, DateTime as BsonDateTime, Document},
     Collection,
+    bson::{Bson, DateTime as BsonDateTime, Document, doc},
 };
 use tokio::sync::RwLock;
 
@@ -30,10 +30,7 @@ fn shard_key_str(key: common::shard::ShardKey) -> String {
 
 /// BsonDateTime for `now - ttl`, used as a lower-bound in queries.
 fn cutoff_dt(ttl: Duration) -> BsonDateTime {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
     BsonDateTime::from_millis(now_ms - ttl.as_millis() as i64)
 }
 
@@ -43,25 +40,25 @@ fn cutoff_dt(ttl: Duration) -> BsonDateTime {
 /// query already filters by TTL — any returned document is live.
 fn doc_to_entry(d: &Document) -> Option<LocationEntry> {
     Some(LocationEntry {
-        user_id:       d.get_str("userId").ok()?.to_string(),
-        lat:           d.get_f64("lat").ok()?,
-        lon:           d.get_f64("lon").ok()?,
+        user_id: d.get_str("userId").ok()?.to_string(),
+        lat: d.get_f64("lat").ok()?,
+        lon: d.get_f64("lon").ok()?,
         is_registered: d.get_bool("isRegistered").unwrap_or(false),
-        sex:           d.get_str("sex").ok().map(String::from),
-        nickname:      d.get_str("nickname").ok().map(String::from),
-        age:           d.get_i32("age").ok(),
-        accuracy:      d.get_str("accuracy").unwrap_or("gps").to_string(),
-        updated_at:    Instant::now(),
+        sex: d.get_str("sex").ok().map(String::from),
+        nickname: d.get_str("nickname").ok().map(String::from),
+        age: d.get_i32("age").ok(),
+        accuracy: d.get_str("accuracy").unwrap_or("gps").to_string(),
+        updated_at: Instant::now(),
     })
 }
 
 // ── DbStore ───────────────────────────────────────────────────────────────────
 
 pub struct DbStore {
-    col:               Collection<Document>,
-    pub shard_m:           f64,
-    pub ttl:               Duration,
-    pub update_interval:   Duration,
+    col: Collection<Document>,
+    pub shard_m: f64,
+    pub ttl: Duration,
+    pub update_interval: Duration,
     pub update_distance_m: f64,
     /// In-process suppression state — avoids redundant DB writes.
     suppression: RwLock<HashMap<String, (Instant, f64, f64)>>,
@@ -69,10 +66,10 @@ pub struct DbStore {
 
 impl DbStore {
     pub fn new(
-        col:               Collection<Document>,
-        shard_m:           f64,
-        ttl:               Duration,
-        update_interval:   Duration,
+        col: Collection<Document>,
+        shard_m: f64,
+        ttl: Duration,
+        update_interval: Duration,
         update_distance_m: f64,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -89,15 +86,14 @@ impl DbStore {
 
     pub async fn upsert(&self, entry: LocationEntry) -> UpsertResult {
         let user_id = entry.user_id.clone();
-        let lat     = entry.lat;
-        let lon     = entry.lon;
+        let lat = entry.lat;
+        let lon = entry.lon;
 
         // Suppression check — mirrors MemoryStore logic exactly.
         {
             let sup = self.suppression.read().await;
             if let Some(&(last_t, last_lat, last_lon)) = sup.get(&user_id) {
-                let moved = haversine_distance(last_lat, last_lon, lat, lon)
-                    >= self.update_distance_m;
+                let moved = haversine_distance(last_lat, last_lon, lat, lon) >= self.update_distance_m;
                 if !moved && last_t.elapsed() < self.update_interval {
                     return UpsertResult::Skipped;
                 }
@@ -118,7 +114,8 @@ impl DbStore {
             "updatedAt":   BsonDateTime::now(),
         };
 
-        match self.col
+        match self
+            .col
             .update_one(
                 doc! { "userId": &user_id },
                 doc! {
@@ -130,10 +127,7 @@ impl DbStore {
             .await
         {
             Ok(_) => {
-                self.suppression
-                    .write()
-                    .await
-                    .insert(user_id, (Instant::now(), lat, lon));
+                self.suppression.write().await.insert(user_id, (Instant::now(), lat, lon));
                 UpsertResult::Written
             }
             Err(e) => {
@@ -157,7 +151,8 @@ impl DbStore {
 
     pub async fn get_user(&self, user_id: &str) -> Option<LocationEntry> {
         let cutoff = cutoff_dt(self.ttl);
-        match self.col
+        match self
+            .col
             .find_one(doc! {
                 "userId":    user_id,
                 "updatedAt": { "$gt": cutoff },
@@ -165,18 +160,22 @@ impl DbStore {
             .await
         {
             Ok(Some(d)) => doc_to_entry(&d),
-            Ok(None)    => None,
-            Err(e)      => { eprintln!("[location/db_store] get_user: {e}"); None }
+            Ok(None) => None,
+            Err(e) => {
+                eprintln!("[location/db_store] get_user: {e}");
+                None
+            }
         }
     }
 
     // ── online_ids ────────────────────────────────────────────────────────────
 
     pub async fn online_ids(&self, user_ids: &[String]) -> HashSet<String> {
-        let cutoff   = cutoff_dt(self.ttl);
+        let cutoff = cutoff_dt(self.ttl);
         let ids_bson: Vec<Bson> = user_ids.iter().map(|s| Bson::String(s.clone())).collect();
 
-        match self.col
+        match self
+            .col
             .find(doc! {
                 "userId":    { "$in": ids_bson },
                 "updatedAt": { "$gt": cutoff },
@@ -202,11 +201,11 @@ impl DbStore {
 
     pub async fn nearby(
         &self,
-        lat:            f64,
-        lon:            f64,
-        radius_m:       f64,
-        limit:          usize,
-        exclude_ids:    &HashSet<String>,
+        lat: f64,
+        lon: f64,
+        radius_m: f64,
+        limit: usize,
+        exclude_ids: &HashSet<String>,
         always_include: &HashSet<String>,
     ) -> Vec<NearbyResult> {
         let shard_keys: Vec<Bson> = intersecting_shards(lat, lon, radius_m, self.shard_m)
@@ -216,7 +215,8 @@ impl DbStore {
 
         let cutoff = cutoff_dt(self.ttl);
 
-        let docs: Vec<Document> = match self.col
+        let docs: Vec<Document> = match self
+            .col
             .find(doc! {
                 "shard_key": { "$in": shard_keys },
                 "updatedAt": { "$gt": cutoff },
@@ -245,38 +245,28 @@ impl DbStore {
         results.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
 
         // Reserved-slot model — identical to MemoryStore.
-        let (fav_results, other_results): (Vec<_>, Vec<_>) = results
-            .into_iter()
-            .partition(|(_, e)| always_include.contains(&e.user_id));
+        let (fav_results, other_results): (Vec<_>, Vec<_>) =
+            results.into_iter().partition(|(_, e)| always_include.contains(&e.user_id));
 
-        let fav_count   = fav_results.len();
-        let other_limit = if limit == 0 {
-            other_results.len()
-        } else {
-            limit.saturating_sub(fav_count)
-        };
+        let fav_count = fav_results.len();
+        let other_limit = if limit == 0 { other_results.len() } else { limit.saturating_sub(fav_count) };
 
         let mut final_results = fav_results;
         final_results.extend(other_results.into_iter().take(other_limit));
         final_results.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
 
-        final_results
-            .into_iter()
-            .map(|(d, e)| NearbyResult { entry: e, distance_m: d })
-            .collect()
+        final_results.into_iter().map(|(d, e)| NearbyResult { entry: e, distance_m: d }).collect()
     }
 
     // ── sweep ─────────────────────────────────────────────────────────────────
 
     pub async fn sweep(&self) {
         let cutoff = cutoff_dt(self.ttl);
-        match self.col
-            .delete_many(doc! { "updatedAt": { "$lt": cutoff } })
-            .await
-        {
-            Ok(r) if r.deleted_count > 0 =>
-                println!("[location/db_store] sweep removed {} stale entries", r.deleted_count),
-            Ok(_)  => {}
+        match self.col.delete_many(doc! { "updatedAt": { "$lt": cutoff } }).await {
+            Ok(r) if r.deleted_count > 0 => {
+                println!("[location/db_store] sweep removed {} stale entries", r.deleted_count)
+            }
+            Ok(_) => {}
             Err(e) => eprintln!("[location/db_store] sweep: {e}"),
         }
     }
