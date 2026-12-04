@@ -97,17 +97,46 @@ pub fn setting_value(d: &Document) -> Option<i64> {
     d.get_i64("value").ok().or_else(|| d.get_i32("value").ok().map(i64::from))
 }
 
-/// The api token lifetime after one refresh of the cached setting. `read` is the answer of the database lookup:
-/// - the document is there: its value under the usual rule ([`api_ttl_secs`]; an unusable value is the default);
-/// - the document is truly absent: the default;
-/// - the READ FAILED: the value that was in force before (the default only when there was none, i.e. at start).
-///
-/// So a database hiccup never silently changes a lifetime an admin set (in particular never to a longer one).
-pub fn api_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
-    match read {
-        Ok(found) => api_ttl_secs(found.as_ref().and_then(setting_value)),
-        Err(_) => previous.unwrap_or(API_TTL_DEFAULT_SECS),
+/// The website token lifetime setting (`meta_settings`, key [`USER_TTL_KEY`]) and its default: 24 hours.
+pub const USER_TTL_KEY: &str = "jwt_user_ttl_secs";
+pub const USER_TTL_DEFAULT_SECS: u64 = 86_400;
+
+/// The website token lifetime from the stored setting: any positive whole number (cut to the library maximum); a
+/// missing, zero, negative or unusable value is the default. (Before, a negative value wrapped to a huge number.)
+pub fn user_ttl_secs(stored: Option<i64>) -> u64 {
+    match stored.map(u64::try_from) {
+        Some(Ok(v)) if v >= 1 => v.min(crate::MAX_USER_TOKEN_TTL_SECS),
+        _ => USER_TTL_DEFAULT_SECS,
     }
+}
+
+/// One refresh of a cached lifetime setting. `read` is the answer of the database lookup:
+/// - the document is there: its value under `rule` (an unusable value is that rule's default);
+/// - the document is truly absent: the rule's default (`rule(None)`);
+/// - the READ FAILED: the value that was in force before (`default` only when there was none, i.e. at start).
+///
+/// So a database hiccup never silently changes a lifetime an admin set (in particular never to a longer one). The
+/// website and the script lifetime both use this ONE function.
+fn ttl_after_read<E>(
+    previous: Option<u64>,
+    default: u64,
+    rule: fn(Option<i64>) -> u64,
+    read: Result<Option<Document>, E>,
+) -> u64 {
+    match read {
+        Ok(found) => rule(found.as_ref().and_then(setting_value)),
+        Err(_) => previous.unwrap_or(default),
+    }
+}
+
+/// The script (api) token lifetime after one refresh (see [`ttl_after_read`]).
+pub fn api_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
+    ttl_after_read(previous, API_TTL_DEFAULT_SECS, api_ttl_secs, read)
+}
+
+/// The website token lifetime after one refresh (see [`ttl_after_read`]).
+pub fn user_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
+    ttl_after_read(previous, USER_TTL_DEFAULT_SECS, user_ttl_secs, read)
 }
 
 /// What came of one attempt to take a slot.
@@ -302,6 +331,30 @@ mod tests {
         assert_eq!(api_ttl_after_read(Some(300), Ok::<_, ()>(None)), API_TTL_DEFAULT_SECS);
         // An unusable stored value is the default (the bounds rule).
         assert_eq!(api_ttl_after_read(Some(300), Ok::<_, ()>(Some(doc! { "value": 5_i64 }))), API_TTL_DEFAULT_SECS);
+    }
+
+    #[test]
+    fn the_website_lifetime_is_any_positive_value_and_the_default_otherwise() {
+        assert_eq!(user_ttl_secs(None), 86_400);
+        assert_eq!(user_ttl_secs(Some(1)), 1);
+        assert_eq!(user_ttl_secs(Some(600)), 600);
+        for bad in [0, -1, i64::MIN] {
+            assert_eq!(user_ttl_secs(Some(bad)), 86_400, "{bad} is not accepted (a negative one must not wrap)");
+        }
+        assert_eq!(user_ttl_secs(Some(i64::MAX)), crate::MAX_USER_TOKEN_TTL_SECS);
+    }
+
+    #[test]
+    fn a_failed_read_of_the_website_lifetime_keeps_the_value_in_force() {
+        let doc = |v: i64| Ok::<_, ()>(Some(doc! { "key": USER_TTL_KEY, "value": v }));
+        assert_eq!(user_ttl_after_read(None, doc(600)), 600, "a stored value is used");
+        assert_eq!(user_ttl_after_read(Some(3600), doc(600)), 600, "a lowered setting wins");
+        assert_eq!(user_ttl_after_read(Some(600), Err::<Option<Document>, _>("db down")), 600);
+        assert_eq!(user_ttl_after_read(None, Err::<Option<Document>, _>("db down")), USER_TTL_DEFAULT_SECS);
+        assert_eq!(user_ttl_after_read(Some(600), Ok::<_, ()>(None)), USER_TTL_DEFAULT_SECS, "truly absent");
+        assert_eq!(user_ttl_after_read(Some(600), doc(-5)), USER_TTL_DEFAULT_SECS, "unusable value");
+        // an i32-typed value (how some drivers and the shell write numbers) is read, not silently defaulted
+        assert_eq!(user_ttl_after_read(Some(600), Ok::<_, ()>(Some(doc! { "value": 900_i32 }))), 900);
     }
 
     #[test]
