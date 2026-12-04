@@ -3,12 +3,12 @@
 **Updated:** 2026-12-03 · branch `claude/amazing-rubin-gt41gd` is restarted from `dev` after every merge · https://boom.up.railway.app (Railway project = TEST environment: DB wipeable, no backward compatibility, test accounts allowed) · my session `session_012jdduFVvSe3vK2UVgmAHN1`.
 
 ## State
-- Baselines: bbn `dev` 0f74605 (PR 143); hmmly-auth v0.5.0; hmmly-keys v0.5.1 (tag 0eacf12); hmmly-verification: no tag yet.
+- Baselines: bbn `dev` 4d5a827 (PR 145, tree 2653dec); hmmly-auth v0.5.0 (dbeb3ef5); hmmly-keys v0.5.1 (0eacf123); hmmly-verification v0.1.0 (66d706eb, adopted). Rust is formatted (services/rustfmt.toml, CI runs `cargo fmt --check`); gate ratchets it.
 - dev has: closed API, admin setup code, live human check (registration needs a pass, headshot always stored, first admin exempt while the app is closed with no admin), three session states (server lock, password-only unlock), api-user must be verified (login + every request; role assignment refuses unverified accounts), open WebSockets re-checked every 10 s, `session-state.js` page module, hmmly-auth v0.5.0, hmmly-keys v0.5.1 vendored. PRs 140-143 merged. PR 143 (app-v22) may not be deployed yet.
 - Black-box probe 2026-12-03 (live, no account): scripts without browser headers get 403 WEBSITE_ONLY (header check only); with fake browser headers the gates hold (no token 401, register/finish without pass 403 VERIFICATION_REQUIRED, fake pass 401). Residual: a script with fake headers can get a GUEST cookie in Open mode and use guest routes (location/nearby, verify/session). Owner decision 2026-12-03: guests keep `location/nearby` (map for their 15 minutes); not urgent, see open work 4.
 
 ## Open work (priority order)
-1. hmmly-verification dev: wait for its first tag, rebuild/cross-check independently, then wire bbn's verification-service to the crate and delete the copied code. Name the PR so the owner can test with a new user.
+1. PR 145 (hmmly-verification v0.1.0 adopted, copied code deleted) is merged: owner tests registration with a new user after deploy. UNTESTED until then: MongoStore + `store::conformance::run` (no MongoDB in the sandbox), detector accuracy on real webcams. Follow-ups: `Zeroizing` for `AttestationKeys.signing_key_pkcs8`; `cargo deny` (bbn has no deny.toml); clippy step (add the clippy component in the same request).
 2. Menu still renders from Auth hooks, not from `bbn:session-state`.
 3. Live end-to-end of the state matrix and the api-user path after deploy (owner has no CLI; I run scripts in the sandbox with their OK).
 4. TODO (owner 2026-12-03, not urgent): adaptive rate limiting. When the backend sees unusual traffic on an API route (guest routes first), the limits get stricter, and loosen again when it ends. Today's limits are fixed per IP.
