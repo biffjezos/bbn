@@ -72,6 +72,9 @@ pub struct UserForLogin {
     /// The API grant (`users.apiAccess`, set by an admin).
     #[serde(rename = "apiAccess")]
     pub api_access: Option<bool>,
+    /// When the grant was last set (a grant without it is not usable: the per-request check refuses its tokens).
+    #[serde(rename = "apiGrantedAt")]
+    pub api_granted_at: Option<mongodb::bson::DateTime>,
 }
 
 const GUEST_TTL_MS: u64 = 15 * 60 * 1000;
@@ -510,7 +513,7 @@ async fn auth_login_finish(
     if let Err(why) = bbn_auth::api_access::channel_login(
         channel,
         &role,
-        user.api_access.unwrap_or(false),
+        user.api_access == Some(true) && user.api_granted_at.is_some(),
         user.verified_at.is_some(),
     ) {
         let (error, code) = match why {

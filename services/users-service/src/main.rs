@@ -1517,8 +1517,15 @@ async fn admin_patch_api_access(
     } else {
         doc! { "_id": oid }
     };
-    let update = doc! { "$set": { bbn_auth::api_access::FIELD: body.api_access } };
-    match state.db.collection::<mongodb::bson::Document>("users").update_one(filter, update).await {
+    // Set: a pipeline update that stamps `apiGrantedAt` on the false-to-true transition only (so a token issued under
+    // an earlier grant is not revived by setting it again); clear: just the flag.
+    let users = state.db.collection::<mongodb::bson::Document>("users");
+    let result = if body.api_access {
+        users.update_one(filter, bbn_auth::api_access::set_grant_pipeline()).await
+    } else {
+        users.update_one(filter, doc! { "$set": { bbn_auth::api_access::FIELD: false } }).await
+    };
+    match result {
         Ok(r) if r.matched_count == 1 => Json(json!({ "ok": true, "apiAccess": body.api_access })).into_response(),
         Ok(_) if body.api_access => match bbn_auth::verified::is_verified(&state.db, oid).await {
             Ok(false) => (StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can have API access.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response(),
@@ -2456,6 +2463,7 @@ mod api_access_grant_tests {
         let write = h.find("update_one(").expect("the write");
         assert!(admin < write, "admin check before the write");
         assert!(h.contains(&["verified::verified_", "filter(oid)"].concat()), "set needs the verified filter");
+        assert!(h.contains(&["api_access::set_grant_", "pipeline()"].concat()), "set stamps the grant moment");
         assert!(h.contains(&["roles::ASSIGN", "ABLE"].concat()), "set needs a registered role");
         assert!(!h.contains(&["self_change_", "forbidden"].concat()), "an admin may flag their own account");
         assert_eq!(prod.matches(&["api_access::", "FIELD"].concat()).count(), 1, "one writer of the field");

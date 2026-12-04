@@ -134,7 +134,7 @@ pub async fn authority_verify(
     // website sessions alone. Fail closed: an unparsable sub or a database error is a refusal. ───────────────────────
     if claims.channel == bbn_auth::roles::Channel::Api {
         let usable = match mongodb::bson::oid::ObjectId::parse_str(&claims.sub) {
-            Ok(oid) => bbn_auth::api_access::is_usable(&state.db, oid).await,
+            Ok(oid) => bbn_auth::api_access::is_usable(&state.db, oid, claims.iat).await,
             Err(_) => Ok(false),
         };
         match usable {
@@ -239,6 +239,7 @@ mod api_channel_tests {
         let tiers = b.find(&piece("load_", "tiers(")).expect("tiers");
         let answer = b.find(&piece("Json(Verify", "Response{")).expect("the answer");
         assert!(gate < usable && usable < refuse && refuse < tiers && tiers < answer);
+        assert!(b.contains(&piece("is_usable(&state.db,oid,", "claims.iat)")), "the token's issue time is checked");
         assert!(b[answer..].contains(&piece("channel:claims.", "channel,")), "the channel goes to the gateway");
     }
 }
