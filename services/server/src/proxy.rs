@@ -251,7 +251,9 @@ async fn tunnel_ws(
                 AMsg::Text(s) if first => {
                     first = false;
                     match &first_frame {
-                        WsFirstFrame::Cookie(token) => TMsg::Text(with_cookie_token(s.as_str(), token.as_deref()).into()),
+                        WsFirstFrame::Cookie(token) => {
+                            TMsg::Text(with_cookie_token(s.as_str(), token.as_deref()).into())
+                        }
                         WsFirstFrame::Ticket => TMsg::Text(s.to_string().into()),
                     }
                 }

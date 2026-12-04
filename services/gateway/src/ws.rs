@@ -90,11 +90,7 @@ async fn redeem_ticket(state: &AppState, ticket: &str) -> Option<bbn_auth::Secre
 
 /// The one first-frame authentication of both sockets: the frame, the rule of the way the socket was opened, the
 /// token decode and the live-session check. `Ok` = the verified token (a plain string inside this task only).
-async fn first_frame_auth(
-    state: &AppState,
-    via: Via,
-    raw: &str,
-) -> Result<(String, bbn_auth::UserClaims), Message> {
+async fn first_frame_auth(state: &AppState, via: Via, raw: &str) -> Result<(String, bbn_auth::UserClaims), Message> {
     let Ok(msg) = serde_json::from_str::<Value>(raw) else { return Err(ws_close(4001, "Bad auth")) };
     if msg["type"].as_str() != Some("auth") {
         return Err(ws_close(4001, "Auth required"));
