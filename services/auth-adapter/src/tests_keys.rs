@@ -18,6 +18,7 @@ fn params() -> UserTokenParams<'static> {
         tv: 2,
         account_type: "user",
         channel: crate::roles::Channel::Web,
+        jti: "jti-for-tests",
         ttl_secs: 600,
     }
 }

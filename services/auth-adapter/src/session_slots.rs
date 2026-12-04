@@ -178,11 +178,11 @@ impl SessionSlots {
     }
 
     /// Phase 3: the token is signed, so the slot holds until the token's expiry. `Err` when the slot is no longer
-    /// ours (the caller then refuses the login).
-    pub async fn extend(&self, id: &str, jti: &str, expires_at: u64) -> Result<(), AuthError> {
+    /// ours (the caller then releases it and refuses the login). Found by token id (unique).
+    pub async fn extend(&self, jti: &str, expires_at: u64) -> Result<(), AuthError> {
         let r = self
             .col()
-            .update_one(doc! { "_id": id, "jti": jti }, doc! { "$set": { "expiresAt": at(expires_at) } })
+            .update_one(doc! { "jti": jti }, doc! { "$set": { "expiresAt": at(expires_at) } })
             .await
             .map_err(AuthError::internal)?;
         if r.matched_count == 1 { Ok(()) } else { Err(AuthError::internal("the session slot was lost")) }

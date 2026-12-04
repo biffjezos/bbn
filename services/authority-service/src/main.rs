@@ -20,6 +20,7 @@
 
 mod auth;
 mod gate;
+mod session_open;
 mod tiers;
 mod verification;
 mod verify;
@@ -222,6 +223,12 @@ async fn main() {
 
     // The deny list of logged-out tokens expires by itself (TTL index).
     if let Err(e) = state.auth.sessions().ensure_index().await {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    }
+
+    // The session slots (the limit per role and channel) expire by themselves; a unique token id per slot.
+    if let Err(e) = bbn_auth::session_slots::SessionSlots::new(state.db.clone()).ensure_indexes().await {
         eprintln!("FATAL: {e}");
         std::process::exit(1);
     }
