@@ -86,7 +86,7 @@ fn no_shared_secret_and_no_plain_identity_headers_anywhere() {
 /// there and nowhere else.
 #[test]
 fn no_service_spells_a_role_name_outside_roles_rs() {
-    const NAMES: [&str; 5] = ["admin", "user", "venue_manager", "api-user", "guest"];
+    const NAMES: [&str; 4] = ["admin", "user", "venue_manager", "guest"];
     let services = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut checked = 0;
     let mut offenders = Vec::new();

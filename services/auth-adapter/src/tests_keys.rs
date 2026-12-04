@@ -17,6 +17,7 @@ fn params() -> UserTokenParams<'static> {
         tier: "regular",
         tv: 2,
         account_type: "user",
+        channel: crate::roles::Channel::Web,
         ttl_secs: 600,
     }
 }

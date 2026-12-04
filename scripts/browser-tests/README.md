@@ -20,7 +20,7 @@ Not part of CI: they need Chromium (`require('playwright')` works in the Claude 
 | `verify_flow_test.js` | live camera flow of the Verify identity modal with a fake camera and a stubbed service and crypto module: countdown, 22 JPEG frames (size, dimensions), camera off before the upload, pass and every failure reason, 429/503/SESSION_GONE, abort on close or hidden page, no CSP violations | `cargo build -p server` |
 | `favourites_first_paint_test.js` | the favourites page shows the loading circle first, never the login prompt before sign-in is known (source checks) | nothing |
 | `meet_test.js` | tracked people (compass) stored per account, survive logout/login, never shown to another account | nothing |
-| `cookie_session_test.js` | Step 10 and the closed API (health open, website-only, api-user bearer): token only in an HttpOnly cookie, `/api/session`, CSRF refusals, logout (real server binary + stub gateway) | `cargo build -p server` |
+| `cookie_session_test.js` | Step 10 and the closed API (health open, website-only, api-channel bearer, admin API web-only): token only in an HttpOnly cookie, `/api/session`, CSRF refusals, logout (real server binary + stub gateway) | `cargo build -p server` |
 | `keys030_test.js` | hmmly-keys v0.3.0 vectors W1/W7, re-wrap flags, timing | a clone of hmmly-keys: `HMMLY_KEYS_DESIGN_B1=<clone>/docs/design-b1.md` |
 | `reg_key_test.js` | `register_finish_with_key` export key equals the login export key | `HARNESS=<path of the built bbn-auth example opaque_harness>` |
 | `style_shots.js` | screenshots of every page and modal (before/after comparison) and `style-src` violations; `OUT=dir node style_shots.js` | the local server (below) |

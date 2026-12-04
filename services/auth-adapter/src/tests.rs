@@ -151,7 +151,7 @@ async fn an_expired_token_is_refused() {
     let keys = Keys::new();
     let r = app(&keys).await;
     let signer = Signer::<User>::ed25519(&keys.user.private, "k1").unwrap();
-    let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
+    let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into(), channel: crate::roles::Channel::Web };
     let mut claims = Claims::new("g", "guest", None, Duration::from_secs(60), ext);
     claims.iat = now() - 7200;
     claims.exp = now() - 3600;
@@ -187,7 +187,7 @@ async fn alg_none_and_foreign_keys_are_refused() {
     // signed with another Ed25519 key under the right key id
     let other = pair();
     let signer = Signer::<User>::ed25519(&other.private, "k1").unwrap();
-    let ext = BbnExt { tier: Some("regular".into()), account_type: "user".into() };
+    let ext = BbnExt { tier: Some("regular".into()), account_type: "user".into(), channel: crate::roles::Channel::Web };
     let claims = Claims::new("x", "admin", Some(0), Duration::from_secs(600), ext);
     let (st, _) = call(&r, "/admin", &bearer_header(&signer.issue(&claims).unwrap())).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
@@ -271,6 +271,7 @@ async fn the_revocation_check_fails_closed_for_registered_tokens() {
         tier: None,
         tv: Some(1),
         account_type: "user".into(),
+        channel: crate::roles::Channel::Web,
         jti: jti.map(String::from),
         exp: now() + 600,
         iat: now(),
@@ -342,7 +343,13 @@ async fn internal_endpoints_accept_only_the_named_service() {
 // ── locked sessions ───────────────────────────────────────────────────────────
 
 fn sample_claims(role: &str) -> Claims<BbnExt> {
-    Claims::new("acct", role, Some(0), Duration::from_secs(60), BbnExt { tier: None, account_type: "user".into() })
+    Claims::new(
+        "acct",
+        role,
+        Some(0),
+        Duration::from_secs(60),
+        BbnExt { tier: None, account_type: "user".into(), channel: crate::roles::Channel::Web },
+    )
 }
 
 #[test]
@@ -380,6 +387,7 @@ async fn a_session_with_a_token_id_is_looked_up_and_a_guest_is_not() {
         tier: None,
         tv: None,
         account_type: "guest".into(),
+        channel: crate::roles::Channel::Web,
         jti: Some("j".into()),
         exp: 0,
         iat: 0,
@@ -399,7 +407,7 @@ async fn a_session_with_a_token_id_is_looked_up_and_a_guest_is_not() {
 #[test]
 fn a_state_outlives_every_token_of_the_session_even_after_a_reauthentication() {
     let keys_ctx_now = now_secs();
-    let ext = || BbnExt { tier: None, account_type: "user".into() };
+    let ext = || BbnExt { tier: None, account_type: "user".into(), channel: crate::roles::Channel::Web };
     // T1: issued long ago (short life); T2: the same session, re-authenticated just now with the longest allowed life
     let t1 = Claims {
         jti: Some("j".repeat(32)),
@@ -428,4 +436,19 @@ fn no_token_can_outlive_the_bound_a_state_is_kept_for() {
         "both issuing paths clamp the lifetime"
     );
     assert!(state_expiry(0) == MAX_USER_TOKEN_TTL_SECS && state_expiry(u64::MAX) == u64::MAX);
+}
+
+#[test]
+fn a_token_extension_without_a_valid_channel_does_not_decode() {
+    let ok = r#"{"tier":"regular","account_type":"user","ch":"web"}"#;
+    assert!(serde_json::from_str::<BbnExt>(ok).is_ok());
+    for bad in [
+        r#"{"tier":"regular","account_type":"user"}"#,
+        r#"{"tier":"regular","account_type":"user","ch":""}"#,
+        r#"{"tier":"regular","account_type":"user","ch":"API"}"#,
+        r#"{"tier":"regular","account_type":"user","ch":"script"}"#,
+        r#"{"tier":"regular","account_type":"user","ch":null}"#,
+    ] {
+        assert!(serde_json::from_str::<BbnExt>(bad).is_err(), "{bad}");
+    }
 }

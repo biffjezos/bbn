@@ -35,6 +35,8 @@ pub struct VerifyResponse {
     pub account_type: String,
     pub tier: String,
     pub tv: u32,
+    /// Where the session lives: REQUIRED (the authority always sends it).
+    pub channel: bbn_auth::roles::Channel,
     pub features: Vec<String>,
     pub radii: Radii,
 }
@@ -127,7 +129,13 @@ pub async fn authority_guard(
 
 /// Returns an error response if the identity's role doesn't match `required`.
 pub fn role_guard(identity: &VerifyResponse, required: &str) -> Option<axum::response::Response> {
-    if identity.role != required {
+    // The admin role counts only on the website channel: an admin's script session is refused (`admin_may_act`).
+    let allowed = if required == bbn_auth::roles::ADMIN {
+        bbn_auth::roles::admin_may_act(&identity.role, identity.channel)
+    } else {
+        identity.role == required
+    };
+    if !allowed {
         let (msg, code) = if required == bbn_auth::roles::ADMIN {
             ("Admin access required.", "ADMIN_REQUIRED")
         } else if required == bbn_auth::roles::VENUE_MANAGER {
@@ -160,5 +168,64 @@ mod token_check_tests {
         ] {
             assert_eq!(token_check_of(s), TokenCheck::Unavailable, "{s}");
         }
+    }
+}
+
+#[cfg(test)]
+mod admin_channel_tests {
+    use super::*;
+    use bbn_auth::roles::Channel;
+
+    fn identity(role: &str, channel: Channel) -> VerifyResponse {
+        serde_json::from_value(serde_json::json!({
+            "sub": "a", "role": role, "account_type": "user", "tier": "regular", "tv": 0,
+            "channel": channel, "features": [], "radii": { "nearby_m": 1, "message_m": null }
+        }))
+        .expect("identity")
+    }
+
+    #[test]
+    fn the_admin_guard_refuses_an_admins_script_session() {
+        assert!(role_guard(&identity("admin", Channel::Web), bbn_auth::roles::ADMIN).is_none());
+        assert!(role_guard(&identity("admin", Channel::Api), bbn_auth::roles::ADMIN).is_some());
+        assert!(role_guard(&identity("user", Channel::Web), bbn_auth::roles::ADMIN).is_some());
+        // other roles keep their plain check, on either channel
+        assert!(role_guard(&identity("venue_manager", Channel::Api), bbn_auth::roles::VENUE_MANAGER).is_none());
+        assert!(role_guard(&identity("venue_manager", Channel::Web), bbn_auth::roles::VENUE_MANAGER).is_none());
+    }
+
+    #[test]
+    fn a_verify_answer_without_a_channel_is_refused() {
+        let no_channel = serde_json::json!({
+            "sub": "a", "role": "admin", "account_type": "user", "tier": "regular", "tv": 0,
+            "features": [], "radii": { "nearby_m": 1, "message_m": null }
+        });
+        assert!(serde_json::from_value::<VerifyResponse>(no_channel).is_err());
+    }
+
+    /// Every `/api/admin` route goes through `admin_guard_then` (which calls `role_guard(.., ADMIN)`, the channel-aware
+    /// check); the routes are read from the router, so a new admin route with another guard fails this test.
+    #[test]
+    fn every_admin_route_goes_through_the_admin_guard() {
+        let main = include_str!("main.rs");
+        let handlers = include_str!("handlers.rs");
+        let mut names = Vec::new();
+        for line in main.lines().filter(|l| l.trim_start().starts_with(".route(\"/api/admin")) {
+            let after = line.split_once(',').expect("route line").1;
+            for w in after.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| w.starts_with("admin_")) {
+                names.push(w.to_owned());
+            }
+        }
+        assert!(names.len() >= 14, "found the admin routes: {names:?}");
+        for name in names {
+            let at = handlers.find(&format!("pub async fn {name}(")).unwrap_or_else(|| panic!("handler {name}"));
+            let body = &handlers[at..at + handlers[at..].find("\n}\n").unwrap()];
+            assert!(body.contains("admin_guard_then("), "{name} must use admin_guard_then");
+        }
+        let at = handlers.find("async fn admin_guard_then<").expect("admin_guard_then");
+        let guard = &handlers[at..at + handlers[at..].find("\n}\n").unwrap()];
+        assert!(guard.contains(&["role_guard(&id, bbn_auth::roles::", "ADMIN)"].concat()));
+        let all: Vec<&str> = main.lines().filter(|l| l.contains("\"/api/admin")).collect();
+        assert!(all.iter().all(|l| l.trim_start().starts_with(".route(")), "admin paths appear only as routes");
     }
 }

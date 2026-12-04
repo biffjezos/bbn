@@ -30,6 +30,7 @@ use tokio::sync::Mutex;
 pub use hmmly_auth_core::TokenStatus as SessionStatus;
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
+pub mod api_access;
 mod attest;
 mod callee;
 mod config;
@@ -56,6 +57,10 @@ pub struct BbnExt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<String>,
     pub account_type: String,
+    /// Where the session lives (website cookie or script bearer): REQUIRED. A token without it, or with any other
+    /// word, does not decode (see [`roles::Channel`]).
+    #[serde(rename = "ch")]
+    pub channel: roles::Channel,
     // The token id (`jti`, for revoking one token at logout) is a REGISTERED claim of the library now (`Claims::jti`,
     // same JSON name as before): a field called `jti` here would be refused when issuing.
 }
@@ -64,12 +69,14 @@ pub struct BbnExt {
 #[derive(Debug, Clone)]
 pub struct UserClaims {
     pub sub: String,
-    /// `"user" | "admin" | "venue_manager" | "api-user" | "guest"`
+    /// `"user" | "admin" | "venue_manager" | "guest"`
     pub role: String,
     pub tier: Option<String>,
     /// Token version.
     pub tv: Option<u32>,
     pub account_type: String,
+    /// Where this session lives (cookie or bearer).
+    pub channel: roles::Channel,
     /// Id of this token (`None` for tokens made before ids existed).
     pub jti: Option<String>,
     /// Expiry, seconds since the epoch.
@@ -86,6 +93,7 @@ impl From<Claims<BbnExt>> for UserClaims {
             tier: c.ext.tier,
             tv: c.tv,
             account_type: c.ext.account_type,
+            channel: c.ext.channel,
             jti: c.jti,
             exp: c.exp,
             iat: c.iat,
@@ -315,7 +323,7 @@ pub struct Admin;
 
 impl Policy<Bbn> for Admin {
     fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
-        if roles::is_admin(&claims.role) { Ok(()) } else { Err(Denied("ADMIN_REQUIRED")) }
+        if roles::admin_may_act(&claims.role, claims.ext.channel) { Ok(()) } else { Err(Denied("ADMIN_REQUIRED")) }
     }
 }
 
@@ -424,7 +432,8 @@ impl AuthContext {
 
     /// Sign a user token. The lifetime is the admin-configured one.
     pub fn issue_user_token(&self, p: UserTokenParams<'_>) -> Result<String, AuthError> {
-        let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string() };
+        let ext =
+            BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string(), channel: p.channel };
         let mut claims =
             Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs.min(MAX_USER_TOKEN_TTL_SECS)), ext);
         // A registered account's token has an id, so one token can be revoked (logout) without signing out everywhere.
@@ -436,7 +445,8 @@ impl AuthContext {
     /// The same session (same token id) with a fresh lifetime and `auth_time` set to now. Call it ONLY after a
     /// successful re-authentication (`OpaqueServer::reauth_finish` returned `Ok`).
     pub fn issue_reauthenticated_token(&self, session: &UserClaims, ttl_secs: u64) -> Result<String, AuthError> {
-        let ext = BbnExt { tier: session.tier.clone(), account_type: session.account_type.clone() };
+        let ext =
+            BbnExt { tier: session.tier.clone(), account_type: session.account_type.clone(), channel: session.channel };
         let claims = Claims {
             sub: session.sub.clone(),
             role: session.role.clone(),
@@ -453,7 +463,7 @@ impl AuthContext {
     /// Sign a guest token (15 minutes, no token version, NO token id: a guest has nothing to revoke, and a token with
     /// an id costs a revocation lookup on every request that verifies it).
     pub fn issue_guest_token(&self, guest_id: &str) -> Result<String, AuthError> {
-        let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into() };
+        let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into(), channel: roles::Channel::Web };
         let claims = Claims::new(guest_id, "guest", None, GUEST_TOKEN_TTL, ext);
         self.sign(&claims)
     }
@@ -484,6 +494,7 @@ pub struct UserTokenParams<'a> {
     pub tier: &'a str,
     pub tv: u32,
     pub account_type: &'a str,
+    pub channel: roles::Channel,
     pub ttl_secs: u64,
 }
 

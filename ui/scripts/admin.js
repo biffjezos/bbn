@@ -200,9 +200,7 @@ function renderUserCard(u) {
     ? '<span class="badge bg-danger ms-1 u-fs-0-65rem">' + bbnT('admin.badge_admin.label') + '</span>'
     : u.role === 'venue_manager'
       ? '<span class="badge bg-info ms-1 u-fs-0-65rem">' + bbnT('admin.badge_venue_manager.label') + '</span>'
-      : u.role === 'api-user'
-        ? '<span class="badge bg-secondary ms-1 u-fs-0-65rem">' + bbnT('admin.badge_api_user.label') + '</span>'
-        : '';
+      : '';
 
   var isVenue = u.accountType === 'venue';
   var isSelf  = _selfPromotionGuard && u.userId === getAdminSub();
@@ -284,7 +282,6 @@ function renderUserCard(u) {
     '        <select class="form-select form-select-sm" id="role-' + escHtml(u.userId) + '"' + (isSelf ? ' disabled' : '') + '>',
     '          <option value="user"'           + (u.role === 'user'           ? ' selected' : '') + '>user</option>',
     '          <option value="venue_manager"'  + (u.role === 'venue_manager'  ? ' selected' : '') + '>venue_manager</option>',
-    '          <option value="api-user"'       + (u.role === 'api-user'       ? ' selected' : '') + '>api-user</option>',
     '          <option value="admin"'          + (u.role === 'admin'          ? ' selected' : '') + '>admin</option>',
     '        </select>',
     '      </div>',
@@ -689,15 +686,6 @@ function renderRolesTab() {
     '    <li>' + bbnT('admin.role_vm_manage.text') + '</li>',
     '    <li>' + bbnT('admin.role_vm_limit.text') + '</li>',
     '    <li>' + bbnT('admin.role_vm_restrictions.text') + '</li>',
-    '  </ul>',
-    '</div>',
-    '<div class="bbn-section mb-3">',
-    '  <div class="d-flex align-items-center justify-content-between mb-2">',
-    '    <div><strong>api-user</strong> <span class="badge bg-secondary ms-2">' + bbnT('admin.role_api_user.label') + '</span></div>',
-    '  </div>',
-    '  <ul class="text-muted-bb small mb-0 u-pl-1-2rem">',
-    '    <li>' + bbnT('admin.role_api_user_scripts.text') + '</li>',
-    '    <li>' + bbnT('admin.role_api_user_tier.text') + '</li>',
     '  </ul>',
     '</div>',
   ].join('');

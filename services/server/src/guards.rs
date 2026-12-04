@@ -48,13 +48,38 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     })
 }
 
-/// Decode and validate the `bbn_tok` cookie token (signature and expiry, with the one shared
-/// verifier from `bbn-auth`: no token-decoding code of its own lives here).
-/// Returns `Some((raw_token, claims))` on success, `None` otherwise.
+/// What the website's cookie holds. The ONE place in this server that reads the cookie (a test pins it): a token of
+/// the `api` channel is never accepted from a cookie, whatever else it is.
+#[derive(Debug)]
+pub enum CookieToken {
+    /// No cookie (or not ours).
+    Absent,
+    /// A valid website-channel token.
+    Web(String, UserClaims),
+    /// A token that does not verify (signature, expiry): passed on so the gateway refuses it in its own words.
+    Unverified(String),
+    /// A valid token of another channel (a script's token placed in the cookie by hand): refused.
+    WrongChannel,
+}
+
+/// Read the session cookie and decide what it is (verified with the one shared verifier from `bbn-auth`: no
+/// token-decoding code of its own lives here).
+pub fn cookie_token(headers: &HeaderMap, decoder: &TokenDecoder) -> CookieToken {
+    let Some(token) = extract_cookie(headers, crate::session::COOKIE_NAME) else { return CookieToken::Absent };
+    match decoder.decode(&token) {
+        Ok(c) if bbn_auth::roles::cookie_channel_ok(c.channel) => CookieToken::Web(token, c),
+        Ok(_) => CookieToken::WrongChannel,
+        Err(_) => CookieToken::Unverified(token),
+    }
+}
+
+/// Decode and validate the `bbn_tok` cookie token for the page guards: `Some((raw_token, claims))` only for a valid
+/// website-channel token.
 fn decode_bbn_tok(headers: &HeaderMap, decoder: &TokenDecoder) -> Option<(String, UserClaims)> {
-    let token = extract_cookie(headers, "bbn_tok")?;
-    let claims = decoder.decode(&token).ok()?;
-    Some((token, claims))
+    match cookie_token(headers, decoder) {
+        CookieToken::Web(token, claims) => Some((token, claims)),
+        _ => None,
+    }
 }
 
 // ── Public API ────────────────────────────────────────────────

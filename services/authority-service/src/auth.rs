@@ -69,6 +69,12 @@ pub struct UserForLogin {
     pub token_version: Option<i32>,
     #[serde(rename = "verifiedAt")]
     pub verified_at: Option<mongodb::bson::DateTime>,
+    /// The API grant (`users.apiAccess`, set by an admin).
+    #[serde(rename = "apiAccess")]
+    pub api_access: Option<bool>,
+    /// When the grant was last set (a grant without it is not usable: the per-request check refuses its tokens).
+    #[serde(rename = "apiGrantedAt")]
+    pub api_granted_at: Option<mongodb::bson::DateTime>,
 }
 
 const GUEST_TTL_MS: u64 = 15 * 60 * 1000;
@@ -398,6 +404,7 @@ async fn auth_register_finish(
         tier: "regular",
         tv: 0,
         account_type: "user",
+        channel: bbn_auth::roles::Channel::Web,
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
         Ok(t) => t,
@@ -458,6 +465,9 @@ struct LoginFinishBody {
     state_token: String,
     #[serde(rename = "guestId")]
     guest_id: Option<String>,
+    /// Where the session will live: the website (default) or a script. A strict enum: any other word is refused.
+    #[serde(default)]
+    channel: Option<bbn_auth::roles::Channel>,
 }
 
 async fn auth_login_finish(
@@ -497,13 +507,24 @@ async fn auth_login_finish(
         Err(r) => return r,
     }
 
-    // An api-user must have passed the live human check; the same rule is applied on every request (verify.rs).
-    if bbn_auth::roles::needs_verification(&role) && user.verified_at.is_none() {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "This account is not verified.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED })),
-        )
-            .into_response();
+    // A script session needs the API grant and the live human check, decided after the proof by the one rule in
+    // `api_access::channel_login`; the same two conditions are checked again on every request (verify.rs).
+    let channel = body.channel.unwrap_or(bbn_auth::roles::Channel::Web);
+    if let Err(why) = bbn_auth::api_access::channel_login(
+        channel,
+        &role,
+        user.api_access == Some(true) && user.api_granted_at.is_some(),
+        user.verified_at.is_some(),
+    ) {
+        let (error, code) = match why {
+            bbn_auth::api_access::Refusal::NoGrant => {
+                ("This account has no API access.", bbn_auth::api_access::API_ACCESS_REQUIRED)
+            }
+            bbn_auth::api_access::Refusal::NotVerified => {
+                ("This account is not verified.", bbn_auth::verified::ACCOUNT_NOT_VERIFIED)
+            }
+        };
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": error, "code": code }))).into_response();
     }
 
     if let Some(ref guest_id) = body.guest_id {
@@ -523,6 +544,7 @@ async fn auth_login_finish(
         tier: &tier,
         tv,
         account_type: &user.account_type,
+        channel,
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
         Ok(t) => t,
@@ -734,17 +756,34 @@ mod register_pass_tests {
         assert!(arm < matched && matched < set_at, "true only after the setup code matched, inside the SetupOpen arm");
     }
 
-    /// An api-user gets no token without the live human check: the rule comes before the token is made.
+    /// A script (api) session is decided after the password proof and before the token exists, by the one rule in
+    /// `api_access::channel_login`, and the token carries the channel that was decided (never a hard-coded one).
     #[test]
-    fn an_unverified_api_user_gets_no_token() {
+    fn the_channel_is_decided_after_the_proof_and_before_the_token_and_the_token_carries_it() {
         let src = include_str!("auth.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
         let start = body.find("async fn auth_login_finish(").expect("login finish");
-        let handler = &body[start..];
-        let rule = handler.find(&["roles::needs_", "verification(&role)"].concat()).expect("the rule");
-        let refuse = handler.find("verified::ACCOUNT_NOT_VERIFIED").expect("the refusal");
-        let token = handler.find("issue_user_token(").expect("the token");
-        assert!(rule < refuse && refuse < token, "refuse before a token exists");
+        let h = squash(&body[start..start + body[start..].find("\n}\n").unwrap()]);
+        let piece = |a: &str, b: &str| squash(&[a, b].concat());
+        let proof = h.find(&piece("opaque.login_", "finish(")).expect("proof");
+        let rule = h.find(&piece("api_access::channel_", "login(")).expect("rule");
+        let token = h.find(&piece("issue_user_", "token(")).expect("token");
+        assert!(proof < rule && rule < token, "proof, then the channel rule, then the token");
+        assert!(h[token..].contains(&piece("channel", ",ttl_secs")), "the token carries the decided channel");
+        assert!(!h[token..].contains(&piece("Channel::", "Web,ttl_secs")), "no hard-coded channel in login/finish");
+    }
+
+    #[test]
+    fn the_login_channel_is_a_strict_enum_with_web_as_the_default() {
+        let base = r#""emailHash":"a","credentialFinalization":"b","stateToken":"c""#;
+        let parse = |extra: &str| serde_json::from_str::<super::LoginFinishBody>(&format!("{{{base}{extra}}}"));
+        assert!(parse("").is_ok_and(|b| b.channel.is_none()));
+        assert!(parse(r#","channel":"api""#).is_ok_and(|b| b.channel == Some(bbn_auth::roles::Channel::Api)));
+        assert!(parse(r#","channel":"web""#).is_ok());
+        for bad in ["\"API\"", "\"script\"", "\"\"", "1", "true"] {
+            assert!(parse(&format!(",\"channel\":{bad}")).is_err(), "{bad}");
+        }
     }
 
     /// `verificationMode` comes in the body and is trusted only because the gateway stamps it: so ONLY the gateway

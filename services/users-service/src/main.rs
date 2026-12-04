@@ -606,7 +606,7 @@ async fn get_profile(
 
     // Block check — registered viewers only (guests cannot block or be blocked)
     // registered viewers except admins (as before: an admin sees profiles regardless of blocks)
-    if bbn_auth::roles::is_registered(&claims.role) && !bbn_auth::roles::is_admin(&claims.role) {
+    if bbn_auth::roles::is_registered(&claims.role) && !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         let viewer_id = &claims.sub;
         let target_id = &user_id;
         let block = match state
@@ -879,7 +879,7 @@ async fn admin_get_users(
     State(state): State<AppState>,
     Query(q): Query<AdminSearchQuery>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -980,7 +980,7 @@ async fn admin_get_config(
     AuthToken(claims): AuthToken,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1249,7 +1249,7 @@ async fn admin_get_settings(
     AuthToken(claims): AuthToken,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1282,7 +1282,7 @@ async fn admin_put_setting(
     Path(key): Path<String>,
     Json(body): Json<SettingValueBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1365,7 +1365,7 @@ async fn admin_patch_tier(
     Path(id): Path<String>,
     Json(body): Json<TierBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1425,24 +1425,6 @@ struct RoleBody {
     role: Option<String>,
 }
 
-/// An account may only be given a role that needs verification (api-user) when it has passed the live human check
-/// earlier (`users.verifiedAt`, set only from a consumed pass): a bot cannot be face-checked at login, so the account
-/// that holds the role must already be verified. Returns the refusal, or None when the role may be given.
-async fn refuse_unverified_for_role(
-    state: &AppState,
-    oid: mongodb::bson::oid::ObjectId,
-    role: &str,
-) -> Option<axum::response::Response> {
-    if !bbn_auth::roles::needs_verification(role) {
-        return None;
-    }
-    match bbn_auth::verified::is_verified(&state.db, oid).await {
-        Ok(true) => None,
-        Ok(false) => Some((StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can be an api-user.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response()),
-        Err(e) => { eprintln!("[admin/role] verified lookup: {e}"); Some((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()) }
-    }
-}
-
 async fn admin_patch_role(
     _svc: ServiceToken,
     AuthToken(claims): AuthToken,
@@ -1450,7 +1432,7 @@ async fn admin_patch_role(
     Path(id): Path<String>,
     Json(body): Json<RoleBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1473,15 +1455,11 @@ async fn admin_patch_role(
         _ => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." })),
+                Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager'." })),
             )
                 .into_response();
         }
     };
-
-    if let Some(refusal) = refuse_unverified_for_role(&state, oid, &role).await {
-        return refusal;
-    }
 
     let result = match state
         .db
@@ -1500,6 +1478,66 @@ async fn admin_patch_role(
     };
 
     Json(json!({ "ok": true, "tokenVersion": result.token_version.unwrap_or(0) })).into_response()
+}
+
+// ── PATCH /admin/users/:id/api-access ─────────────────────────────────────────
+//
+// The API grant (`users.apiAccess`) lets an account use the API from scripts (the `api` channel), whatever its role.
+// Only an admin sets it, through the website. It may be set only on a registered AND verified account; clearing is
+// always allowed and needs no session clean-up: every api-channel request checks the grant again (authority), so a
+// cleared grant ends the account's script sessions at their next request and leaves its website sessions alone. An
+// admin may flag their own account: that promotes nobody, so the self-modification guard does not apply here.
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApiAccessBody {
+    #[serde(rename = "apiAccess")]
+    api_access: bool,
+}
+
+async fn admin_patch_api_access(
+    _svc: ServiceToken,
+    AuthToken(claims): AuthToken,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ApiAccessBody>,
+) -> impl IntoResponse {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
+    }
+    let Some(oid) = safe_object_id(&id) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
+    };
+    let filter = if body.api_access {
+        // Set: the account must exist, be registered and be verified, all in the one write (no gap between check and set).
+        let mut f = bbn_auth::verified::verified_filter(oid);
+        f.insert("role", doc! { "$in": bbn_auth::roles::ASSIGNABLE.to_vec() });
+        f
+    } else {
+        doc! { "_id": oid }
+    };
+    // Set: a pipeline update that stamps `apiGrantedAt` on the false-to-true transition only (so a token issued under
+    // an earlier grant is not revived by setting it again); clear: just the flag.
+    let users = state.db.collection::<mongodb::bson::Document>("users");
+    let result = if body.api_access {
+        users.update_one(filter, bbn_auth::api_access::set_grant_pipeline()).await
+    } else {
+        users.update_one(filter, doc! { "$set": { bbn_auth::api_access::FIELD: false } }).await
+    };
+    match result {
+        Ok(r) if r.matched_count == 1 => Json(json!({ "ok": true, "apiAccess": body.api_access })).into_response(),
+        Ok(_) if body.api_access => match bbn_auth::verified::is_verified(&state.db, oid).await {
+            Ok(false) => (StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can have API access.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response(),
+            Ok(true) => (StatusCode::CONFLICT, Json(json!({ "error": "This account cannot have API access.", "code": "API_ACCESS_NOT_ALLOWED" }))).into_response(),
+            Err(e) => { eprintln!("[admin/api-access] verified lookup: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        },
+        Ok(_) => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[admin/api-access PATCH] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
+    }
 }
 
 // ── POST /users/me/signout-all and POST /admin/users/:id/signout ──────────────
@@ -1546,7 +1584,7 @@ async fn admin_signout_user(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1573,7 +1611,7 @@ async fn admin_patch_user(
     Path(id): Path<String>,
     Json(body): Json<AdminPatchBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1600,15 +1638,12 @@ async fn admin_patch_user(
     if let Some(ref role) = body.role {
         match role.as_str() {
             r if bbn_auth::roles::is_assignable(r) => {
-                if let Some(refusal) = refuse_unverified_for_role(&state, oid, r).await {
-                    return refusal;
-                }
                 set_doc.insert("role", role.as_str());
             }
             _ => {
                 return (
                     StatusCode::BAD_REQUEST,
-                    Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager' or 'api-user'." })),
+                    Json(json!({ "error": "role must be 'user', 'admin', 'venue_manager'." })),
                 )
                     .into_response();
             }
@@ -1673,7 +1708,7 @@ async fn admin_patch_venue_manager(
     Path(venue_id): Path<String>,
     Json(body): Json<ReassignManagerBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -2229,6 +2264,7 @@ async fn main() {
         .route("/admin/users/{id}", patch(admin_patch_user))
         .route("/admin/users/{id}/tier", patch(admin_patch_tier))
         .route("/admin/users/{id}/role", patch(admin_patch_role))
+        .route("/admin/users/{id}/api-access", patch(admin_patch_api_access))
         .route("/admin/users/{id}/signout", post(admin_signout_user))
         .route("/admin/venues/{id}/manager", patch(admin_patch_venue_manager))
         .route("/manager/venues", get(get_manager_venues).post(post_manager_venues))
@@ -2396,31 +2432,67 @@ mod search_self_online_tests {
 }
 
 #[cfg(test)]
-mod role_needs_verified_account_tests {
-    /// Owner decision (2026-12-03): the account that holds the api-user role must already be verified; the admin cannot
-    /// give it to an unverified account. Both ways to set a role go through the same check, before the write.
+mod api_access_grant_tests {
+    use super::ApiAccessBody;
+
     #[test]
-    fn both_role_paths_refuse_an_unverified_account_before_the_write() {
+    fn the_body_is_one_real_boolean_and_nothing_else() {
+        assert!(serde_json::from_str::<ApiAccessBody>(r#"{"apiAccess":true}"#).is_ok());
+        assert!(serde_json::from_str::<ApiAccessBody>(r#"{"apiAccess":false}"#).is_ok());
+        for bad in [
+            r#"{"apiAccess":"true"}"#,
+            r#"{"apiAccess":1}"#,
+            r#"{"apiAccess":null}"#,
+            r#"{}"#,
+            r#"{"apiAccess":true,"role":"admin"}"#,
+        ] {
+            assert!(serde_json::from_str::<ApiAccessBody>(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Source tripwire: the grant is written only here, after the admin check, setting it needs the verified filter
+    /// and a registered role in the same write, and the self-modification guard is deliberately not used (owner
+    /// 2026-12-04: an admin may flag themselves). NOT executed against MongoDB in the sandbox.
+    #[test]
+    fn the_grant_route_is_admin_only_and_sets_only_verified_registered_accounts() {
         let src = include_str!("main.rs");
         let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
-        let helper = prod.find("async fn refuse_unverified_for_role(").expect("helper");
-        let hbody = &prod[helper..helper + prod[helper..].find("\n}\n").unwrap()];
-        assert!(hbody.contains(&["roles::needs_", "verification(role)"].concat()));
-        assert!(hbody.contains("bbn_auth::verified::is_verified("));
-        assert!(hbody.contains("verified::ACCOUNT_NOT_VERIFIED"));
-        // the rule and the code live in bbn_auth::verified only (the users service reads the date only to strip it)
+        let at = prod.find("async fn admin_patch_api_access(").expect("handler");
+        let h = &prod[at..at + prod[at..].find("\n}\n").unwrap()];
+        let admin = h.find(&["roles::admin_may_", "act(&claims.role, claims.channel)"].concat()).expect("admin check");
+        let write = h.find("update_one(").expect("the write");
+        assert!(admin < write, "admin check before the write");
+        assert!(h.contains(&["verified::verified_", "filter(oid)"].concat()), "set needs the verified filter");
+        assert!(h.contains(&["api_access::set_grant_", "pipeline()"].concat()), "set stamps the grant moment");
+        assert!(h.contains(&["roles::ASSIGN", "ABLE"].concat()), "set needs a registered role");
+        assert!(!h.contains(&["self_change_", "forbidden"].concat()), "an admin may flag their own account");
+        assert_eq!(prod.matches(&["api_access::", "FIELD"].concat()).count(), 1, "one writer of the field");
+        // the rule and the code live in bbn_auth only (the users service reads the date only to strip it)
         assert!(!prod.contains(&["\"verified", "At\": { \"$exists"].concat()), "no second copy of the filter");
         assert!(!prod.contains(&["\"ACCOUNT_NOT_", "VERIFIED\""].concat()), "no second spelling of the code");
-        assert_eq!(prod.matches("refuse_unverified_for_role(&state").count(), 2, "both role paths");
-        for (name, write) in [
-            ("async fn admin_patch_role(", "find_one_and_update("),
-            ("async fn admin_patch_user(", "find_one_and_update("),
-        ] {
-            let s = prod.find(name).expect(name);
-            let h = &prod[s..];
-            let check = h.find("refuse_unverified_for_role(&state").expect("check");
-            let w = h.find(write).expect("write");
-            assert!(check < w, "{name}: the check comes before the write");
+        assert!(!prod.contains(&["refuse_unverified_", "for_role"].concat()), "no role needs verification any more");
+    }
+
+    /// Every admin route of this service checks `roles::admin_may_act` (role AND website channel) in its own handler,
+    /// so an admin's script session is refused even if a request reached this service some other way. The routes are
+    /// read from the router below, so a new `/admin/...` route without the check fails this test.
+    #[test]
+    fn every_admin_route_of_the_users_service_checks_the_channel_rule() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let mut handlers = Vec::new();
+        for line in prod.lines().filter(|l| l.trim_start().starts_with(".route(\"/admin")) {
+            let after = line.split_once(',').expect("route line").1;
+            for word in after.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| w.starts_with("admin_")) {
+                handlers.push(word.to_owned());
+            }
+        }
+        assert!(handlers.len() >= 10, "found the admin routes: {handlers:?}");
+        for name in handlers {
+            let at = prod.find(&format!("async fn {name}(")).unwrap_or_else(|| panic!("handler {name}"));
+            let body = &prod[at..at + prod[at..].find("\n}\n").unwrap()];
+            let check = body.find(&["roles::admin_may_", "act("].concat());
+            assert!(check.is_some(), "{name} must call roles::admin_may_act");
         }
     }
 }
