@@ -122,7 +122,7 @@ mod tests {
         let id = ObjectId::new();
         let f = usable_filter(id);
         assert_eq!(f.get_object_id("_id").unwrap(), id);
-        assert!(f.get_document("verifiedAt").unwrap().get_bool("$exists").unwrap());
+        assert_eq!(f.get_document("verifiedAt").unwrap().get_str("$type").unwrap(), "date");
         assert_eq!(f.get_bool(FIELD).unwrap(), true);
         assert_eq!(f.len(), 3);
     }

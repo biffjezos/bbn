@@ -36,6 +36,9 @@ mod callee;
 mod config;
 mod limiter;
 pub mod roles;
+pub mod session_slots;
+pub mod slots_open;
+pub mod slots_plan;
 mod verification_mode;
 pub mod verified;
 pub use verification_mode::VerificationMode;
@@ -437,7 +440,7 @@ impl AuthContext {
         let mut claims =
             Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs.min(MAX_USER_TOKEN_TTL_SECS)), ext);
         // A registered account's token has an id, so one token can be revoked (logout) without signing out everywhere.
-        claims.jti = Some(hmmly_auth_core::new_jti()?);
+        claims.jti = Some(p.jti.to_string());
         // Issued right after a password proof (login or registration): record when.
         self.sign(&claims.authenticated())
     }
@@ -469,6 +472,11 @@ impl AuthContext {
     }
 }
 
+/// A fresh random token id.
+pub fn new_jti() -> Result<String, AuthError> {
+    hmmly_auth_core::new_jti()
+}
+
 const GUEST_TOKEN_TTL: Duration = Duration::from_secs(15 * 60);
 
 impl FromRef<AuthContext> for Arc<Verifier<User>> {
@@ -495,6 +503,8 @@ pub struct UserTokenParams<'a> {
     pub tv: u32,
     pub account_type: &'a str,
     pub channel: roles::Channel,
+    /// The token id, made BEFORE the session slot is claimed (see [`new_jti`]) so the slot names the token it holds.
+    pub jti: &'a str,
     pub ttl_secs: u64,
 }
 

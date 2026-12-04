@@ -107,7 +107,7 @@ export const Api = {
     },
 
     // Resolves to the server's answer plus `exportKey` (base64, the OPAQUE export key of this login).
-    login: async ({ email, password, guestId }) => {
+    login: async ({ email, password, guestId, endOldSessions = false }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
         const pw = passwordNew(password);
@@ -124,6 +124,8 @@ export const Api = {
                 stateToken: startRes.stateToken,
                 credentialFinalization: finishData.finalization,
                 guestId,
+                // Only a real `true` ends the account's other website sessions (the server reads it after the proof).
+                ...(endOldSessions === true ? { endOldSessions: true } : {}),
             }),
         });
         return { ...data, exportKey: finishData.exportKey };

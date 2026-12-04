@@ -219,6 +219,7 @@ name = "bbn-auth"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "hex",
  "hmac 0.12.1",
  "hmmly-auth-axum",

@@ -42,6 +42,20 @@ pub fn admin_may_act(role: &str, ch: Channel) -> bool {
     is_admin(role) && ch == Channel::Web
 }
 
+/// How many sessions may one account hold at the same time on this channel? The ONE table (owner, 2026-12-04):
+/// website: user 2, venue manager 2, admin 3, any other role 1; script (api): 1 for every role (the account's one
+/// script session is the guard against sharing a password). Guests have no account and never reach this (only a
+/// registered account's token is issued through the slots); a role not known here gets the strictest limit, 1.
+/// Raising a limit here is the whole change.
+pub fn max_sessions(role: &str, ch: Channel) -> usize {
+    match (ch, role) {
+        (Channel::Api, _) => 1,
+        (Channel::Web, USER | VENUE_MANAGER) => 2,
+        (Channel::Web, ADMIN) => 3,
+        (Channel::Web, _) => 1,
+    }
+}
+
 /// Is this request path plain enough to judge by its text? No empty segment (`//`), no `.` or `..` segment, no percent
 /// escape, backslash, `;` or NUL: a path that is not is never trusted to be "not admin" by a prefix test.
 pub fn path_is_canonical(path: &str) -> bool {
@@ -99,6 +113,19 @@ mod tests {
         assert!(!admin_may_act(ADMIN, Channel::Api), "an admin's script session is never an admin");
         for r in [USER, VENUE_MANAGER, GUEST, "", "root"] {
             assert!(!admin_may_act(r, Channel::Web) && !admin_may_act(r, Channel::Api), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn the_session_limits_are_the_owners_table() {
+        assert_eq!(max_sessions(USER, Channel::Web), 2);
+        assert_eq!(max_sessions(VENUE_MANAGER, Channel::Web), 2);
+        assert_eq!(max_sessions(ADMIN, Channel::Web), 3);
+        for r in [USER, VENUE_MANAGER, ADMIN, "", "root", "api-user"] {
+            assert_eq!(max_sessions(r, Channel::Api), 1, "api is 1 for {r:?}");
+        }
+        for r in ["", "root", "api-user", "Admin"] {
+            assert_eq!(max_sessions(r, Channel::Web), 1, "an unknown role gets the strictest limit: {r:?}");
         }
     }
 

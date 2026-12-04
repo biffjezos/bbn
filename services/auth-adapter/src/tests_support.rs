@@ -135,6 +135,7 @@ impl Keys {
                 tv: 3,
                 account_type: "user",
                 channel: crate::roles::Channel::Web,
+                jti: &crate::new_jti().unwrap(),
                 ttl_secs: 600,
             })
             .unwrap()

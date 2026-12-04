@@ -13,7 +13,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::prelude::*;
-use bbn_auth::{ApiRejection, AuthTokenAllowLocked, RequireRegisteredAllowLocked, ServiceToken, UserTokenParams};
+use bbn_auth::{ApiRejection, AuthTokenAllowLocked, RequireRegisteredAllowLocked, ServiceToken};
 use mongodb::bson::{Binary, DateTime, doc, spec::BinarySubtype};
 use rand::Rng;
 use serde::Deserialize;
@@ -398,20 +398,23 @@ async fn auth_register_finish(
         }
     }
 
-    let token = match state.auth.issue_user_token(UserTokenParams {
-        sub: &inserted_id,
-        role: new_role,
-        tier: "regular",
-        tv: 0,
-        account_type: "user",
-        channel: bbn_auth::roles::Channel::Web,
-        ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
-    }) {
+    let token = match crate::session_open::open(
+        &state,
+        &crate::session_open::Who {
+            account: &inserted_id,
+            role: new_role,
+            tier: "regular",
+            tv: 0,
+            account_type: "user",
+            channel: bbn_auth::roles::Channel::Web,
+            grant_secs: None,
+            end_old: false,
+        },
+    )
+    .await
+    {
         Ok(t) => t,
-        Err(e) => {
-            eprintln!("[authority/register/finish] jwt: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
-        }
+        Err(r) => return r,
     };
     if admin_registration {
         // The app has its admin: its state changes now (to Lockdown while the setup code is still set).
@@ -468,6 +471,10 @@ struct LoginFinishBody {
     /// Where the session will live: the website (default) or a script. A strict enum: any other word is refused.
     #[serde(default)]
     channel: Option<bbn_auth::roles::Channel>,
+    /// End this channel's old sessions if the account is at its limit. Read only after the password proof, and only
+    /// a real boolean counts (anything else is refused).
+    #[serde(default, rename = "endOldSessions")]
+    end_old_sessions: Option<serde_json::Value>,
 }
 
 async fn auth_login_finish(
@@ -514,7 +521,7 @@ async fn auth_login_finish(
         channel,
         &role,
         user.api_access == Some(true) && user.api_granted_at.is_some(),
-        user.verified_at.is_some(),
+        bbn_auth::verified::is_set(&user.verified_at),
     ) {
         let (error, code) = match why {
             bbn_auth::api_access::Refusal::NoGrant => {
@@ -527,6 +534,39 @@ async fn auth_login_finish(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": error, "code": code }))).into_response();
     }
 
+    // Read after the proof (and after the channel decision), so a wrong password learns nothing about this field.
+    let end_old = match &body.end_old_sessions {
+        None => false,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "endOldSessions must be true or false.", "code": "INVALID_END_OLD_SESSIONS" })),
+            )
+                .into_response();
+        }
+    };
+    let grant_secs = user.api_granted_at.and_then(|d| u64::try_from(d.timestamp_millis() / 1000).ok());
+    let token = match crate::session_open::open(
+        &state,
+        &crate::session_open::Who {
+            account: &user.id.to_hex(),
+            role: &role,
+            tier: &tier,
+            tv,
+            account_type: &user.account_type,
+            channel,
+            grant_secs,
+            end_old,
+        },
+    )
+    .await
+    {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+
+    // The guest's leftovers go only once the login has really succeeded.
     if let Some(ref guest_id) = body.guest_id {
         if !guest_id.is_empty() {
             let c_locs = state.db.collection::<mongodb::bson::Document>("locations");
@@ -537,22 +577,6 @@ async fn auth_login_finish(
             );
         }
     }
-
-    let token = match state.auth.issue_user_token(UserTokenParams {
-        sub: &user.id.to_hex(),
-        role: &role,
-        tier: &tier,
-        tv,
-        account_type: &user.account_type,
-        channel,
-        ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
-    }) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("[authority/login/finish] jwt: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
-        }
-    };
     Json(json!({ "token": token, "nickname": user.nickname, "sex": user.sex.as_deref().unwrap_or(""), "tier": tier, "role": role, "accountType": user.account_type })).into_response()
 }
 
@@ -574,6 +598,11 @@ pub async fn auth_logout(
         if let Err(e) = state.auth.sessions().revoke(jti).await {
             eprintln!("[authority/logout] revoke: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
+        // The slot is given back; if this fails the revoked token already counts as a dead slot (planner), so the
+        // account is not stuck.
+        if let Err(e) = bbn_auth::session_slots::SessionSlots::new(state.db.clone()).release(jti).await {
+            eprintln!("[authority/logout] slot release: {e}");
         }
     }
     Json(json!({ "ok": true })).into_response()
@@ -666,7 +695,7 @@ async fn auth_reauth_finish(
         return ApiRejection(e).into_response();
     }
     // Issue the fresh token first: if that fails the session stays locked.
-    let ttl = *state.user_jwt_ttl_secs.read().unwrap();
+    let ttl = crate::session_open::ttl_for(&state, claims.channel);
     let token = match state.auth.issue_reauthenticated_token(&claims, ttl) {
         Ok(t) => t,
         Err(e) => {
@@ -679,6 +708,15 @@ async fn auth_reauth_finish(
         if let Err(e) = state.auth.sessions().unlock(&jti).await {
             eprintln!("[authority/reauth] unlock: {e}");
             return internal_error();
+        }
+    }
+    // The session lives on with the new expiry: its slot may only move forward. A failure here is not fatal (the old
+    // expiry stays; the slot then ends at the old time, which only frees the place earlier).
+    if let Ok(fresh) = state.auth.decode_user_token(&token) {
+        if let Err(e) =
+            bbn_auth::session_slots::SessionSlots::new(state.db.clone()).extend_forward(&jti, fresh.exp).await
+        {
+            eprintln!("[authority/reauth] slot extend: {e}");
         }
     }
     Json(json!({ "token": token })).into_response()
@@ -768,10 +806,89 @@ mod register_pass_tests {
         let piece = |a: &str, b: &str| squash(&[a, b].concat());
         let proof = h.find(&piece("opaque.login_", "finish(")).expect("proof");
         let rule = h.find(&piece("api_access::channel_", "login(")).expect("rule");
-        let token = h.find(&piece("issue_user_", "token(")).expect("token");
+        let token = h.find(&piece("session_open::", "open(")).expect("token");
         assert!(proof < rule && rule < token, "proof, then the channel rule, then the token");
-        assert!(h[token..].contains(&piece("channel", ",ttl_secs")), "the token carries the decided channel");
-        assert!(!h[token..].contains(&piece("Channel::", "Web,ttl_secs")), "no hard-coded channel in login/finish");
+        assert!(h[token..].contains(&piece("channel", ",grant_secs")), "the token carries the decided channel");
+        assert!(!h[token..].contains(&piece("Channel::", "Web,grant_secs")), "no hard-coded channel in login/finish");
+    }
+
+    /// Every registered account's token is issued through `session_open::open` (which claims a slot first), so no
+    /// issuer can bypass the session limit: `issue_user_token(` is called nowhere else in this service, and `open`
+    /// claims the slot BEFORE it signs and extends AFTER.
+    #[test]
+    fn no_session_token_is_issued_without_a_slot() {
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let piece = |a: &str, b: &str| squash(&[a, b].concat());
+        let issue = piece("issue_user_", "token(");
+        for (name, src) in [
+            ("auth.rs", include_str!("auth.rs")),
+            ("verify.rs", include_str!("verify.rs")),
+            ("main.rs", include_str!("main.rs")),
+            ("gate.rs", include_str!("gate.rs")),
+        ] {
+            let body = squash(src.split("#[cfg(test)]").next().unwrap());
+            assert!(!body.contains(&issue), "{name} issues a user token outside session_open");
+        }
+        let open = squash(include_str!("session_open.rs").split("#[cfg(test)]").next().unwrap());
+        let acquire = open.find(&piece("slots_open::", "acquire(")).expect("acquire");
+        let sign = open.find(&issue).expect("sign");
+        let extend = open.find(&piece("slots.", "extend(")).expect("extend");
+        assert!(acquire < sign && sign < extend, "claim, sign, extend");
+        assert!(open.contains(&piece("release", "().await")), "a failed signing gives the slot back");
+    }
+
+    /// `endOldSessions` is a strict boolean, read after the proof and the channel rule, before the session is opened;
+    /// the guest's leftovers are deleted only after the session was opened.
+    #[test]
+    fn end_old_sessions_is_a_strict_bool_read_after_the_proof() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let piece = |a: &str, b: &str| squash(&[a, b].concat());
+        let start = body.find("async fn auth_login_finish(").expect("login finish");
+        let h = squash(&body[start..start + body[start..].find("\n}\n").unwrap()]);
+        let rule = h.find(&piece("api_access::channel_", "login(")).expect("rule");
+        let read = h.find(&piece("body.end_old_", "sessions")).expect("the read");
+        let strict = h.find(&piece("Some(serde_json::Value::", "Bool(b))=>*b")).expect("bool arm");
+        let refuse = h.find(&piece("INVALID_END_OLD_", "SESSIONS")).expect("any other value is refused");
+        let open = h.find(&piece("session_open::", "open(")).expect("open");
+        let guest = h.find(&piece("c_locs.delete_", "one(")).expect("guest cleanup");
+        assert!(rule < read && read < strict && strict < refuse && refuse < open, "read after the rule, before open");
+        assert!(open < guest, "the guest's data goes only after the login succeeded");
+        assert!(
+            body.contains(&["end_old_sessions: Option<serde_json::", "Value>"].concat()),
+            "raw value, not a lenient bool"
+        );
+    }
+
+    /// The token lifetime comes from `session_open::ttl_for` (by channel) everywhere; the website's setting is not
+    /// read directly in the handlers, so a script session's reauth cannot get the website's lifetime.
+    #[test]
+    fn every_token_lifetime_is_chosen_by_channel() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let b = squash(body);
+        assert!(!b.contains(&["user_jwt_ttl_", "secs"].concat()), "a handler reads the website lifetime directly");
+        assert!(
+            b.contains(&squash(&["session_open::ttl_for(&state,claims.", "channel)"].concat())),
+            "reauth keeps its channel"
+        );
+        let open = squash(include_str!("session_open.rs").split("#[cfg(test)]").next().unwrap());
+        assert!(open.contains(&squash(&["ttl_secs:crate::session_open::ttl_for(state,w.", "channel)"].concat())));
+        assert!(open.contains(&squash(&["Channel::Api=>*state.api_jwt_ttl_", "secs.read()"].concat())));
+    }
+
+    /// Logout gives the slot back only after the token was revoked.
+    #[test]
+    fn logout_releases_the_slot_after_the_revoke() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let start = body.find("pub async fn auth_logout(").expect("logout");
+        let h = &body[start..start + body[start..].find("\n}\n").unwrap()];
+        let revoke = h.find(".revoke(jti)").expect("revoke");
+        let release = h.find(".release(jti)").expect("release");
+        assert!(revoke < release);
     }
 
     #[test]

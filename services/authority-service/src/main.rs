@@ -20,6 +20,7 @@
 
 mod auth;
 mod gate;
+mod session_open;
 mod tiers;
 mod verification;
 mod verify;
@@ -86,6 +87,19 @@ impl Config {
 
 // ── App state ─────────────────────────────────────────────────────────────────
 
+/// The script token lifetime from the stored setting, given the value in force (`None` at start). A failed read keeps
+/// the value in force (bbn_auth::session_slots::api_ttl_after_read), it never falls back to the default.
+async fn read_api_ttl(db: &Database, previous: Option<u64>) -> u64 {
+    let read = db
+        .collection::<mongodb::bson::Document>("meta_settings")
+        .find_one(doc! { "key": bbn_auth::session_slots::API_TTL_KEY })
+        .await;
+    if let Err(e) = &read {
+        eprintln!("[authority] api ttl setting not read, keeping the value in force: {e}");
+    }
+    bbn_auth::session_slots::api_ttl_after_read(previous, read)
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Database,
@@ -93,6 +107,8 @@ pub struct AppState {
     pub opaque: Arc<BbnOpaque>,
     /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
     pub user_jwt_ttl_secs: Arc<RwLock<u64>>,
+    /// Cached lifetime of script (api) tokens (setting `jwt_api_ttl_secs`), same refresh.
+    pub api_jwt_ttl_secs: Arc<RwLock<u64>>,
     pub tiers_cache: Arc<TokioRwLock<Option<TiersCache>>>,
     pub features_cache: Arc<TokioRwLock<Option<FeaturesCache>>>,
     /// Who may use the app (admin exists? setup code set?), see gate.rs.
@@ -191,6 +207,7 @@ async fn main() {
         .and_then(|d| d.get_i64("value").ok())
         .unwrap_or(86_400) as u64;
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
+    let api_jwt_ttl_secs = Arc::new(RwLock::new(read_api_ttl(&db, None).await));
 
     // The live human check's pass is accepted once; without ATTESTATION_PUBLIC_KEYS the feature is off, the authority starts.
     let attestations = bbn_auth::AttestationConsumer::from_env(bbn_auth::Role::AUTHORITY, db.clone())
@@ -214,6 +231,7 @@ async fn main() {
         db,
         opaque: Arc::new(opaque),
         user_jwt_ttl_secs,
+        api_jwt_ttl_secs,
         tiers_cache: Arc::new(TokioRwLock::new(None)),
         features_cache: Arc::new(TokioRwLock::new(None)),
         gate: Arc::new(gate::Gate::new(cfg.setup_code)),
@@ -222,6 +240,12 @@ async fn main() {
 
     // The deny list of logged-out tokens expires by itself (TTL index).
     if let Err(e) = state.auth.sessions().ensure_index().await {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    }
+
+    // The session slots (the limit per role and channel) expire by themselves; a unique token id per slot.
+    if let Err(e) = bbn_auth::session_slots::SessionSlots::new(state.db.clone()).ensure_indexes().await {
         eprintln!("FATAL: {e}");
         std::process::exit(1);
     }
@@ -243,6 +267,9 @@ async fn main() {
                         .and_then(|d| d.get_i64("value").ok())
                         .unwrap_or(86_400) as u64;
                 *s.user_jwt_ttl_secs.write().unwrap() = v;
+                let in_force = *s.api_jwt_ttl_secs.read().unwrap();
+                let api_ttl = read_api_ttl(&s.db, Some(in_force)).await;
+                *s.api_jwt_ttl_secs.write().unwrap() = api_ttl;
             }
         });
     }
@@ -259,4 +286,24 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[authority] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod api_ttl_refresh_tests {
+    /// The script token lifetime is refreshed with the value in force, so a failed read keeps it: the start passes
+    /// `None`, the 60 s refresh passes `Some(in_force)`, and nothing reads the setting with `.ok().flatten()`.
+    #[test]
+    fn the_refresh_keeps_the_value_in_force_when_the_read_fails() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let b = squash(prod);
+        let piece = |a: &str, c: &str| squash(&[a, c].concat());
+        assert!(b.contains(&piece("read_api_ttl(&s.db,", "Some(in_force))")), "the refresh passes the value in force");
+        assert!(b.contains(&piece("read_api_ttl(&db,", "None)")), "only the start passes None");
+        let at = b.find(&piece("asyncfnread_api_", "ttl(")).expect("the reader");
+        let body = &b[at..at + b[at..].find("\n").unwrap_or(600).min(900)];
+        assert!(!body.contains(".ok().flatten()"), "the reader must not turn an error into 'absent'");
+        assert!(b[at..].contains(&piece("api_ttl_after_", "read(previous,read)")), "the one shared rule decides");
+    }
 }
