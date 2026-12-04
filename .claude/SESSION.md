@@ -13,7 +13,8 @@
 3. Live end-to-end of the state matrix and the api-user path after deploy (owner has no CLI; I run scripts in the sandbox with their OK).
 4. TODO (owner 2026-12-03, not urgent): adaptive rate limiting. When the backend sees unusual traffic on an API route (guest routes first), the limits get stricter, and loosen again when it ends. Today's limits are fixed per IP.
 5. Postponed by the owner (do not remind): native review of de/th/vi/yue texts, human crypto review, iOS Safari test, Reddit promotion. Before public testers: privacy policy, Impressum, terms, 18+ notice.
-6. Older lists (audit areas, black-box pentest brief, architecture-scaling items, TODO delete tier `api-user` in Admin) are in SESSION-ARCHIVE.md.
+6. Done by the owner 2026-12-04: removed Railway vars `JWT_SECRET`/`SERVICE_SECRET` and the `api-user` tier (api-user is a role only). Older lists (audit areas, black-box pentest brief, architecture-scaling items) are in SESSION-ARCHIVE.md.
+7. API probe 2026-12-04 (api-user test account, live): login/token/lock/reauth/revocation work; GAP: `POST /api/auth/logout` needs the website headers and the cookie, so a script (bearer) cannot revoke its token (proposed: accept an api-user bearer there; owner asked, waiting). WebSocket without Origin gets 400 (undecided).
 
 ## Owner decisions (do not re-litigate)
 - 2026-12-03: server-side lock yes; unlock password only; lock checked on every request; first-admin camera exception kept; verification mandatory at registration only; api-user accounts must be verified (admin assigns the role); no mandatory verification for existing accounts.
