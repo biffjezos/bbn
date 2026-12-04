@@ -1790,12 +1790,7 @@ async fn admin_patch_venue_manager(
     }
 
     // The new manager may not end up with more than the limit (the venue being moved does not count).
-    match state
-        .db
-        .collection::<Document>("users")
-        .count_documents(doc! { "accountType": "venue", "managerId": &new_manager_id, "_id": { "$ne": venue_oid } })
-        .await
-    {
+    match count_manager_venues(&state.db, &new_manager_id, Some(venue_oid)).await {
         Ok(n) if venue_limit_reached(n) => {
             return (StatusCode::CONFLICT, Json(json!({ "error": "Venue limit reached.", "code": "VENUE_LIMIT" })))
                 .into_response();
@@ -1838,6 +1833,20 @@ const MAX_VENUES_PER_MANAGER: u64 = 10;
 /// Does a manager who already manages `existing` venues have to be refused one more?
 fn venue_limit_reached(existing: u64) -> bool {
     existing >= MAX_VENUES_PER_MANAGER
+}
+
+/// How many venues does this manager manage (not counting `except`, the venue about to be moved)? The ONE count
+/// behind the limit: creating a venue and reassigning one both ask it.
+async fn count_manager_venues(
+    db: &mongodb::Database,
+    manager_id: &str,
+    except: Option<mongodb::bson::oid::ObjectId>,
+) -> Result<u64, mongodb::error::Error> {
+    let mut filter = doc! { "accountType": "venue", "managerId": manager_id };
+    if let Some(id) = except {
+        filter.insert("_id", doc! { "$ne": id });
+    }
+    db.collection::<Document>("users").count_documents(filter).await
 }
 
 #[derive(Deserialize)]
@@ -1959,14 +1968,10 @@ async fn post_manager_venues(
     };
     let address = body.address.unwrap_or_default().trim().to_string();
 
-    // Venue limit per manager (owner, 2026-12-04: 10 at most). Count-then-insert is not atomic: two parallel
-    // requests can overshoot by one; accepted for this limit.
-    let existing_count = match state
-        .db
-        .collection::<Document>("users")
-        .count_documents(doc! { "accountType": "venue", "managerId": &claims.sub })
-        .await
-    {
+    // Venue limit per manager (owner, 2026-12-04: 10 at most). Count-then-insert is not atomic, so the count is
+    // taken AGAIN after the insert and the new venue is taken back if it pushed the manager above the limit (parallel
+    // requests may then both be refused, but the limit holds).
+    let existing_count = match count_manager_venues(&state.db, &claims.sub, None).await {
         Ok(n) => n,
         Err(e) => {
             eprintln!("[manager/venues POST] count: {e}");
@@ -2002,6 +2007,23 @@ async fn post_manager_venues(
     };
 
     let id = result.inserted_id.as_object_id().map(|o| o.to_hex()).unwrap_or_default();
+
+    // Recount after the insert (see above): over the limit means this venue goes again.
+    let over = match count_manager_venues(&state.db, &claims.sub, None).await {
+        Ok(n) => n > MAX_VENUES_PER_MANAGER,
+        Err(e) => {
+            eprintln!("[manager/venues POST] recount: {e}");
+            true // cannot tell: take it back rather than risk passing the limit
+        }
+    };
+    if over {
+        if let Err(e) = state.db.collection::<Document>("users").delete_one(doc! { "_id": &result.inserted_id }).await {
+            eprintln!("[manager/venues POST] undo: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
+        return (StatusCode::CONFLICT, Json(json!({ "error": "Venue limit reached.", "code": "VENUE_LIMIT" })))
+            .into_response();
+    }
     (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response()
 }
 
@@ -2599,6 +2621,13 @@ mod venue_limit_tests {
         assert!(src.contains(&needle), "creating a venue must ask the limit");
         let reassign = ["venue_limit", "_reached(n)=>"].concat();
         assert!(src.contains(&reassign), "reassigning a venue must ask the limit");
+        // one count for both, and no second copy of the query text
+        let call = ["count_manager_", "venues(&state.db,"].concat();
+        assert!(src.matches(&call).count() >= 3, "create (before and after the insert) and reassign use the helper");
+        let query = ["\"accountType\":\"venue\",", "\"managerId\":manager_id"].concat();
+        assert_eq!(src.matches(&query).count(), 1, "the count query exists once");
+        let undo = ["n>MAX_VENUES_PER_", "MANAGER"].concat();
+        assert!(src.contains(&undo), "a venue that pushed the manager over the limit is taken back");
         let old = ["existing_count", ">=9999"].concat();
         assert!(!src.contains(&old));
     }
