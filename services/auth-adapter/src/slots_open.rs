@@ -287,6 +287,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_script_session_from_before_the_current_grant_is_dead_and_not_revoked() {
+        let f = Fake::default();
+        f.put("acct", Channel::Api, 0, "api-old"); // iat 100
+        let mut r = req(USER, Channel::Web, "w");
+        r.grant = Some(150); // the grant was renewed after that session started
+        assert_eq!(acquire(&f, &r).await, Ok(()));
+        assert_eq!(*f.revoke_calls.lock().unwrap(), 0);
+        assert_eq!(f.held("acct"), vec!["w".to_string()]);
+    }
+
+    #[tokio::test]
     async fn a_script_session_without_a_grant_is_dead_and_is_not_even_revoked() {
         let f = Fake::default();
         f.put("acct", Channel::Api, 0, "api-old");
