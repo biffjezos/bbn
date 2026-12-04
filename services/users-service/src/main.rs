@@ -132,6 +132,13 @@ struct AdminUserDoc {
     token_version: Option<i32>,
     #[serde(rename = "createdAt")]
     created_at: Option<BsonDateTime>,
+    /// The API grant (`users.apiAccess`).
+    #[serde(rename = "apiAccess")]
+    api_access: Option<bool>,
+    /// Read as a raw value so one odd stored value cannot make the whole admin list fail to load; the meaning
+    /// (a stored date) is decided by `bbn_auth::verified`.
+    #[serde(rename = "verifiedAt")]
+    verified_at: Option<mongodb::bson::Bson>,
 }
 
 #[derive(Deserialize)]
@@ -966,6 +973,8 @@ async fn admin_get_users(
                 "managerId":    u.manager_id.as_deref(),
                 "online":       is_online,
                 "createdAt":    u.created_at.and_then(|d| d.try_to_rfc3339_string().ok()),
+                "apiAccess":    u.api_access == Some(true),
+                "verified":     bbn_auth::verified::is_set_value(u.verified_at.as_ref()),
             })
         })
         .collect();

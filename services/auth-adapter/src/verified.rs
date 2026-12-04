@@ -23,9 +23,14 @@ pub fn is_set(verified_at: &Option<mongodb::bson::DateTime>) -> bool {
     verified_at.is_some()
 }
 
+/// The same rule for a raw stored value (for a struct that reads the field as `Bson`): present AND a date.
+pub fn is_set_value(value: Option<&mongodb::bson::Bson>) -> bool {
+    matches!(value, Some(mongodb::bson::Bson::DateTime(_)))
+}
+
 /// The same rule for a whole user document: `verifiedAt` is present AND a date.
 pub fn is_set_in(user: &Document) -> bool {
-    matches!(user.get("verifiedAt"), Some(mongodb::bson::Bson::DateTime(_)))
+    is_set_value(user.get("verifiedAt"))
 }
 
 /// Is this account verified? One lookup (`_id` only comes back).
@@ -61,5 +66,7 @@ mod tests {
             assert!(!is_set_in(&doc! { "verifiedAt": not_a_date.clone() }), "{not_a_date:?}");
         }
         assert!(!is_set_in(&doc! {}));
+        assert!(is_set_value(Some(&mongodb::bson::Bson::DateTime(now))) && !is_set_value(None));
+        assert!(!is_set_value(Some(&mongodb::bson::Bson::String("x".into()))));
     }
 }
