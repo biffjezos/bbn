@@ -32,9 +32,57 @@ pub fn may_be_granted(role: &str) -> bool {
     crate::roles::is_registered(role)
 }
 
+/// Why a login on the `api` channel is refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// No grant (or not a registered role): `API_ACCESS_REQUIRED`.
+    NoGrant,
+    /// The grant is held but the account is not verified: `ACCOUNT_NOT_VERIFIED`.
+    NotVerified,
+}
+
+/// May this account start a session on this channel? The website channel is open to every account (what the account
+/// may do is decided elsewhere); the `api` channel needs a registered role, the grant AND the verified date. The ONE
+/// rule for login; the per-request rule is [`usable_filter`] (the same two conditions, read from the account).
+pub fn channel_login(
+    channel: crate::roles::Channel,
+    role: &str,
+    has_grant: bool,
+    verified: bool,
+) -> Result<(), Refusal> {
+    match channel {
+        crate::roles::Channel::Web => Ok(()),
+        crate::roles::Channel::Api if !may_be_granted(role) || !has_grant => Err(Refusal::NoGrant),
+        crate::roles::Channel::Api if !verified => Err(Refusal::NotVerified),
+        crate::roles::Channel::Api => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::roles::Channel::{Api, Web};
+
+    #[test]
+    fn the_api_channel_needs_a_registered_role_the_grant_and_verification() {
+        // (channel, role, grant, verified) -> result
+        let cases = [
+            (Web, "user", false, false, Ok(())),
+            (Web, "admin", false, false, Ok(())),
+            (Api, "user", true, true, Ok(())),
+            (Api, "admin", true, true, Ok(())),
+            (Api, "venue_manager", true, true, Ok(())),
+            (Api, "user", false, true, Err(Refusal::NoGrant)),
+            (Api, "user", false, false, Err(Refusal::NoGrant)),
+            (Api, "user", true, false, Err(Refusal::NotVerified)),
+            (Api, "guest", true, true, Err(Refusal::NoGrant)),
+            (Api, "", true, true, Err(Refusal::NoGrant)),
+            (Api, "root", true, true, Err(Refusal::NoGrant)),
+        ];
+        for (ch, role, grant, verified, want) in cases {
+            assert_eq!(channel_login(ch, role, grant, verified), want, "{ch:?} {role:?} {grant} {verified}");
+        }
+    }
 
     #[test]
     fn the_filter_needs_the_grant_and_the_verified_date_together() {
