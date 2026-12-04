@@ -36,6 +36,7 @@ mod callee;
 mod config;
 mod limiter;
 pub mod roles;
+pub mod slots_plan;
 mod verification_mode;
 pub mod verified;
 pub use verification_mode::VerificationMode;
