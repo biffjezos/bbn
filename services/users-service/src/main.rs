@@ -1789,6 +1789,24 @@ async fn admin_patch_venue_manager(
             .into_response();
     }
 
+    // The new manager may not end up with more than the limit (the venue being moved does not count).
+    match state
+        .db
+        .collection::<Document>("users")
+        .count_documents(doc! { "accountType": "venue", "managerId": &new_manager_id, "_id": { "$ne": venue_oid } })
+        .await
+    {
+        Ok(n) if venue_limit_reached(n) => {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "Venue limit reached.", "code": "VENUE_LIMIT" })))
+                .into_response();
+        }
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("[admin/venues PATCH manager] count: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
+    }
+
     // Verify venue exists.
     match state
         .db
@@ -1813,6 +1831,14 @@ async fn admin_patch_venue_manager(
 }
 
 // ── Manager venue endpoints ───────────────────────────────────────────────────
+
+/// How many venues one venue manager may manage at most (owner decision, 2026-12-04).
+const MAX_VENUES_PER_MANAGER: u64 = 10;
+
+/// Does a manager who already manages `existing` venues have to be refused one more?
+fn venue_limit_reached(existing: u64) -> bool {
+    existing >= MAX_VENUES_PER_MANAGER
+}
 
 #[derive(Deserialize)]
 struct VenueCreateBody {
@@ -1933,7 +1959,8 @@ async fn post_manager_venues(
     };
     let address = body.address.unwrap_or_default().trim().to_string();
 
-    // Venue limit per manager (9999 = effectively unlimited; see T-14 for tiered quotas)
+    // Venue limit per manager (owner, 2026-12-04: 10 at most). Count-then-insert is not atomic: two parallel
+    // requests can overshoot by one; accepted for this limit.
     let existing_count = match state
         .db
         .collection::<Document>("users")
@@ -1946,8 +1973,9 @@ async fn post_manager_venues(
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
         }
     };
-    if existing_count >= 9999 {
-        return (StatusCode::CONFLICT, Json(json!({ "error": "Venue limit reached." }))).into_response();
+    if venue_limit_reached(existing_count) {
+        return (StatusCode::CONFLICT, Json(json!({ "error": "Venue limit reached.", "code": "VENUE_LIMIT" })))
+            .into_response();
     }
 
     let result = match state
@@ -2550,5 +2578,28 @@ mod api_ttl_setting_tests {
             b[check..save].contains(&piece("API_TTL_MIN_", "SECS"))
                 && b[check..save].contains("MAX_USER_TOKEN_TTL_SECS")
         );
+    }
+}
+
+#[cfg(test)]
+mod venue_limit_tests {
+    use super::*;
+
+    #[test]
+    fn a_manager_may_have_ten_venues_and_not_an_eleventh() {
+        assert_eq!(MAX_VENUES_PER_MANAGER, 10);
+        assert!(!venue_limit_reached(0) && !venue_limit_reached(9));
+        assert!(venue_limit_reached(10) && venue_limit_reached(11) && venue_limit_reached(u64::MAX));
+    }
+
+    #[test]
+    fn both_ways_to_get_a_venue_ask_the_one_rule() {
+        let src: String = include_str!("main.rs").split_whitespace().collect();
+        let needle = ["venue_limit", "_reached(existing_count)"].concat();
+        assert!(src.contains(&needle), "creating a venue must ask the limit");
+        let reassign = ["venue_limit", "_reached(n)=>"].concat();
+        assert!(src.contains(&reassign), "reassigning a venue must ask the limit");
+        let old = ["existing_count", ">=9999"].concat();
+        assert!(!src.contains(&old));
     }
 }
