@@ -29,10 +29,13 @@ async fn main() {
     let detector = Detector::embedded().unwrap_or_else(|e| die("pose models", e));
     let mode = mode::Mode::from_env().unwrap_or_else(|e| die("mode", e));
     // The service's own Ed25519 key pair (ATTESTATION_SIGNING_KEY, ATTESTATION_PUBLIC_KEYS); the library refuses to
-    // start when the two do not belong together.
-    let keys = AttestationKeys::from_env(Role::VERIFICATION).unwrap_or_else(|e| die("attestation", e));
-    let attester = Attester::new(&keys.signing_key_pkcs8, &keys.public_key)
-        .unwrap_or_else(|e| die("attestation", e.code().to_string()));
+    // start when the two do not belong together. The raw key bytes exist only inside this block (`AttestationKeys`
+    // has no Debug and is never logged); afterwards only the library's `Attester` holds the signing key.
+    let attester = {
+        let keys = AttestationKeys::from_env(Role::VERIFICATION).unwrap_or_else(|e| die("attestation", e));
+        Attester::new(&keys.signing_key_pkcs8, &keys.public_key)
+            .unwrap_or_else(|e| die("attestation", e.code().to_string()))
+    };
     // The sealed headshots live in their OWN database: another variable and name than the account data.
     let uri =
         env::var("VERIFICATION_MONGO_URI").unwrap_or_else(|_| die("store", "VERIFICATION_MONGO_URI is not set".into()));
