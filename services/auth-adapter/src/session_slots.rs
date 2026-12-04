@@ -28,8 +28,6 @@ use crate::{
     slots_plan::{Plan, Slot},
 };
 
-/// (The first design kept one pool per channel in `session_slots`; the single pool lives in a new collection so old
-/// documents with the old ids can never block it. Those old sessions still work until their tokens expire.)
 const COLLECTION: &str = "account_sessions";
 /// How long a claim may stay unfinished (between claiming and the signed token being known).
 pub const PENDING_SECS: u64 = 60;

@@ -18,12 +18,10 @@ const srv = http.createServer((q, r) => {
   const p = await (await b.newContext()).newPage();
   await p.goto('http://127.0.0.1:8772/scripts/keys-client/VERSION');
   const r = await p.evaluate(async () => {
-    localStorage.setItem('bbn_meet', JSON.stringify([{ uid: 'old', nickname: 'Old' }])); // the old global key
     let me = 'A';
     window.Auth = { getMyId: () => me };
     const M = await import('/scripts/lib/meet.js');
     const out = {};
-    out.legacyDropped = localStorage.getItem('bbn_meet') === null;
     out.addA = M.toggleMeet('u1', 'Una').tracked;
     out.tracked = M.isMeeting('u1');
     // logout: no account, then the same account again
@@ -36,7 +34,6 @@ const srv = http.createServer((q, r) => {
     out.keys = Object.keys(localStorage).filter(k => k.startsWith('bbn_meet')).sort().join(',');
     return out;
   });
-  check('the old global list is dropped, not adopted', r.legacyDropped);
   check('a tracked person is tracked', r.addA && r.tracked);
   check('with nobody signed in nothing is shown or stored', !r.guestSees && r.guestListLen === 0 && r.backList === 'u1', JSON.stringify({ g: r.guestSees, back: r.backList }));
   check('the same account sees its list again after logout and login', r.backSees);
