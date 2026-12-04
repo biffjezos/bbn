@@ -76,7 +76,9 @@ pub fn origin_of_tile_url(tile_url: &str) -> String {
 }
 
 fn valid_host(host: &str) -> bool {
-    !host.is_empty() && host.len() <= 255 && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+    !host.is_empty()
+        && host.len() <= 255
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
 }
 
 /// The policy for a request to `host` (used for the WebSocket origin).
@@ -129,12 +131,7 @@ const FIXED_HEADERS: [(&str, &str); 6] = [
 
 /// Adds the security headers to every response.
 pub async fn headers(State(cfg): State<SecurityConfig>, req: Request, next: Next) -> Response {
-    let host = req
-        .headers()
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("")
-        .to_string();
+    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     for (name, value) in FIXED_HEADERS {
@@ -183,8 +180,13 @@ fn clean(s: &str) -> String {
 /// Pulls (directive, blocked origin) out of a legacy `csp-report` or a Reporting-API body.
 pub fn parse_report(body: &[u8]) -> Option<(String, String)> {
     let v: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let entry = if let Some(arr) = v.as_array() { arr.first()?.get("body")?.clone() } else { v.get("csp-report")?.clone() };
-    let directive = entry.get("effectiveDirective").or_else(|| entry.get("effective-directive")).or_else(|| entry.get("violated-directive"))?.as_str()?;
+    let entry =
+        if let Some(arr) = v.as_array() { arr.first()?.get("body")?.clone() } else { v.get("csp-report")?.clone() };
+    let directive = entry
+        .get("effectiveDirective")
+        .or_else(|| entry.get("effective-directive"))
+        .or_else(|| entry.get("violated-directive"))?
+        .as_str()?;
     let blocked = entry.get("blockedURL").or_else(|| entry.get("blocked-uri")).and_then(|b| b.as_str()).unwrap_or("");
     Some((clean(directive), origin_only(blocked)))
 }
@@ -207,7 +209,10 @@ pub async fn csp_report(
         return StatusCode::NOT_FOUND;
     }
     let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !(ct.starts_with("application/csp-report") || ct.starts_with("application/reports+json") || ct.starts_with("application/json")) {
+    if !(ct.starts_with("application/csp-report")
+        || ct.starts_with("application/reports+json")
+        || ct.starts_with("application/json"))
+    {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE;
     }
     if body.len() <= 8 * 1024 && allow_log() {
@@ -259,7 +264,10 @@ mod tests {
 
     #[test]
     fn tile_origin_from_url_template() {
-        assert_eq!(origin_of_tile_url("https://tile.openstreetmap.org/{z}/{x}/{y}.png"), "https://tile.openstreetmap.org");
+        assert_eq!(
+            origin_of_tile_url("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+            "https://tile.openstreetmap.org"
+        );
         assert_eq!(origin_of_tile_url("https://{s}.tile.example.org/{z}/{x}/{y}.png"), "https://*.tile.example.org");
         assert_eq!(origin_of_tile_url("https://bad host/{z}"), "");
     }
@@ -267,14 +275,19 @@ mod tests {
     // ── The pages must satisfy the policy they are served with ──────────────────────────
     use std::path::{Path, PathBuf};
 
-    fn repo(rel: &str) -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join(rel) }
+    fn repo(rel: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    }
 
     fn walk(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
             let p = e.path();
-            if p.is_dir() { walk(&p, exts, out); }
-            else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| exts.contains(&x)) { out.push(p); }
+            if p.is_dir() {
+                walk(&p, exts, out);
+            } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| exts.contains(&x)) {
+                out.push(p);
+            }
         }
     }
 
@@ -286,7 +299,9 @@ mod tests {
         while i + 4 < b.len() {
             if b[i].is_ascii_whitespace() && b[i + 1] == b'o' && b[i + 2] == b'n' {
                 let mut j = i + 3;
-                while j < b.len() && b[j].is_ascii_lowercase() { j += 1; }
+                while j < b.len() && b[j].is_ascii_lowercase() {
+                    j += 1;
+                }
                 if j > i + 3 && j < b.len() && b[j] == b'=' && matches!(b.get(j + 1), Some(b'"') | Some(b'\'')) {
                     found.push(text[i + 1..=j].to_string());
                 }
@@ -305,7 +320,10 @@ mod tests {
     fn scripts_do_not_decide_what_a_role_means() {
         let mut scripts = Vec::new();
         walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
-        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
+        scripts.retain(|f| {
+            let n = f.display().to_string();
+            !n.contains("/opaque-client/") && !n.contains("/keys-client/")
+        });
         assert!(scripts.len() > 5, "found no scripts: this check would pass without checking anything");
         let mut problems = Vec::new();
         for f in &scripts {
@@ -313,13 +331,26 @@ mod tests {
             let name = f.display().to_string();
             for (i, line) in text.lines().enumerate() {
                 let l = line.trim_start();
-                if l.starts_with("//") { continue; }
-                let list = ["['user'", "[\"user\"", "'admin', 'venue_manager'", "'user', 'admin'", "['admin'"].iter().any(|p| line.contains(p));
-                let own_role = ["getRole() ===", "getRole() !==", "getRole() ==", "getRole()).includes", "getRole() &&"].iter().any(|p| line.contains(p));
-                if list || own_role { problems.push(format!("{name}:{}: {}", i + 1, line.trim())); }
+                if l.starts_with("//") {
+                    continue;
+                }
+                let list = ["['user'", "[\"user\"", "'admin', 'venue_manager'", "'user', 'admin'", "['admin'"]
+                    .iter()
+                    .any(|p| line.contains(p));
+                let own_role =
+                    ["getRole() ===", "getRole() !==", "getRole() ==", "getRole()).includes", "getRole() &&"]
+                        .iter()
+                        .any(|p| line.contains(p));
+                if list || own_role {
+                    problems.push(format!("{name}:{}: {}", i + 1, line.trim()));
+                }
             }
         }
-        assert!(problems.is_empty(), "ask the Auth helpers (isAdmin, isRegistered, ...) instead:\n  {}", problems.join("\n  "));
+        assert!(
+            problems.is_empty(),
+            "ask the Auth helpers (isAdmin, isRegistered, ...) instead:\n  {}",
+            problems.join("\n  ")
+        );
     }
 
     /// The login token lives only in the HttpOnly cookie: no script may read, store or send it.
@@ -327,13 +358,17 @@ mod tests {
     fn scripts_never_touch_the_login_token() {
         let mut scripts = Vec::new();
         walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
-        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
+        scripts.retain(|f| {
+            let n = f.display().to_string();
+            !n.contains("/opaque-client/") && !n.contains("/keys-client/")
+        });
         assert!(scripts.len() > 5, "found no scripts: this check would pass without checking anything");
         let mut problems = Vec::new();
         for f in &scripts {
             let text = std::fs::read_to_string(f).unwrap();
             let name = f.display().to_string();
-            for bad in ["getToken", "refreshToken", "bbn_tok=", "Authorization", ".split('.')[1]", "token: window.Auth"] {
+            for bad in ["getToken", "refreshToken", "bbn_tok=", "Authorization", ".split('.')[1]", "token: window.Auth"]
+            {
                 if text.contains(bad) {
                     problems.push(format!("{name}: {bad}"));
                 }
@@ -348,29 +383,58 @@ mod tests {
         walk(&repo("templates"), &["html"], &mut files);
         let mut scripts = Vec::new();
         walk(&repo("../../ui/scripts"), &["js"], &mut scripts);
-        scripts.retain(|f| { let n = f.display().to_string(); !n.contains("/opaque-client/") && !n.contains("/keys-client/") });
-        assert!(files.len() > 5 && scripts.len() > 5, "found no templates or scripts: this check would pass without checking anything");
+        scripts.retain(|f| {
+            let n = f.display().to_string();
+            !n.contains("/opaque-client/") && !n.contains("/keys-client/")
+        });
+        assert!(
+            files.len() > 5 && scripts.len() > 5,
+            "found no templates or scripts: this check would pass without checking anything"
+        );
         files.extend(scripts);
         let css = std::fs::read_to_string(repo("../../ui/styles/utilities.css")).unwrap();
         let defined: std::collections::HashSet<String> = css
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
-            .filter_map(|w| w.strip_prefix('.')).map(str::to_string).collect();
+            .filter_map(|w| w.strip_prefix('.'))
+            .map(str::to_string)
+            .collect();
         assert!(defined.len() > 40, "utilities.css defines only {} classes", defined.len());
         let mut problems = Vec::new();
         for f in &files {
             let text = std::fs::read_to_string(f).unwrap();
             let name = f.display().to_string();
-            if text.contains(" style=\"") || text.contains(" style='") { problems.push(format!("{name}: style attribute")); }
-            if text.contains("<style") { problems.push(format!("{name}: <style> element")); }
-            if text.contains("setAttribute('style'") || text.contains("setAttribute(\"style\"") { problems.push(format!("{name}: setAttribute('style')")); }
+            if text.contains(" style=\"") || text.contains(" style='") {
+                problems.push(format!("{name}: style attribute"));
+            }
+            if text.contains("<style") {
+                problems.push(format!("{name}: <style> element"));
+            }
+            if text.contains("setAttribute('style'") || text.contains("setAttribute(\"style\"") {
+                problems.push(format!("{name}: setAttribute('style')"));
+            }
             for (i, _) in text.match_indices("u-") {
                 let before = text[..i].chars().next_back().unwrap_or(' ');
-                if before.is_ascii_alphanumeric() || before == '-' || before == '_' { continue; } // part of another word
-                let word: String = text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-                if word.len() > 3 && word.chars().nth(2).is_some_and(|c| c.is_ascii_alphanumeric()) && !defined.contains(&word)
-                    && (word.starts_with("u-fs-") || word.starts_with("u-mw-") || word.starts_with("u-x") || word.starts_with("u-c-") || word.starts_with("u-td-")
-                        || word.starts_with("u-border") || word.starts_with("u-minw") || word.starts_with("u-minh") || word.starts_with("u-lh-")
-                        || word.starts_with("u-pl-") || word.starts_with("u-cur-") || word.starts_with("u-op-")) {
+                if before.is_ascii_alphanumeric() || before == '-' || before == '_' {
+                    continue;
+                } // part of another word
+                let word: String =
+                    text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+                if word.len() > 3
+                    && word.chars().nth(2).is_some_and(|c| c.is_ascii_alphanumeric())
+                    && !defined.contains(&word)
+                    && (word.starts_with("u-fs-")
+                        || word.starts_with("u-mw-")
+                        || word.starts_with("u-x")
+                        || word.starts_with("u-c-")
+                        || word.starts_with("u-td-")
+                        || word.starts_with("u-border")
+                        || word.starts_with("u-minw")
+                        || word.starts_with("u-minh")
+                        || word.starts_with("u-lh-")
+                        || word.starts_with("u-pl-")
+                        || word.starts_with("u-cur-")
+                        || word.starts_with("u-op-"))
+                {
                     problems.push(format!("{name}: class {word} is not defined in utilities.css"));
                 }
             }
@@ -389,11 +453,17 @@ mod tests {
         assert!(templates.len() > 5, "no templates found: this check would pass without checking anything");
         for f in &templates {
             let text = std::fs::read_to_string(f).unwrap();
-            for h in inline_handlers(&text) { problems.push(format!("{}: inline handler {h}", f.display())); }
-            if text.contains("javascript:") { problems.push(format!("{}: javascript: URL", f.display())); }
+            for h in inline_handlers(&text) {
+                problems.push(format!("{}: inline handler {h}", f.display()));
+            }
+            if text.contains("javascript:") {
+                problems.push(format!("{}: javascript: URL", f.display()));
+            }
             for (i, _) in text.match_indices("<script") {
                 let tag_end = text[i..].find('>').map_or(text.len(), |j| i + j);
-                if !text[i..tag_end].contains(" src=") { problems.push(format!("{}: inline <script> (the policy blocks it)", f.display())); }
+                if !text[i..tag_end].contains(" src=") {
+                    problems.push(format!("{}: inline <script> (the policy blocks it)", f.display()));
+                }
             }
             for attr in ["<script", "<link", "<img", "<iframe", "<audio", "<video", "<source"] {
                 for (i, _) in text.match_indices(attr) {
@@ -409,10 +479,16 @@ mod tests {
         assert!(scripts.len() > 5, "no scripts found: this check would pass without checking anything");
         for f in &scripts {
             let name = f.display().to_string();
-            if name.contains("/opaque-client/") { continue; } // generated browser client
+            if name.contains("/opaque-client/") {
+                continue;
+            } // generated browser client
             let text = std::fs::read_to_string(f).unwrap();
-            for h in inline_handlers(&text) { problems.push(format!("{name}: inline handler {h} in built HTML")); }
-            if text.contains("eval(") || text.contains("new Function(") { problems.push(format!("{name}: eval / new Function")); }
+            for h in inline_handlers(&text) {
+                problems.push(format!("{name}: inline handler {h} in built HTML"));
+            }
+            if text.contains("eval(") || text.contains("new Function(") {
+                problems.push(format!("{name}: eval / new Function"));
+            }
         }
         // Stylesheets (ours and the self-hosted ones) must not pull in anything from another host.
         let mut sheets = Vec::new();
@@ -424,13 +500,19 @@ mod tests {
             for (i, _) in text.match_indices("url(").chain(text.match_indices("@import")) {
                 let end = text[i..].find([')', ';']).map_or(text.len(), |j| i + j);
                 let item = &text[i..end];
-                if item.contains("data:") { continue; } // inline data URIs (their XML namespace is not a request)
+                if item.contains("data:") {
+                    continue;
+                } // inline data URIs (their XML namespace is not a request)
                 if item.contains("http://") || item.contains("https://") || item.contains("//fonts") {
                     problems.push(format!("{}: loads from another host: {item}", f.display()));
                 }
             }
         }
-        assert!(problems.is_empty(), "the page would violate its own Content-Security-Policy:\n  {}", problems.join("\n  "));
+        assert!(
+            problems.is_empty(),
+            "the page would violate its own Content-Security-Policy:\n  {}",
+            problems.join("\n  ")
+        );
     }
 
     /// Every service image builds with the compiler pinned in `rust-toolchain.toml` (an exact version, tag and
@@ -444,24 +526,33 @@ mod tests {
             .and_then(|l| l.split('"').nth(1))
             .expect("channel in rust-toolchain.toml")
             .to_string();
-        assert!(version.split('.').count() == 3 && version.split('.').all(|p| p.parse::<u32>().is_ok()),
-            "rust-toolchain.toml must name an exact version, got {version:?}");
+        assert!(
+            version.split('.').count() == 3 && version.split('.').all(|p| p.parse::<u32>().is_ok()),
+            "rust-toolchain.toml must name an exact version, got {version:?}"
+        );
         let mut seen = 0;
         for entry in std::fs::read_dir(repo("..")).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().to_string();
-            if !name.starts_with("Dockerfile.") { continue; }
+            if !name.starts_with("Dockerfile.") {
+                continue;
+            }
             seen += 1;
             let text = std::fs::read_to_string(&path).unwrap();
             let from: Vec<&str> = text.lines().filter(|l| l.starts_with("FROM ")).collect();
             assert!(from.len() == 2, "{name}: expected a builder and a runtime stage, found {from:?}");
-            assert!(from[0].contains(&format!("FROM rust:{version}-bookworm@sha256:")),
-                "{name}: the builder must be rust:{version}-bookworm pinned by digest, got {:?}", from[0]);
+            assert!(
+                from[0].contains(&format!("FROM rust:{version}-bookworm@sha256:")),
+                "{name}: the builder must be rust:{version}-bookworm pinned by digest, got {:?}",
+                from[0]
+            );
             assert!(!text.contains("rust:latest") && !text.contains(":latest"), "{name} uses a moving tag");
             let user = text.lines().rev().find_map(|l| l.strip_prefix("USER "));
             let user = user.unwrap_or_else(|| panic!("{name}: no USER line, the container would run as root"));
-            assert!(user.trim() != "root" && user.trim() != "0" && !user.trim().starts_with("0:"),
-                "{name}: runs as {user}");
+            assert!(
+                user.trim() != "root" && user.trim() != "0" && !user.trim().starts_with("0:"),
+                "{name}: runs as {user}"
+            );
             let user_line = text.find("\nUSER ").unwrap();
             assert!(text.find("\nCMD").unwrap() > user_line, "{name}: USER must come before CMD");
         }
@@ -492,20 +583,56 @@ mod tests {
             let mut checked = false;
             let files: Vec<PathBuf> = if path.is_dir() {
                 let mut v = Vec::new();
-                walk(&path, &["js", "css", "html", "json", "woff2", "woff", "png", "svg", "wasm", "txt", "md", "ico", "jpg", "webp", "map", "SHA256SUMS"], &mut v);
+                walk(
+                    &path,
+                    &[
+                        "js",
+                        "css",
+                        "html",
+                        "json",
+                        "woff2",
+                        "woff",
+                        "png",
+                        "svg",
+                        "wasm",
+                        "txt",
+                        "md",
+                        "ico",
+                        "jpg",
+                        "webp",
+                        "map",
+                        "SHA256SUMS",
+                    ],
+                    &mut v,
+                );
                 v.into_iter().take(3).collect()
-            } else { vec![path.clone()] };
+            } else {
+                vec![path.clone()]
+            };
             for f in &files {
-                if let Ok(out) = std::process::Command::new("git").arg("-C").arg(&root).args(["check-ignore", "-q", "--no-index"]).arg(f).status() {
+                if let Ok(out) = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&root)
+                    .args(["check-ignore", "-q", "--no-index"])
+                    .arg(f)
+                    .status()
+                {
                     checked = true;
-                    assert!(!out.success(), "{src}: {} is git-ignored, so it is not in the repository and the image build fails", f.display());
+                    assert!(
+                        !out.success(),
+                        "{src}: {} is git-ignored, so it is not in the repository and the image build fails",
+                        f.display()
+                    );
                 }
             }
             // ...and a plain look at .gitignore when git cannot be run.
             if !checked {
                 for line in gitignore.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
                     let rule = line.trim_start_matches('/').trim_end_matches('/');
-                    assert!(src.trim_end_matches('/') != rule && !src.starts_with(&format!("{rule}/")), "{src} is matched by the .gitignore rule '{line}'");
+                    assert!(
+                        src.trim_end_matches('/') != rule && !src.starts_with(&format!("{rule}/")),
+                        "{src} is matched by the .gitignore rule '{line}'"
+                    );
                 }
             }
         }
@@ -532,8 +659,15 @@ mod tests {
                 problems.push(format!("{entry}: not a route of the server (pages need their trailing slash)"));
             }
         }
-        assert!(seen >= 10, "found only {seen} entries in the precache list: this check would pass without checking anything");
-        assert!(problems.is_empty(), "service worker precache lists things that do not exist:\n  {}", problems.join("\n  "));
+        assert!(
+            seen >= 10,
+            "found only {seen} entries in the precache list: this check would pass without checking anything"
+        );
+        assert!(
+            problems.is_empty(),
+            "service worker precache lists things that do not exist:\n  {}",
+            problems.join("\n  ")
+        );
     }
 
     #[test]
@@ -545,7 +679,10 @@ mod tests {
             let rest = &text[i + "url: '".len()..];
             let origin: String = rest.split('/').take(3).collect::<Vec<_>>().join("/");
             seen += 1;
-            assert!(IP_GEO_ORIGINS.contains(&origin.as_str()), "geo.js calls {origin}, which the CSP does not allow (add it to IP_GEO_ORIGINS)");
+            assert!(
+                IP_GEO_ORIGINS.contains(&origin.as_str()),
+                "geo.js calls {origin}, which the CSP does not allow (add it to IP_GEO_ORIGINS)"
+            );
         }
         assert_eq!(seen, IP_GEO_ORIGINS.len(), "geo.js and IP_GEO_ORIGINS must list the same services");
     }
@@ -561,7 +698,9 @@ mod tests {
 
     async fn report(key_in_url: Option<&str>, ct: &str) -> StatusCode {
         let mut q = std::collections::HashMap::new();
-        if let Some(k) = key_in_url { q.insert("k".to_string(), k.to_string()); }
+        if let Some(k) = key_in_url {
+            q.insert("k".to_string(), k.to_string());
+        }
         let mut h = HeaderMap::new();
         h.insert(header::CONTENT_TYPE, HeaderValue::from_str(ct).unwrap());
         csp_report(State("secret".into()), axum::extract::Query(q), h, Bytes::from_static(b"{}")).await

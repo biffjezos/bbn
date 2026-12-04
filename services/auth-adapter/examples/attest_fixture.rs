@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use bbn_auth::{KeyProofExt, PassExt};
-use hmmly_auth_core::{generate_ed25519, Attestation, AttestationSigner};
+use hmmly_auth_core::{Attestation, AttestationSigner, generate_ed25519};
 use hmmly_auth_opaque::wire;
 use serde_json::json;
 
@@ -29,11 +29,25 @@ fn main() {
     let (pk, other_pk) = (key(7), key(9));
 
     let proof = |signer: &AttestationSigner, session: &str, challenge: &str, pk: &str, aud: &str, ttl: u64| {
-        let a = Attestation::new("verification", session, aud, Duration::from_secs(ttl), KeyProofExt { challenge: challenge.into(), pk: pk.into() }).unwrap();
+        let a = Attestation::new(
+            "verification",
+            session,
+            aud,
+            Duration::from_secs(ttl),
+            KeyProofExt { challenge: challenge.into(), pk: pk.into() },
+        )
+        .unwrap();
         signer.issue(&a).unwrap()
     };
     let pass = {
-        let a = Attestation::new("verification", SESSION, "authority", Duration::from_secs(300), PassExt { challenge: "blink".into(), hs: None }).unwrap();
+        let a = Attestation::new(
+            "verification",
+            SESSION,
+            "authority",
+            Duration::from_secs(300),
+            PassExt { challenge: "blink".into(), hs: None },
+        )
+        .unwrap();
         signer.issue(&a).unwrap()
     };
 

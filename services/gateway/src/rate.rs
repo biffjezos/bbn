@@ -45,17 +45,19 @@ pub fn retune(lim: &LiveLimiter, max: u32, window: Duration) -> bool {
 
 pub type SendBuckets = Arc<Mutex<HashMap<String, (u32, Instant)>>>;
 
-pub const WS_SEND_LIMIT:  u32      = 10;
+pub const WS_SEND_LIMIT: u32 = 10;
 pub const WS_SEND_WINDOW: Duration = Duration::from_millis(10_000);
 
 pub fn ws_check_send(buckets: &SendBuckets, user_id: &str) -> bool {
-    let mut b   = buckets.lock().unwrap();
-    let now     = Instant::now();
+    let mut b = buckets.lock().unwrap();
+    let now = Instant::now();
     if b.len() >= 10_000 {
         b.retain(|_, (_, started)| now.duration_since(*started) < WS_SEND_WINDOW); // expired windows only: bounded memory
     }
-    let entry   = b.entry(user_id.to_string()).or_insert((0, now));
-    if now.duration_since(entry.1) >= WS_SEND_WINDOW { *entry = (0, now); }
+    let entry = b.entry(user_id.to_string()).or_insert((0, now));
+    if now.duration_since(entry.1) >= WS_SEND_WINDOW {
+        *entry = (0, now);
+    }
     entry.0 += 1;
     entry.0 <= WS_SEND_LIMIT
 }
@@ -63,8 +65,8 @@ pub fn ws_check_send(buckets: &SendBuckets, user_id: &str) -> bool {
 // ── Health cache (30 s TTL) ───────────────────────────────────────────────────
 
 pub struct HealthCache {
-    pub body:       Value,
-    pub status:     u16,
+    pub body: Value,
+    pub status: u16,
     pub expires_at: Instant,
 }
 
@@ -74,7 +76,9 @@ pub const HEALTH_CACHE_TTL: Duration = Duration::from_secs(30);
 mod tests {
     use super::*;
 
-    fn ip(s: &str) -> IpAddr { s.parse().unwrap() }
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
 
     #[tokio::test]
     async fn a_refresh_with_unchanged_settings_keeps_the_counts() {
@@ -97,11 +101,16 @@ mod tests {
     fn ws_send_buckets_stay_bounded() {
         let buckets: SendBuckets = Arc::new(Mutex::new(HashMap::new()));
         for i in 0..10_000 {
-            buckets.lock().unwrap().insert(format!("u{i}"), (1, Instant::now() - WS_SEND_WINDOW - Duration::from_secs(1)));
+            buckets
+                .lock()
+                .unwrap()
+                .insert(format!("u{i}"), (1, Instant::now() - WS_SEND_WINDOW - Duration::from_secs(1)));
         }
         assert!(ws_check_send(&buckets, "new-user"));
         assert!(buckets.lock().unwrap().len() < 10, "expired entries were dropped");
-        for _ in 0..WS_SEND_LIMIT - 1 { assert!(ws_check_send(&buckets, "new-user")); }
+        for _ in 0..WS_SEND_LIMIT - 1 {
+            assert!(ws_check_send(&buckets, "new-user"));
+        }
         assert!(!ws_check_send(&buckets, "new-user"), "the per-user limit still holds");
     }
 }

@@ -32,7 +32,8 @@ async fn main() {
     let mode = mode::Mode::from_env().unwrap_or_else(|e| die("mode", e));
     let attester = attest::from_env().unwrap_or_else(|e| die("attestation", e));
     // The sealed headshots live in their OWN database: another variable and name than the account data.
-    let uri = env::var("VERIFICATION_MONGO_URI").unwrap_or_else(|_| die("store", "VERIFICATION_MONGO_URI is not set".into()));
+    let uri =
+        env::var("VERIFICATION_MONGO_URI").unwrap_or_else(|_| die("store", "VERIFICATION_MONGO_URI is not set".into()));
     let db_name = env::var("VERIFICATION_DB_NAME").unwrap_or_else(|_| "verification".into());
     let store = store::Store::mongo(&uri, &db_name).await.unwrap_or_else(|e| die("store", e));
 
@@ -48,7 +49,8 @@ async fn main() {
         }),
     };
 
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap_or_else(|e| die("bind", e.to_string()));
+    let listener =
+        tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap_or_else(|e| die("bind", e.to_string()));
     println!("[verification] Running on :{port}");
     axum::serve(listener, http::router(state)).await.unwrap_or_else(|e| die("serve", e.to_string()));
 }

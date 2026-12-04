@@ -61,7 +61,17 @@ fn no_shared_secret_and_no_plain_identity_headers_anywhere() {
             }
             checked += 1;
             let text = std::fs::read_to_string(&f).unwrap();
-            for needle in ["JWT_SECRET", "SERVICE_SECRET", "with_hs256", "UserKeys", "ServiceKeys", "LEGACY_HS256", "IDENTITY_HEADERS", "\"x-auth-sub\"", "X-Auth-Sub"] {
+            for needle in [
+                "JWT_SECRET",
+                "SERVICE_SECRET",
+                "with_hs256",
+                "UserKeys",
+                "ServiceKeys",
+                "LEGACY_HS256",
+                "IDENTITY_HEADERS",
+                "\"x-auth-sub\"",
+                "X-Auth-Sub",
+            ] {
                 if text.contains(needle) {
                     offenders.push(format!("{}: {needle}", f.display()));
                 }

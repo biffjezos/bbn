@@ -20,7 +20,8 @@ impl VerificationMode {
     pub fn parse(raw: Option<&str>) -> Result<Self, String> {
         match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             None | Some("") => Ok(Self::Required),
-            Some(w) => Self::from_word(w).ok_or_else(|| format!("VERIFICATION_MODE must be required, later or off (got '{w}')")),
+            Some(w) => Self::from_word(w)
+                .ok_or_else(|| format!("VERIFICATION_MODE must be required, later or off (got '{w}')")),
         }
     }
 
@@ -87,7 +88,9 @@ mod tests {
     fn registration_needs_a_pass_unless_the_exact_word_says_otherwise() {
         assert!(!Mode::registration_needs_pass(Some("off")));
         assert!(!Mode::registration_needs_pass(Some("later")));
-        for m in [None, Some("required"), Some(""), Some("OFF"), Some("Later"), Some("off "), Some("none"), Some("false")] {
+        for m in
+            [None, Some("required"), Some(""), Some("OFF"), Some("Later"), Some("off "), Some("none"), Some("false")]
+        {
             assert!(Mode::registration_needs_pass(m), "{m:?} must require the pass");
         }
     }

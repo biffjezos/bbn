@@ -13,41 +13,41 @@
 // Response 401 / 403 on invalid token, revoked token, or insufficient tier.
 
 use axum::{
+    Router,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Json},
     routing::post,
-    Router,
 };
 use bbn_auth::ServiceToken;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    tiers::{can, features_for_tier, load_features, load_tiers},
     AppState,
+    tiers::{can, features_for_tier, load_features, load_tiers},
 };
 
 #[derive(Deserialize)]
 pub struct VerifyBody {
-    pub token:   String,
+    pub token: String,
     pub feature: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct VerifyResponse {
-    pub sub:          String,
-    pub role:         String,
+    pub sub: String,
+    pub role: String,
     pub account_type: String,
-    pub tier:         String,
-    pub tv:           u32,
-    pub features:     Vec<String>,
-    pub radii:        Radii,
+    pub tier: String,
+    pub tv: u32,
+    pub features: Vec<String>,
+    pub radii: Radii,
 }
 
 #[derive(Serialize)]
 pub struct Radii {
-    pub nearby_m:  u32,
+    pub nearby_m: u32,
     pub message_m: Option<u32>,
 }
 
@@ -56,23 +56,40 @@ pub async fn authority_verify(
     State(state): State<AppState>,
     Json(body): Json<VerifyBody>,
 ) -> impl IntoResponse {
-    if let Err(r) = svc.require_caller(&["gateway"]) { return r.into_response(); }
+    if let Err(r) = svc.require_caller(&["gateway"]) {
+        return r.into_response();
+    }
     // ── 1. Decode JWT ─────────────────────────────────────────────────────────
     let claims = match state.auth.decode_user_token(&body.token) {
-        Ok(c)  => c,
-        Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token invalid or expired.", "code": "TOKEN_INVALID" }))).into_response(),
+        Ok(c) => c,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Token invalid or expired.", "code": "TOKEN_INVALID" })),
+            )
+                .into_response();
+        }
     };
 
     // ── 1a. is the app open for this token? (gate.rs) and was the token issued before the sessions were voided ───
     let view = match state.gate.view(&state.db).await {
         Ok(v) => v,
-        Err(e) => { eprintln!("[authority/verify] gate: {e}"); return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" }))).into_response(); }
+        Err(e) => {
+            eprintln!("[authority/verify] gate: {e}");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" })),
+            )
+                .into_response();
+        }
     };
     if !view.mode.allows_token_of(&claims.role) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The app is closed.", "code": "APP_CLOSED" }))).into_response();
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The app is closed.", "code": "APP_CLOSED" })))
+            .into_response();
     }
     if i64::try_from(claims.iat).unwrap_or(i64::MAX) < view.not_before {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response();
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })))
+            .into_response();
     }
 
     // ── 1b. revoked (logged-out) token ────────────────────────────────────────
@@ -80,16 +97,34 @@ pub async fn authority_verify(
     // (the page then asks for the password, see /auth/reauth/*).
     match state.auth.session_status(&claims).await {
         Ok(bbn_auth::SessionStatus::Active) => {}
-        Ok(bbn_auth::SessionStatus::Locked) => return (StatusCode::FORBIDDEN, Json(json!({ "error": "Session locked. Enter your password to continue.", "code": "SESSION_LOCKED" }))).into_response(),
-        Ok(_) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
-        Err(e) => { eprintln!("[authority/verify] session state: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(bbn_auth::SessionStatus::Locked) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "Session locked. Enter your password to continue.", "code": "SESSION_LOCKED" })),
+            )
+                .into_response();
+        }
+        Ok(_) => {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })))
+                .into_response();
+        }
+        Err(e) => {
+            eprintln!("[authority/verify] session state: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     }
 
     // ── 2. tokenVersion check for registered users (the one shared implementation) ────────────────────
     match state.auth.check_token_version(&claims).await {
         Ok(()) => {}
-        Err(bbn_auth::AuthError::TokenRevoked) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" }))).into_response(),
-        Err(e) => { eprintln!("[authority/verify] db: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Err(bbn_auth::AuthError::TokenRevoked) => {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })))
+                .into_response();
+        }
+        Err(e) => {
+            eprintln!("[authority/verify] db: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     }
 
     // ── 2a. an api-user must be verified (live human check); checked on every request, so a token outlives neither
@@ -98,7 +133,7 @@ pub async fn authority_verify(
         // an unparsable sub counts as not verified
         let verified = match mongodb::bson::oid::ObjectId::parse_str(&claims.sub) {
             Ok(oid) => bbn_auth::verified::is_verified(&state.db, oid).await,
-            Err(_)  => Ok(false),
+            Err(_) => Ok(false),
         };
         match verified {
             Ok(true) => {}
@@ -108,22 +143,26 @@ pub async fn authority_verify(
     }
 
     let tier = claims.tier.as_deref().unwrap_or("guest").to_string();
-    let tv   = claims.tv.unwrap_or(0);
+    let tv = claims.tv.unwrap_or(0);
 
     // ── 3. Load tiers and features from cache ─────────────────────────────────
-    let tiers    = load_tiers(&state.tiers_cache, &state.db).await;
+    let tiers = load_tiers(&state.tiers_cache, &state.db).await;
     let features = load_features(&state.features_cache, &state.db).await;
 
     // ── 4. Feature check (optional) ───────────────────────────────────────────
     if let Some(ref feature) = body.feature {
         if !can(&tier, feature, &features) {
             let min_tier = features.get(feature.as_str()).map_or("unknown".to_string(), |f| f.min_tier.clone());
-            return (StatusCode::FORBIDDEN, Json(json!({
-                "error":    format!("This feature requires the '{min_tier}' tier or above."),
-                "yourTier": tier,
-                "required": min_tier,
-                "code":     "TIER_REQUIRED",
-            }))).into_response();
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error":    format!("This feature requires the '{min_tier}' tier or above."),
+                    "yourTier": tier,
+                    "required": min_tier,
+                    "code":     "TIER_REQUIRED",
+                })),
+            )
+                .into_response();
         }
     }
 
@@ -131,20 +170,22 @@ pub async fn authority_verify(
     // DB tiers take priority; fall back to static definitions so a partially-seeded
     // meta_tiers collection never silently caps a premium user to the guest radius.
     let static_fallback = crate::tiers::static_tiers();
-    let (nearby_m, message_m) = tiers.get(&tier)
+    let (nearby_m, message_m) = tiers
+        .get(&tier)
         .or_else(|| static_fallback.get(&tier))
         .map(|t| (t.nearby_radius_m, t.message_radius_m))
         .unwrap_or((500, None));
 
     Json(VerifyResponse {
-        sub:          claims.sub,
-        role:         claims.role,
+        sub: claims.sub,
+        role: claims.role,
         account_type: claims.account_type,
         tier,
         tv,
-        features:     features_for_tier(claims.tier.as_deref().unwrap_or("guest"), &features),
-        radii:        Radii { nearby_m, message_m },
-    }).into_response()
+        features: features_for_tier(claims.tier.as_deref().unwrap_or("guest"), &features),
+        radii: Radii { nearby_m, message_m },
+    })
+    .into_response()
 }
 
 // ── Router ────────────────────────────────────────────────────────────────────
@@ -175,7 +216,9 @@ mod api_user_verified_tests {
     fn the_api_user_must_be_verified_before_the_tier_and_features_are_resolved() {
         let src = include_str!("verify.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
-        let check = body.find(&["roles::needs_", "verification(&claims.role)"].concat()).expect("the verification rule must be applied");
+        let check = body
+            .find(&["roles::needs_", "verification(&claims.role)"].concat())
+            .expect("the verification rule must be applied");
         let refused = body.find("verified::ACCOUNT_NOT_VERIFIED").expect("and refuse");
         let tiers = body.find("load_tiers(&state").expect("tiers");
         let features = body.find("load_features(&state").expect("features");

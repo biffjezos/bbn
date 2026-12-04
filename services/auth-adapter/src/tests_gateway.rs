@@ -1,11 +1,11 @@
 //! The gateway's signed identity assertion: issued per service, believed alone, never replaced by plain headers.
 
 use axum::{
+    Router,
     body::Body,
     extract::FromRef,
     http::{Request, StatusCode},
     routing::get,
-    Router,
 };
 use hmmly_auth_core::{Assertion, Claims, Forwarded, Signer};
 use hmmly_auth_opaque::wire;
@@ -31,7 +31,16 @@ async fn service(keys: &Keys, role: Role) -> Router {
         .route(
             "/who",
             get(|AuthedByGateway(i): AuthedByGateway| async move {
-                format!("{}|{}|{}|{}|{}|{}|{:?}", i.sub, i.role, i.account_type, i.tier, i.tv, i.features.join(","), i.radii.message_m)
+                format!(
+                    "{}|{}|{}|{}|{}|{}|{:?}",
+                    i.sub,
+                    i.role,
+                    i.account_type,
+                    i.tier,
+                    i.tv,
+                    i.features.join(","),
+                    i.radii.message_m
+                )
             }),
         )
         .route("/registered", get(|RegisteredByGateway(i): RegisteredByGateway| async move { i.sub }))
@@ -55,7 +64,12 @@ fn identity(sub: &str, role: &str) -> GatewayIdentity {
 }
 
 fn ext() -> AssertionExt {
-    AssertionExt { account_type: "user".into(), tier: "regular".into(), features: vec![], radii: GatewayRadii { nearby_m: 1, message_m: None } }
+    AssertionExt {
+        account_type: "user".into(),
+        tier: "regular".into(),
+        features: vec![],
+        radii: GatewayRadii { nearby_m: 1, message_m: None },
+    }
 }
 
 async fn call(r: &Router, path: &str, headers: &[(&str, String)]) -> (StatusCode, String) {
@@ -121,10 +135,17 @@ async fn a_bad_assertion_is_refused_and_never_replaced_by_the_headers() {
     };
     let signer = |key: &[u8], issuer: Option<&str>| {
         let s = Signer::<Forwarded>::ed25519(key, "gw1").unwrap();
-        match issuer { Some(i) => s.issuer(i), None => s }
+        match issuer {
+            Some(i) => s.issuer(i),
+            None => s,
+        }
     };
     let make = |exp_offset: i64, aud: &str| {
-        let mut a = Assertion::from_claims(Claims::new("65f0000000000000000000a1", "user", Some(1), std::time::Duration::from_secs(30), ext()), aud, std::time::Duration::from_secs(30));
+        let mut a = Assertion::from_claims(
+            Claims::new("65f0000000000000000000a1", "user", Some(1), std::time::Duration::from_secs(30), ext()),
+            aud,
+            std::time::Duration::from_secs(30),
+        );
         a.exp = (now() as i64 + exp_offset) as u64;
         a
     };

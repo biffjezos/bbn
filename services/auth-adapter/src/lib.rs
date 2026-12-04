@@ -14,29 +14,29 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::{
+    Json,
     extract::{FromRef, FromRequestParts},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
-    Json,
 };
 use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Assertion, Claims, Denied, Forwarded, Policy, Signer, TokenStatus, TokenVersionStore, User, Verifier, Service,
+    App, Assertion, Claims, Denied, Forwarded, Policy, Service, Signer, TokenStatus, TokenVersionStore, User, Verifier,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 pub use hmmly_auth_core::TokenStatus as SessionStatus;
+pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
 mod attest;
 mod callee;
 mod config;
-pub mod roles;
-pub mod verified;
 mod limiter;
+pub mod roles;
 mod verification_mode;
+pub mod verified;
 pub use verification_mode::VerificationMode;
 mod opaque;
 pub use config::{AuthConfig, KeyVars, Role, TokenDecoder};
@@ -183,7 +183,8 @@ pub(crate) fn state_expiry(now: u64) -> u64 {
 /// The document stored for a session: `_id` = token id, `state` = `revoked` | `locked`, `expiresAt` = when the state
 /// may be forgotten (see [`state_expiry`]).
 pub(crate) fn state_doc(jti: &str, state: &str, expires_at: u64) -> mongodb::bson::Document {
-    let at = mongodb::bson::DateTime::from_millis(i64::try_from(expires_at).unwrap_or(i64::MAX / 1000).saturating_mul(1000));
+    let at =
+        mongodb::bson::DateTime::from_millis(i64::try_from(expires_at).unwrap_or(i64::MAX / 1000).saturating_mul(1000));
     doc! { "_id": jti, "state": state, "expiresAt": at }
 }
 
@@ -223,10 +224,7 @@ impl SessionStates {
         let result = self
             .db
             .collection::<mongodb::bson::Document>(Self::COLLECTION)
-            .update_one(
-                doc! { "_id": jti, "state": { "$ne": "revoked" } },
-                doc! { "$set": set },
-            )
+            .update_one(doc! { "_id": jti, "state": { "$ne": "revoked" } }, doc! { "$set": set })
             .with_options(UpdateOptions::builder().upsert(true).build())
             .await;
         match result {
@@ -427,7 +425,8 @@ impl AuthContext {
     /// Sign a user token. The lifetime is the admin-configured one.
     pub fn issue_user_token(&self, p: UserTokenParams<'_>) -> Result<String, AuthError> {
         let ext = BbnExt { tier: Some(p.tier.to_string()), account_type: p.account_type.to_string() };
-        let mut claims = Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs.min(MAX_USER_TOKEN_TTL_SECS)), ext);
+        let mut claims =
+            Claims::new(p.sub, p.role, Some(p.tv), Duration::from_secs(p.ttl_secs.min(MAX_USER_TOKEN_TTL_SECS)), ext);
         // A registered account's token has an id, so one token can be revoked (logout) without signing out everywhere.
         claims.jti = Some(hmmly_auth_core::new_jti()?);
         // Issued right after a password proof (login or registration): record when.
@@ -739,7 +738,12 @@ pub struct AssertionExt {
 
 impl AssertionExt {
     pub(crate) fn probe() -> Self {
-        Self { account_type: "guest".into(), tier: "guest".into(), features: Vec::new(), radii: GatewayRadii { nearby_m: 0, message_m: None } }
+        Self {
+            account_type: "guest".into(),
+            tier: "guest".into(),
+            features: Vec::new(),
+            radii: GatewayRadii { nearby_m: 0, message_m: None },
+        }
     }
 }
 
@@ -863,10 +867,7 @@ impl ServiceTokenCache {
     /// nearly stale.
     pub async fn get(&self, service_name: &str) -> Result<String, AuthError> {
         let mut guard = self.inner.lock().await;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
         if let Some((token, expiry)) = guard.get(service_name) {
             if *expiry > now + 5 {
                 return Ok(token.clone());
@@ -879,27 +880,29 @@ impl ServiceTokenCache {
     }
 }
 
-
-pub use attest::{page_keys_from_env, AttestationConsumer, AttestationIssuer, PassClaims, KeyProofExt, PassExt, AUDIENCE_AUTHORITY, AUDIENCE_BROWSER, ISSUER as ATTESTATION_ISSUER};
+pub use attest::{
+    AUDIENCE_AUTHORITY, AUDIENCE_BROWSER, AttestationConsumer, AttestationIssuer, ISSUER as ATTESTATION_ISSUER,
+    KeyProofExt, PassClaims, PassExt, page_keys_from_env,
+};
 pub use callee::{CalleeContext, FromGateway, GatewayService};
 
 #[cfg(test)]
-mod tests_support;
-#[cfg(test)]
-mod tests_callee;
+mod tests;
 #[cfg(test)]
 mod tests_attest;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod tests_keys;
-#[cfg(test)]
-mod tests_opaque;
-#[cfg(test)]
-mod tests_service;
+mod tests_callee;
 #[cfg(test)]
 mod tests_gateway;
 #[cfg(test)]
 mod tests_issuers;
 #[cfg(test)]
+mod tests_keys;
+#[cfg(test)]
 mod tests_limiter;
+#[cfg(test)]
+mod tests_opaque;
+#[cfg(test)]
+mod tests_service;
+#[cfg(test)]
+mod tests_support;

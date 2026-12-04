@@ -15,7 +15,11 @@ use hmmly_auth_core::generate_ed25519;
 use hmmly_auth_opaque::wire;
 
 fn write_file(path: &PathBuf, text: &str, mode: u32) {
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path)
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)
         .unwrap_or_else(|e| panic!("{}: {e} (refusing to overwrite an existing key)", path.display()));
     f.write_all(text.as_bytes()).expect("write key file");
 }
@@ -24,7 +28,10 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let dir = PathBuf::from(args.next().expect("usage: keygen <out-dir> [kid]"));
     let kid = args.next().unwrap_or_else(|| "k1".into());
-    assert!(!kid.is_empty() && kid.len() <= 32 && kid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "bad key id");
+    assert!(
+        !kid.is_empty() && kid.len() <= 32 && kid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+        "bad key id"
+    );
     std::fs::create_dir_all(&dir).expect("create out dir");
     let (private, public) = generate_ed25519().expect("generate key");
     write_file(&dir.join(format!("{kid}.private.b64")), &wire::encode(private), 0o600);

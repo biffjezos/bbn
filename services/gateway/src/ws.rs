@@ -1,28 +1,37 @@
 // ── WebSocket handlers ────────────────────────────────────────────────────────
 
-use std::{sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
-    extract::{ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade}, State},
+    extract::{
+        State,
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
+    },
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use common::geo::haversine_distance;
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::{sync::mpsc, task::AbortHandle};
 
 use crate::{
-    proxy::get_svc_token,
-    rate::{ws_check_send, SendBuckets},
     AppState,
+    proxy::get_svc_token,
+    rate::{SendBuckets, ws_check_send},
 };
 
-const WS_MAX_BYTES:    usize    = 4096;
+const WS_MAX_BYTES: usize = 4096;
 const WS_AUTH_TIMEOUT: Duration = Duration::from_millis(3_000);
-const LOC_MIN_SEND_M:  f64      = 5.0;
+const LOC_MIN_SEND_M: f64 = 5.0;
 /// How often an open socket asks the authority whether its token is still good (logout, lock, revocation).
-const WS_RECHECK:      Duration = Duration::from_secs(10);
+const WS_RECHECK: Duration = Duration::from_secs(10);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -35,10 +44,7 @@ fn ws_text(v: Value) -> Message {
 }
 
 fn origin_ok(headers: &HeaderMap, allowed: &[String]) -> bool {
-    headers.get("origin")
-        .and_then(|v| v.to_str().ok())
-        .map(|o| allowed.iter().any(|a| a == o))
-        .unwrap_or(false)
+    headers.get("origin").and_then(|v| v.to_str().ok()).map(|o| allowed.iter().any(|a| a == o)).unwrap_or(false)
 }
 
 /// A socket checks its token only when it connects, but a session can end while it is open (logout, revocation) or be
@@ -59,11 +65,13 @@ fn spawn_session_watch(
             interval.tick().await;
             let close = match crate::guards::token_check(&state, &token).await {
                 crate::guards::TokenCheck::Valid | crate::guards::TokenCheck::Unavailable => continue,
-                crate::guards::TokenCheck::Locked  => ws_close(4003, "Session locked"),
+                crate::guards::TokenCheck::Locked => ws_close(4003, "Session locked"),
                 crate::guards::TokenCheck::Invalid => ws_close(4001, "Session ended"),
             };
             ended.store(true, Ordering::SeqCst);
-            for h in &stop { h.abort(); }
+            for h in &stop {
+                h.abort();
+            }
             tx.send(close).ok();
             return;
         }
@@ -73,80 +81,107 @@ fn spawn_session_watch(
 // ── WebSocket — Location ──────────────────────────────────────────────────────
 
 pub async fn ws_location(ws: WebSocketUpgrade, State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !origin_ok(&headers, &state.cors_origins) { return StatusCode::FORBIDDEN.into_response(); }
+    if !origin_ok(&headers, &state.cors_origins) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     ws.on_upgrade(move |socket| handle_loc_socket(socket, state))
 }
 
 async fn handle_loc_socket(socket: WebSocket, state: AppState) {
     let (ws_tx, mut ws_rx) = socket.split();
-    let (tx, mut rx)       = mpsc::unbounded_channel::<Message>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
 
     let sender_task = tokio::spawn(async move {
         let mut ws_tx = ws_tx;
         while let Some(msg) = rx.recv().await {
-            if ws_tx.send(msg).await.is_err() { break; }
+            if ws_tx.send(msg).await.is_err() {
+                break;
+            }
         }
     });
 
     // Auth phase
     let raw = match tokio::time::timeout(WS_AUTH_TIMEOUT, ws_rx.next()).await {
         Ok(Some(Ok(Message::Text(s)))) => s,
-        _ => { tx.send(ws_close(4001, "Auth timeout")).ok(); sender_task.abort(); return; }
+        _ => {
+            tx.send(ws_close(4001, "Auth timeout")).ok();
+            sender_task.abort();
+            return;
+        }
     };
     let msg: Value = match serde_json::from_str(&raw) {
-        Ok(v)  => v,
-        Err(_) => { tx.send(ws_close(4001, "Bad auth")).ok(); sender_task.abort(); return; }
+        Ok(v) => v,
+        Err(_) => {
+            tx.send(ws_close(4001, "Bad auth")).ok();
+            sender_task.abort();
+            return;
+        }
     };
     if msg["type"].as_str() != Some("auth") {
-        tx.send(ws_close(4001, "Auth required")).ok(); sender_task.abort(); return;
+        tx.send(ws_close(4001, "Auth required")).ok();
+        sender_task.abort();
+        return;
     }
     let token = match msg["token"].as_str() {
         Some(t) if !t.is_empty() => t.to_string(),
-        _ => { tx.send(ws_close(4001, "Auth required")).ok(); sender_task.abort(); return; }
+        _ => {
+            tx.send(ws_close(4001, "Auth required")).ok();
+            sender_task.abort();
+            return;
+        }
     };
     if state.decoder.decode(&token).is_err() || !crate::guards::token_is_valid(&state, &token).await {
-        tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return;
+        tx.send(ws_close(4001, "Invalid token")).ok();
+        sender_task.abort();
+        return;
     }
 
     println!("[WS:loc] + connected");
 
-    let last_pos:  Arc<Mutex<Option<(f64, f64, String)>>> = Arc::new(Mutex::new(None));
-    let last_sent: Arc<Mutex<Option<(f64, f64)>>>          = Arc::new(Mutex::new(None));
+    let last_pos: Arc<Mutex<Option<(f64, f64, String)>>> = Arc::new(Mutex::new(None));
+    let last_sent: Arc<Mutex<Option<(f64, f64)>>> = Arc::new(Mutex::new(None));
 
-    let lp  = last_pos.clone();
-    let ls  = last_sent.clone();
-    let st  = state.clone();
+    let lp = last_pos.clone();
+    let ls = last_sent.clone();
+    let st = state.clone();
     let tok = token.clone();
     let ttx = tx.clone();
 
     let nearby_task = tokio::spawn(async move {
-        let mut interval         = tokio::time::interval(Duration::from_secs(5));
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
         let mut last_nearby_hash = String::new();
         loop {
             interval.tick().await;
             let pos = lp.lock().unwrap().clone();
             let Some((lat, lon, ref acc)) = pos else { continue };
-            let sent       = ls.lock().unwrap().clone();
-            let needs_push = sent.map(|(slat, slon)| haversine_distance(slat, slon, lat, lon) >= LOC_MIN_SEND_M).unwrap_or(true);
+            let sent = ls.lock().unwrap().clone();
+            let needs_push =
+                sent.map(|(slat, slon)| haversine_distance(slat, slon, lat, lon) >= LOC_MIN_SEND_M).unwrap_or(true);
             if needs_push {
                 if let Some(svc) = get_svc_token(&st).await {
-                    if let Ok(r) = st.http
+                    if let Ok(r) = st
+                        .http
                         .put(format!("{}/location", st.loc_url))
                         .header("X-Service-Token", &svc)
                         .header("Authorization", format!("Bearer {tok}"))
                         .json(&json!({ "lat": lat, "lon": lon, "accuracy": acc }))
-                        .send().await
+                        .send()
+                        .await
                     {
-                        if r.status().is_success() { *ls.lock().unwrap() = Some((lat, lon)); }
+                        if r.status().is_success() {
+                            *ls.lock().unwrap() = Some((lat, lon));
+                        }
                     }
                 }
             }
             if let Some(svc) = get_svc_token(&st).await {
-                if let Ok(r) = st.http
+                if let Ok(r) = st
+                    .http
                     .get(format!("{}/location/nearby?lat={}&lon={}", st.loc_url, lat, lon))
                     .header("X-Service-Token", &svc)
                     .header("Authorization", format!("Bearer {tok}"))
-                    .send().await
+                    .send()
+                    .await
                 {
                     if let Ok(data) = r.json::<Value>().await {
                         if let Some(users) = data["users"].as_array() {
@@ -163,10 +198,13 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
     });
 
     let ended = Arc::new(AtomicBool::new(false));
-    let watch_task = spawn_session_watch(state.clone(), token.clone(), tx.clone(), vec![nearby_task.abort_handle()], ended.clone());
+    let watch_task =
+        spawn_session_watch(state.clone(), token.clone(), tx.clone(), vec![nearby_task.abort_handle()], ended.clone());
 
     while let Some(Ok(msg)) = ws_rx.next().await {
-        if ended.load(Ordering::SeqCst) { break; }
+        if ended.load(Ordering::SeqCst) {
+            break;
+        }
         let raw = match &msg {
             Message::Text(s) if s.len() <= WS_MAX_BYTES => s.clone(),
             Message::Close(_) => break,
@@ -177,22 +215,27 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
             if let (Some(lat), Some(lon)) = (m["lat"].as_f64(), m["lon"].as_f64()) {
                 let acc = m["accuracy"].as_str().unwrap_or("gps").to_string();
                 *last_pos.lock().unwrap() = Some((lat, lon, acc.clone()));
-                let sent  = last_sent.lock().unwrap().clone();
-                let moved = sent.map(|(slat, slon)| haversine_distance(slat, slon, lat, lon) >= LOC_MIN_SEND_M).unwrap_or(true);
+                let sent = last_sent.lock().unwrap().clone();
+                let moved =
+                    sent.map(|(slat, slon)| haversine_distance(slat, slon, lat, lon) >= LOC_MIN_SEND_M).unwrap_or(true);
                 if moved {
-                    let st2  = state.clone();
+                    let st2 = state.clone();
                     let tok2 = token.clone();
-                    let ls2  = last_sent.clone();
+                    let ls2 = last_sent.clone();
                     tokio::spawn(async move {
                         if let Some(svc) = get_svc_token(&st2).await {
-                            if let Ok(r) = st2.http
+                            if let Ok(r) = st2
+                                .http
                                 .put(format!("{}/location", st2.loc_url))
                                 .header("X-Service-Token", &svc)
                                 .header("Authorization", format!("Bearer {tok2}"))
                                 .json(&json!({ "lat": lat, "lon": lon, "accuracy": acc }))
-                                .send().await
+                                .send()
+                                .await
                             {
-                                if r.status().is_success() { *ls2.lock().unwrap() = Some((lat, lon)); }
+                                if r.status().is_success() {
+                                    *ls2.lock().unwrap() = Some((lat, lon));
+                                }
                             }
                         }
                     });
@@ -204,61 +247,91 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
     nearby_task.abort();
     watch_task.abort();
     // a close frame the watcher just queued must still go out
-    if ended.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(200)).await; }
+    if ended.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     sender_task.abort();
     println!("[WS:loc] - disconnected");
     if let Some(svc) = get_svc_token(&state).await {
-        let _ = state.http
+        let _ = state
+            .http
             .delete(format!("{}/location", state.loc_url))
             .header("X-Service-Token", &svc)
             .header("Authorization", format!("Bearer {token}"))
-            .send().await;
+            .send()
+            .await;
     }
 }
 
 // ── WebSocket — Messages ──────────────────────────────────────────────────────
 
 pub async fn ws_messages(ws: WebSocketUpgrade, State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !origin_ok(&headers, &state.cors_origins) { return StatusCode::FORBIDDEN.into_response(); }
+    if !origin_ok(&headers, &state.cors_origins) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     ws.on_upgrade(move |socket| handle_msg_socket(socket, state))
 }
 
 async fn handle_msg_socket(socket: WebSocket, state: AppState) {
     let (ws_tx, mut ws_rx) = socket.split();
-    let (tx, mut rx)       = mpsc::unbounded_channel::<Message>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
 
     let sender_task = tokio::spawn(async move {
         let mut ws_tx = ws_tx;
         while let Some(msg) = rx.recv().await {
-            if ws_tx.send(msg).await.is_err() { break; }
+            if ws_tx.send(msg).await.is_err() {
+                break;
+            }
         }
     });
 
     // Auth phase
     let raw = match tokio::time::timeout(WS_AUTH_TIMEOUT, ws_rx.next()).await {
         Ok(Some(Ok(Message::Text(s)))) => s,
-        _ => { tx.send(ws_close(4001, "Auth timeout")).ok(); sender_task.abort(); return; }
+        _ => {
+            tx.send(ws_close(4001, "Auth timeout")).ok();
+            sender_task.abort();
+            return;
+        }
     };
     let msg: Value = match serde_json::from_str(&raw) {
-        Ok(v)  => v,
-        Err(_) => { tx.send(ws_close(4001, "Bad auth")).ok(); sender_task.abort(); return; }
+        Ok(v) => v,
+        Err(_) => {
+            tx.send(ws_close(4001, "Bad auth")).ok();
+            sender_task.abort();
+            return;
+        }
     };
     if msg["type"].as_str() != Some("auth") {
-        tx.send(ws_close(4001, "Auth required")).ok(); sender_task.abort(); return;
+        tx.send(ws_close(4001, "Auth required")).ok();
+        sender_task.abort();
+        return;
     }
     let token = match msg["token"].as_str() {
         Some(t) if !t.is_empty() => t.to_string(),
-        _ => { tx.send(ws_close(4001, "Auth required")).ok(); sender_task.abort(); return; }
+        _ => {
+            tx.send(ws_close(4001, "Auth required")).ok();
+            sender_task.abort();
+            return;
+        }
     };
     let claims = match state.decoder.decode(&token) {
-        Ok(c)  => c,
-        Err(_) => { tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return; }
+        Ok(c) => c,
+        Err(_) => {
+            tx.send(ws_close(4001, "Invalid token")).ok();
+            sender_task.abort();
+            return;
+        }
     };
     if !bbn_auth::roles::is_individual(&claims.role) {
-        tx.send(ws_close(4003, "Registered account required")).ok(); sender_task.abort(); return;
+        tx.send(ws_close(4003, "Registered account required")).ok();
+        sender_task.abort();
+        return;
     }
     if !crate::guards::token_is_valid(&state, &token).await {
-        tx.send(ws_close(4001, "Invalid token")).ok(); sender_task.abort(); return;
+        tx.send(ws_close(4001, "Invalid token")).ok();
+        sender_task.abort();
+        return;
     }
 
     let user_id = claims.sub.clone();
@@ -267,39 +340,53 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
     let viewing: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     // List timer (3 s)
-    let st  = state.clone();
+    let st = state.clone();
     let tok = token.clone();
     let ttx = tx.clone();
     let list_task = tokio::spawn(async move {
-        let mut interval       = tokio::time::interval(Duration::from_secs(3));
+        let mut interval = tokio::time::interval(Duration::from_secs(3));
         let mut last_list_hash = String::new();
         push_list(&st, &tok, &ttx, &mut last_list_hash).await;
-        loop { interval.tick().await; push_list(&st, &tok, &ttx, &mut last_list_hash).await; }
+        loop {
+            interval.tick().await;
+            push_list(&st, &tok, &ttx, &mut last_list_hash).await;
+        }
     });
 
     // Thread timer (2 s)
-    let st2      = state.clone();
-    let tok2     = token.clone();
-    let ttx2     = tx.clone();
+    let st2 = state.clone();
+    let tok2 = token.clone();
+    let ttx2 = tx.clone();
     let viewing2 = viewing.clone();
     let thread_task = tokio::spawn(async move {
-        let mut interval         = tokio::time::interval(Duration::from_secs(2));
+        let mut interval = tokio::time::interval(Duration::from_secs(2));
         let mut last_thread_hash = String::new();
         let mut last_viewing_uid = None::<String>;
         loop {
             interval.tick().await;
             let cur = viewing2.lock().unwrap().clone();
-            if cur != last_viewing_uid { last_thread_hash = String::new(); last_viewing_uid = cur.clone(); }
+            if cur != last_viewing_uid {
+                last_thread_hash = String::new();
+                last_viewing_uid = cur.clone();
+            }
             let Some(ref uid) = cur else { continue };
             push_thread(&st2, &tok2, uid, &ttx2, &mut last_thread_hash).await;
         }
     });
 
     let ended = Arc::new(AtomicBool::new(false));
-    let watch_task = spawn_session_watch(state.clone(), token.clone(), tx.clone(), vec![list_task.abort_handle(), thread_task.abort_handle()], ended.clone());
+    let watch_task = spawn_session_watch(
+        state.clone(),
+        token.clone(),
+        tx.clone(),
+        vec![list_task.abort_handle(), thread_task.abort_handle()],
+        ended.clone(),
+    );
 
     while let Some(Ok(msg)) = ws_rx.next().await {
-        if ended.load(Ordering::SeqCst) { break; }
+        if ended.load(Ordering::SeqCst) {
+            break;
+        }
         let raw = match &msg {
             Message::Text(s) if s.len() <= WS_MAX_BYTES => s.clone(),
             Message::Close(_) => break,
@@ -312,7 +399,7 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
                 let new_uid = m["userId"].as_str().filter(|s| crate::segments::is_oid(s)).map(String::from);
                 *viewing.lock().unwrap() = new_uid.clone();
                 if let Some(ref uid) = new_uid {
-                    let st3  = state.clone();
+                    let st3 = state.clone();
                     let tok3 = token.clone();
                     let ttx3 = tx.clone();
                     let uid3 = uid.clone();
@@ -329,25 +416,30 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
                         continue;
                     }
                     if !ws_check_send(&state.send_buckets, &user_id) {
-                        tx.send(ws_text(json!({ "type": "send:error", "error": "Rate limit exceeded. Please wait a moment." }))).ok();
+                        tx.send(ws_text(
+                            json!({ "type": "send:error", "error": "Rate limit exceeded. Please wait a moment." }),
+                        ))
+                        .ok();
                         continue;
                     }
-                    let st3  = state.clone();
+                    let st3 = state.clone();
                     let tok3 = token.clone();
                     let ttx3 = tx.clone();
-                    let to3  = to.to_string();
+                    let to3 = to.to_string();
                     let txt3 = text.to_string();
                     let uid3 = user_id.clone();
                     let cur_view = viewing.lock().unwrap().clone();
                     tokio::spawn(async move {
                         println!("[WS:send] {uid3} -> {to3}");
                         if let Some(svc) = get_svc_token(&st3).await {
-                            match st3.http
+                            match st3
+                                .http
                                 .post(format!("{}/messages/{}", st3.msg_url, to3))
                                 .header("X-Service-Token", &svc)
                                 .header("Authorization", format!("Bearer {tok3}"))
                                 .json(&json!({ "text": txt3 }))
-                                .send().await
+                                .send()
+                                .await
                             {
                                 Ok(r) if r.status().is_success() => {
                                     if cur_view.as_deref() == Some(&to3) {
@@ -361,7 +453,10 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
                                 }
                                 Err(e) => {
                                     eprintln!("[WS:send] fetch failed: {e}");
-                                    ttx3.send(ws_text(json!({ "type": "send:error", "error": "Could not reach messaging service." }))).ok();
+                                    ttx3.send(ws_text(
+                                        json!({ "type": "send:error", "error": "Could not reach messaging service." }),
+                                    ))
+                                    .ok();
                                 }
                             }
                         }
@@ -375,35 +470,57 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
     list_task.abort();
     thread_task.abort();
     watch_task.abort();
-    if ended.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(200)).await; }
+    if ended.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     sender_task.abort();
     println!("[WS:msg] - {user_id}");
 }
 
 async fn push_list(state: &AppState, token: &str, tx: &mpsc::UnboundedSender<Message>, last_hash: &mut String) {
     let Some(svc) = get_svc_token(state).await else { return };
-    let Ok(resp)  = state.http
+    let Ok(resp) = state
+        .http
         .get(format!("{}/messages", state.msg_url))
         .header("X-Service-Token", &svc)
         .header("Authorization", format!("Bearer {token}"))
-        .send().await else { return };
+        .send()
+        .await
+    else {
+        return;
+    };
     let Ok(data) = resp.json::<Value>().await else { return };
     let hash = serde_json::to_string(&data["messages"]).unwrap_or_default();
-    if hash == *last_hash { return }
+    if hash == *last_hash {
+        return;
+    }
     *last_hash = hash;
     tx.send(ws_text(json!({ "type": "conversations", "messages": data["messages"] }))).ok();
 }
 
-async fn push_thread(state: &AppState, token: &str, uid: &str, tx: &mpsc::UnboundedSender<Message>, last_hash: &mut String) {
+async fn push_thread(
+    state: &AppState,
+    token: &str,
+    uid: &str,
+    tx: &mpsc::UnboundedSender<Message>,
+    last_hash: &mut String,
+) {
     let Some(svc) = get_svc_token(state).await else { return };
-    let Ok(resp)  = state.http
+    let Ok(resp) = state
+        .http
         .get(format!("{}/messages/{}", state.msg_url, uid))
         .header("X-Service-Token", &svc)
         .header("Authorization", format!("Bearer {token}"))
-        .send().await else { return };
+        .send()
+        .await
+    else {
+        return;
+    };
     let Ok(data) = resp.json::<Value>().await else { return };
     let hash = serde_json::to_string(&data["messages"]).unwrap_or_default();
-    if hash == *last_hash { return }
+    if hash == *last_hash {
+        return;
+    }
     *last_hash = hash;
     tx.send(ws_text(json!({ "type": "thread", "userId": uid, "messages": data["messages"] }))).ok();
 }
@@ -418,14 +535,27 @@ mod open_socket_tests {
         let body = src.split("#[cfg(test)]").next().unwrap();
         // layout-independent: the formatter may break lines anywhere, so compare without whitespace
         let squash = |t: &str| t.split_whitespace().collect::<String>();
-        assert_eq!(squash(body).matches(&squash("spawn_session_watch(state.clone()")).count(), 2, "location and messages socket");
-        assert_eq!(squash(body).matches(&squash("if ended.load(Ordering::SeqCst) { break; }")).count(), 2, "reader loops stop once ended");
+        assert_eq!(
+            squash(body).matches(&squash("spawn_session_watch(state.clone()")).count(),
+            2,
+            "location and messages socket"
+        );
+        assert_eq!(
+            squash(body).matches(&squash("if ended.load(Ordering::SeqCst) { break; }")).count(),
+            2,
+            "reader loops stop once ended"
+        );
         let w = body.find("fn spawn_session_watch(").expect("watcher");
         let watcher = squash(&body[w..w + body[w..].find("\n}\n").unwrap()]);
         assert!(watcher.contains(&squash("crate::guards::token_check(")));
         assert!(watcher.contains(&squash(&["ws_close(4003, \"Session ", "locked\")"].concat())));
         assert!(watcher.contains(&squash(&["ws_close(4001, \"Session ", "ended\")"].concat())));
         assert!(watcher.contains(&squash("h.abort()")), "the polling tasks are stopped");
-        assert!(watcher.contains(&squash(&["TokenCheck::Valid | crate::guards::TokenCheck::", "Unavailable => continue"].concat())), "a transient failure cuts nobody off");
+        assert!(
+            watcher.contains(&squash(
+                &["TokenCheck::Valid | crate::guards::TokenCheck::", "Unavailable => continue"].concat()
+            )),
+            "a transient failure cuts nobody off"
+        );
     }
 }

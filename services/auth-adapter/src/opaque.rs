@@ -88,7 +88,8 @@ impl BbnOpaque {
     }
 
     fn build(setup_b64: &str, pepper: Option<HmacPepper>, db: Database) -> Result<Self, AuthError> {
-        let setup = hmmly_auth_opaque::wire::decode(setup_b64).map_err(|_| AuthError::internal("OPAQUE_SERVER_SETUP is not valid base64"))?;
+        let setup = hmmly_auth_opaque::wire::decode(setup_b64)
+            .map_err(|_| AuthError::internal("OPAQUE_SERVER_SETUP is not valid base64"))?;
         let server = OpaqueServer::new(
             &setup,
             MongoCredentials { db },

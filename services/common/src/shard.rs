@@ -18,10 +18,7 @@ pub struct ShardKey(pub i64, pub i64);
 pub fn shard_for_coords(lat: f64, lon: f64, shard_m: f64) -> ShardKey {
     let cell_lat = shard_m / METRES_PER_DEG_LAT;
     let cell_lon = shard_m / (METRES_PER_DEG_LAT * lat.to_radians().cos().abs().max(1e-9));
-    ShardKey(
-        (lat / cell_lat).floor() as i64,
-        (lon / cell_lon).floor() as i64,
-    )
+    ShardKey((lat / cell_lat).floor() as i64, (lon / cell_lon).floor() as i64)
 }
 
 /// Returns all shard keys whose bounding rectangle intersects the search
@@ -247,19 +244,14 @@ mod tests {
         let lon = 13.4;
         let mut shards = intersecting_shards(lat, lon, 5_000.0, SHARD_M);
         shards.sort_by(|a, b| {
-            min_dist_to_shard(lat, lon, *a, SHARD_M)
-                .partial_cmp(&min_dist_to_shard(lat, lon, *b, SHARD_M))
-                .unwrap()
+            min_dist_to_shard(lat, lon, *a, SHARD_M).partial_cmp(&min_dist_to_shard(lat, lon, *b, SHARD_M)).unwrap()
         });
         // Home shard (min_dist = 0) must be first.
         let home = shard_for_coords(lat, lon, SHARD_M);
         assert_eq!(shards[0], home, "home shard should sort first");
 
         // Verify ascending order.
-        let dists: Vec<f64> = shards
-            .iter()
-            .map(|k| min_dist_to_shard(lat, lon, *k, SHARD_M))
-            .collect();
+        let dists: Vec<f64> = shards.iter().map(|k| min_dist_to_shard(lat, lon, *k, SHARD_M)).collect();
         for w in dists.windows(2) {
             assert!(w[0] <= w[1], "not ascending: {} > {}", w[0], w[1]);
         }

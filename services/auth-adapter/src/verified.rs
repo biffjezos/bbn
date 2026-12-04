@@ -2,8 +2,8 @@
 //! pass). The login rule, the per-request rule and the role assignment rule all use THIS, so they cannot drift.
 
 use mongodb::{
-    bson::{doc, oid::ObjectId, Document},
     Database,
+    bson::{Document, doc, oid::ObjectId},
 };
 
 /// The error code for an account that is not verified (api-user login/use, giving it the api-user role). The camera
@@ -17,11 +17,7 @@ pub fn verified_filter(id: ObjectId) -> Document {
 
 /// Is this account verified? One lookup (`_id` only comes back).
 pub async fn is_verified(db: &Database, id: ObjectId) -> Result<bool, mongodb::error::Error> {
-    Ok(db.collection::<Document>("users")
-        .find_one(verified_filter(id))
-        .projection(doc! { "_id": 1 })
-        .await?
-        .is_some())
+    Ok(db.collection::<Document>("users").find_one(verified_filter(id)).projection(doc! { "_id": 1 }).await?.is_some())
 }
 
 #[cfg(test)]

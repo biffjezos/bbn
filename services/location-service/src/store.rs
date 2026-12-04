@@ -9,7 +9,7 @@ use std::{
 
 use common::{
     geo::haversine_distance,
-    shard::{intersecting_shards, min_dist_to_shard, shard_for_coords, ShardKey},
+    shard::{ShardKey, intersecting_shards, min_dist_to_shard, shard_for_coords},
 };
 use tokio::sync::RwLock;
 
@@ -18,21 +18,21 @@ use tokio::sync::RwLock;
 /// A single live location entry held in the shard grid.
 #[derive(Clone, Debug)]
 pub struct LocationEntry {
-    pub user_id:       String,
-    pub lat:           f64,
-    pub lon:           f64,
+    pub user_id: String,
+    pub lat: f64,
+    pub lon: f64,
     pub is_registered: bool,
-    pub sex:           Option<String>,
-    pub nickname:      Option<String>,
-    pub age:           Option<i32>,
-    pub accuracy:      String,
-    pub updated_at:    Instant,
+    pub sex: Option<String>,
+    pub nickname: Option<String>,
+    pub age: Option<i32>,
+    pub accuracy: String,
+    pub updated_at: Instant,
 }
 
 /// Returned by `nearby` — entry plus the already-computed haversine distance.
 #[derive(Clone, Debug)]
 pub struct NearbyResult {
-    pub entry:      LocationEntry,
+    pub entry: LocationEntry,
     pub distance_m: f64,
 }
 
@@ -60,23 +60,18 @@ pub struct MemoryStore {
     /// Suppression state: user_id → (last write time, lat, lon).
     suppression: RwLock<HashMap<String, (Instant, f64, f64)>>,
 
-    pub shard_m:           f64,
-    pub ttl:               Duration,
-    pub update_interval:   Duration,
+    pub shard_m: f64,
+    pub ttl: Duration,
+    pub update_interval: Duration,
     pub update_distance_m: f64,
 }
 
 impl MemoryStore {
-    pub fn new(
-        shard_m:           f64,
-        ttl:               Duration,
-        update_interval:   Duration,
-        update_distance_m: f64,
-    ) -> Arc<Self> {
+    pub fn new(shard_m: f64, ttl: Duration, update_interval: Duration, update_distance_m: f64) -> Arc<Self> {
         Arc::new(Self {
-            shards:            RwLock::new(HashMap::new()),
-            user_index:        RwLock::new(HashMap::new()),
-            suppression:       RwLock::new(HashMap::new()),
+            shards: RwLock::new(HashMap::new()),
+            user_index: RwLock::new(HashMap::new()),
+            suppression: RwLock::new(HashMap::new()),
             shard_m,
             ttl,
             update_interval,
@@ -98,8 +93,7 @@ impl MemoryStore {
         {
             let sup = self.suppression.read().await;
             if let Some(&(last_t, last_lat, last_lon)) = sup.get(&user_id) {
-                let moved =
-                    haversine_distance(last_lat, last_lon, lat, lon) >= self.update_distance_m;
+                let moved = haversine_distance(last_lat, last_lon, lat, lon) >= self.update_distance_m;
                 if !moved && last_t.elapsed() < self.update_interval {
                     return UpsertResult::Skipped;
                 }
@@ -128,19 +122,14 @@ impl MemoryStore {
                 // Shard doesn't exist yet — need a write lock on the outer map.
                 drop(shards_r);
                 let mut shards_w = self.shards.write().await;
-                let shard = shards_w
-                    .entry(new_key)
-                    .or_insert_with(|| Arc::new(RwLock::new(HashMap::new())));
+                let shard = shards_w.entry(new_key).or_insert_with(|| Arc::new(RwLock::new(HashMap::new())));
                 shard.write().await.insert(user_id.clone(), entry);
             }
         }
 
         // Update index and suppression.
         self.user_index.write().await.insert(user_id.clone(), new_key);
-        self.suppression
-            .write()
-            .await
-            .insert(user_id, (Instant::now(), lat, lon));
+        self.suppression.write().await.insert(user_id, (Instant::now(), lat, lon));
 
         UpsertResult::Written
     }
@@ -312,25 +301,17 @@ impl MemoryStore {
 
         // Reserved-slot model: favourites occupy their slots first, then
         // remaining slots go to nearest non-favourites. Total ≤ limit.
-        let (fav_results, other_results): (Vec<_>, Vec<_>) = results
-            .into_iter()
-            .partition(|(_, e)| always_include.contains(&e.user_id));
+        let (fav_results, other_results): (Vec<_>, Vec<_>) =
+            results.into_iter().partition(|(_, e)| always_include.contains(&e.user_id));
 
         let fav_count = fav_results.len();
-        let other_limit = if limit == 0 {
-            other_results.len()
-        } else {
-            limit.saturating_sub(fav_count)
-        };
+        let other_limit = if limit == 0 { other_results.len() } else { limit.saturating_sub(fav_count) };
 
         let mut final_results: Vec<(f64, LocationEntry)> = fav_results;
         final_results.extend(other_results.into_iter().take(other_limit));
         final_results.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 
-        final_results
-            .into_iter()
-            .map(|(d, e)| NearbyResult { entry: e, distance_m: d })
-            .collect()
+        final_results.into_iter().map(|(d, e)| NearbyResult { entry: e, distance_m: d }).collect()
     }
 
     // ── sweep ─────────────────────────────────────────────────────────────────
@@ -390,9 +371,7 @@ impl MemoryStore {
             } else {
                 drop(shards_r);
                 let mut shards_w = self.shards.write().await;
-                let shard = shards_w
-                    .entry(key)
-                    .or_insert_with(|| Arc::new(RwLock::new(HashMap::new())));
+                let shard = shards_w.entry(key).or_insert_with(|| Arc::new(RwLock::new(HashMap::new())));
                 shard.write().await.insert(user_id.clone(), entry);
             }
         }
@@ -421,15 +400,15 @@ mod tests {
 
     fn entry(id: &str, lat: f64, lon: f64) -> LocationEntry {
         LocationEntry {
-            user_id:       id.to_string(),
+            user_id: id.to_string(),
             lat,
             lon,
             is_registered: true,
-            sex:           None,
-            nickname:      Some(id.to_string()),
-            age:           None,
-            accuracy:      "gps".to_string(),
-            updated_at:    Instant::now(),
+            sex: None,
+            nickname: Some(id.to_string()),
+            age: None,
+            accuracy: "gps".to_string(),
+            updated_at: Instant::now(),
         }
     }
 
@@ -637,7 +616,9 @@ mod tests {
             s.upsert(entry(&format!("f{i}"), LAT + 0.000_5 + (i as f64) * 0.000_004, LON)).await;
         }
         let mut fav_ids = HashSet::new();
-        for i in 0..3u32 { fav_ids.insert(format!("f{i}")); }
+        for i in 0..3u32 {
+            fav_ids.insert(format!("f{i}"));
+        }
 
         let results = s.nearby(LAT, LON, 5_000.0, 5, &no_ids(), &fav_ids).await;
         assert_eq!(results.len(), 5, "total must not exceed limit");
@@ -769,11 +750,7 @@ mod tests {
         s.upsert(entry("online1", LAT, LON)).await;
         s.upsert(entry("online2", LAT + 0.001, LON)).await;
 
-        let ids = vec![
-            "online1".to_string(),
-            "online2".to_string(),
-            "offline".to_string(),
-        ];
+        let ids = vec!["online1".to_string(), "online2".to_string(), "offline".to_string()];
         let online = s.online_ids(&ids).await;
         assert!(online.contains("online1"));
         assert!(online.contains("online2"));

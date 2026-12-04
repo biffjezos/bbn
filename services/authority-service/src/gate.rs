@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mongodb::{bson::doc, Database};
+use mongodb::{Database, bson::doc};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -171,12 +171,18 @@ impl Gate {
     async fn refresh(&self, db: &Database) -> Result<Snapshot, String> {
         let users = db.collection::<mongodb::bson::Document>("users");
         let meta = db.collection::<mongodb::bson::Document>("meta_state");
-        let admin_exists = users.find_one(doc! { "role": bbn_auth::roles::ADMIN }).await.map_err(|e| format!("admin lookup: {e}"))?.is_some();
+        let admin_exists = users
+            .find_one(doc! { "role": bbn_auth::roles::ADMIN })
+            .await
+            .map_err(|e| format!("admin lookup: {e}"))?
+            .is_some();
         if !admin_exists {
             revoke_all_sessions_once(db).await?;
         } else {
             // An admin exists again: the marker stays (old tokens stay void), only the flag is cleared.
-            let _ = meta.update_one(doc! { "_id": "sessions", "noAdmin": true }, doc! { "$set": { "noAdmin": false } }).await;
+            let _ = meta
+                .update_one(doc! { "_id": "sessions", "noAdmin": true }, doc! { "$set": { "noAdmin": false } })
+                .await;
         }
         let not_before = meta
             .find_one(doc! { "_id": "sessions" })
@@ -195,7 +201,10 @@ async fn revoke_all_sessions_once(db: &Database) -> Result<(), String> {
     let meta = db.collection::<mongodb::bson::Document>("meta_state");
     let now = mongodb::bson::DateTime::now().timestamp_millis() / 1000;
     let marked = meta
-        .find_one_and_update(doc! { "_id": "sessions", "noAdmin": { "$ne": true } }, doc! { "$set": { "noAdmin": true, "notBefore": now } })
+        .find_one_and_update(
+            doc! { "_id": "sessions", "noAdmin": { "$ne": true } },
+            doc! { "$set": { "noAdmin": true, "notBefore": now } },
+        )
         .upsert(true)
         .await;
     match marked {
@@ -266,7 +275,13 @@ mod tests {
         let code = SetupCode::parse(Some("  correct-horse-battery-staple ")).unwrap().unwrap();
         assert!(code.matches("correct-horse-battery-staple"));
         assert!(code.matches(" correct-horse-battery-staple "), "surrounding spaces are ignored");
-        for wrong in ["", "correct-horse-battery-stapl", "correct-horse-battery-staplf", "correct-horse-battery-staple!", "CORRECT-HORSE-BATTERY-STAPLE"] {
+        for wrong in [
+            "",
+            "correct-horse-battery-stapl",
+            "correct-horse-battery-staplf",
+            "correct-horse-battery-staple!",
+            "CORRECT-HORSE-BATTERY-STAPLE",
+        ] {
             assert!(!code.matches(wrong), "{wrong}");
         }
     }

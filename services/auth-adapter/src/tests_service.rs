@@ -1,11 +1,11 @@
 //! Service-to-service tokens: per-service Ed25519 keys (key id = service name) and the start-up checks.
 
 use axum::{
+    Router,
     body::Body,
     extract::FromRef,
     http::{Request, StatusCode},
     routing::get,
-    Router,
 };
 use hmmly_auth_core::{Service, ServiceClaims, Signer};
 use hmmly_auth_opaque::wire;
@@ -47,7 +47,10 @@ async fn call(r: &Router, path: &str, token: &str) -> StatusCode {
 }
 
 fn token(private: &[u8], kid: &str, sub: &str) -> String {
-    Signer::<Service>::ed25519(private, kid).unwrap().issue(&ServiceClaims::new(sub, std::time::Duration::from_secs(60))).unwrap()
+    Signer::<Service>::ed25519(private, kid)
+        .unwrap()
+        .issue(&ServiceClaims::new(sub, std::time::Duration::from_secs(60)))
+        .unwrap()
 }
 
 #[tokio::test]
@@ -69,7 +72,12 @@ async fn a_service_cannot_pose_as_another_one() {
     // the key of `location` under the key id `gateway`: the signature does not match that key
     assert_eq!(call(&r, "/svc", &token(&keys.location.private, "gateway", "gateway")).await, StatusCode::UNAUTHORIZED);
     // its own key id but a different name in the token: the library's signer refuses to make it at all
-    assert!(Signer::<Service>::ed25519(&keys.location.private, "location").unwrap().issue(&ServiceClaims::new("gateway", std::time::Duration::from_secs(60))).is_err());
+    assert!(
+        Signer::<Service>::ed25519(&keys.location.private, "location")
+            .unwrap()
+            .issue(&ServiceClaims::new("gateway", std::time::Duration::from_secs(60)))
+            .is_err()
+    );
     // a stranger's key, and a name nobody configured
     let stranger = pair();
     assert_eq!(call(&r, "/svc", &token(&stranger.private, "location", "location")).await, StatusCode::UNAUTHORIZED);
@@ -84,7 +92,10 @@ async fn an_hs256_service_token_is_refused() {
     let keys = Keys::new();
     let r = router(&keys).await;
     for secret in ["shared-secret", ""] {
-        let t = hs256_sign(secret, &serde_json::json!({ "sub": "gateway", "role": "service", "exp": now() + 60, "iat": now() }));
+        let t = hs256_sign(
+            secret,
+            &serde_json::json!({ "sub": "gateway", "role": "service", "exp": now() + 60, "iat": now() }),
+        );
         assert_eq!(call(&r, "/svc", &t).await, StatusCode::UNAUTHORIZED, "secret '{secret}'");
     }
 }
@@ -102,8 +113,15 @@ async fn service_key_configuration_is_checked_at_start() {
     assert!(build(Role::USERS, &|v| v.service_public = Some(String::new())).err().unwrap().contains("empty"));
     assert!(build(Role::LOCATION, &|v| v.service_signing = None).err().unwrap().contains("SERVICE_TOKEN_SIGNING_KEY"));
     // a service that calls nobody must not hold a signing key
-    assert!(build(Role::USERS, &|v| v.service_signing = Some(wire::encode(&keys.location.private))).err().unwrap().contains("must not be set"));
-    assert!(build(Role::LOCATION, &|v| v.service_signing = Some("%%%".into())).err().unwrap().contains("not valid base64"));
+    assert!(
+        build(Role::USERS, &|v| v.service_signing = Some(wire::encode(&keys.location.private)))
+            .err()
+            .unwrap()
+            .contains("must not be set")
+    );
+    assert!(
+        build(Role::LOCATION, &|v| v.service_signing = Some("%%%".into())).err().unwrap().contains("not valid base64")
+    );
     assert!(build(Role::USERS, &|v| v.service_public = Some("gateway:%%%".into())).err().unwrap().contains("base64"));
     // junk as a signing key stops the service at start
     let junk = build(Role::LOCATION, &|v| v.service_signing = Some(wire::encode(b"not a pkcs8 key"))).unwrap();

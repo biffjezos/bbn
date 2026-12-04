@@ -16,27 +16,27 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    proxy::{auth_hdr, bad_gw, get_svc_token},
     AppState,
+    proxy::{auth_hdr, bad_gw, get_svc_token},
 };
 
 // ── Identity returned by /authority/verify ────────────────────────────────────
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Radii {
-    pub nearby_m:  u32,
+    pub nearby_m: u32,
     pub message_m: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct VerifyResponse {
-    pub sub:          String,
-    pub role:         String,
+    pub sub: String,
+    pub role: String,
     pub account_type: String,
-    pub tier:         String,
-    pub tv:           u32,
-    pub features:     Vec<String>,
-    pub radii:        Radii,
+    pub tier: String,
+    pub tv: u32,
+    pub features: Vec<String>,
+    pub radii: Radii,
 }
 
 // ── authority_guard ───────────────────────────────────────────────────────────
@@ -57,7 +57,7 @@ pub fn token_check_of(status: StatusCode) -> TokenCheck {
     match status.as_u16() {
         403 => TokenCheck::Locked,
         401 => TokenCheck::Invalid,
-        _   => TokenCheck::Unavailable,
+        _ => TokenCheck::Unavailable,
     }
 }
 
@@ -69,7 +69,7 @@ pub async fn token_check(state: &AppState, token: &str) -> TokenCheck {
     let Ok(v) = format!("Bearer {token}").parse() else { return TokenCheck::Invalid };
     h.insert(axum::http::header::AUTHORIZATION, v);
     match authority_guard(state, &h, None).await {
-        Ok(_)  => TokenCheck::Valid,
+        Ok(_) => TokenCheck::Valid,
         Err(r) => token_check_of(r.status()),
     }
 }
@@ -81,11 +81,11 @@ pub async fn token_is_valid(state: &AppState, token: &str) -> bool {
 /// Call authority-service to verify the Bearer token and optionally enforce a
 /// feature requirement. Returns the full verified identity on success.
 pub async fn authority_guard(
-    state:   &AppState,
+    state: &AppState,
     headers: &HeaderMap,
     feature: Option<&str>,
 ) -> Result<VerifyResponse, axum::response::Response> {
-    let auth  = auth_hdr(headers);
+    let auth = auth_hdr(headers);
     let token = auth.strip_prefix("Bearer ").unwrap_or(&auth).trim();
     if token.is_empty() {
         return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "No token provided." }))).into_response());
@@ -93,13 +93,16 @@ pub async fn authority_guard(
 
     let svc = match get_svc_token(state).await {
         Some(t) => t,
-        None    => return Err(bad_gw()),
+        None => return Err(bad_gw()),
     };
 
     let mut body = json!({ "token": token });
-    if let Some(f) = feature { body["feature"] = json!(f); }
+    if let Some(f) = feature {
+        body["feature"] = json!(f);
+    }
 
-    match state.http
+    match state
+        .http
         .post(format!("{}/authority/verify", state.authority_url))
         .header("X-Service-Token", &svc)
         .json(&body)
@@ -107,15 +110,16 @@ pub async fn authority_guard(
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => {
-            r.json::<VerifyResponse>().await.map_err(|_| bad_gw())
-        }
+        Ok(r) if r.status().is_success() => r.json::<VerifyResponse>().await.map_err(|_| bad_gw()),
         Ok(r) => {
             let status = StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::FORBIDDEN);
-            let data   = r.json::<serde_json::Value>().await.unwrap_or(json!({}));
+            let data = r.json::<serde_json::Value>().await.unwrap_or(json!({}));
             Err((status, Json(data)).into_response())
         }
-        Err(e) => { eprintln!("[gateway] authority_guard: {e}"); Err(bad_gw()) }
+        Err(e) => {
+            eprintln!("[gateway] authority_guard: {e}");
+            Err(bad_gw())
+        }
     }
 }
 
@@ -147,7 +151,13 @@ mod token_check_tests {
     fn what_the_authority_status_means_for_an_open_socket() {
         assert_eq!(token_check_of(StatusCode::FORBIDDEN), TokenCheck::Locked);
         assert_eq!(token_check_of(StatusCode::UNAUTHORIZED), TokenCheck::Invalid);
-        for s in [StatusCode::BAD_GATEWAY, StatusCode::SERVICE_UNAVAILABLE, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::TOO_MANY_REQUESTS, StatusCode::NOT_FOUND] {
+        for s in [
+            StatusCode::BAD_GATEWAY,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::NOT_FOUND,
+        ] {
             assert_eq!(token_check_of(s), TokenCheck::Unavailable, "{s}");
         }
     }

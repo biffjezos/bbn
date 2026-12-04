@@ -31,14 +31,14 @@ use std::{
 };
 
 use axum::{
+    Router,
     extract::{FromRef, State},
     http::StatusCode,
     response::{IntoResponse, Json},
     routing::get,
-    Router,
 };
 use bbn_auth::{AuthContext, BbnOpaque};
-use mongodb::{bson::doc, options::IndexOptions, Client, Database, IndexModel};
+use mongodb::{Client, Database, IndexModel, bson::doc, options::IndexOptions};
 use serde_json::json;
 use tokio::sync::RwLock as TokioRwLock;
 
@@ -47,12 +47,12 @@ use tiers::{FeaturesCache, TiersCache};
 // ── Config ────────────────────────────────────────────────────────────────────
 
 struct Config {
-    port:                    u16,
-    mongo_uri:               String,
-    db_name:                 String,
-    email_pepper:            String,
-    opaque_setup_b64:        String,
-    setup_code:              Option<gate::SetupCode>,
+    port: u16,
+    mongo_uri: String,
+    db_name: String,
+    email_pepper: String,
+    opaque_setup_b64: String,
+    setup_code: Option<gate::SetupCode>,
 }
 
 impl Config {
@@ -74,12 +74,12 @@ impl Config {
             }
         };
         Ok(Self {
-            port:                    env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
-            mongo_uri:               env::var("MONGO_URI").unwrap(),
-            db_name:                 env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
-            email_pepper:            env::var("EMAIL_PEPPER").unwrap(),
+            port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
+            mongo_uri: env::var("MONGO_URI").unwrap(),
+            db_name: env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
+            email_pepper: env::var("EMAIL_PEPPER").unwrap(),
             opaque_setup_b64,
-            setup_code:              gate::SetupCode::parse(env::var("ADMIN_SETUP_CODE").ok().as_deref())?,
+            setup_code: gate::SetupCode::parse(env::var("ADMIN_SETUP_CODE").ok().as_deref())?,
         })
     }
 }
@@ -88,32 +88,38 @@ impl Config {
 
 #[derive(Clone)]
 pub struct AppState {
-    pub db:                Database,
-    pub auth:              AuthContext,
-    pub opaque:            Arc<BbnOpaque>,
+    pub db: Database,
+    pub auth: AuthContext,
+    pub opaque: Arc<BbnOpaque>,
     /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
     pub user_jwt_ttl_secs: Arc<RwLock<u64>>,
-    pub tiers_cache:       Arc<TokioRwLock<Option<TiersCache>>>,
-    pub features_cache:    Arc<TokioRwLock<Option<FeaturesCache>>>,
+    pub tiers_cache: Arc<TokioRwLock<Option<TiersCache>>>,
+    pub features_cache: Arc<TokioRwLock<Option<FeaturesCache>>>,
     /// Who may use the app (admin exists? setup code set?), see gate.rs.
-    pub gate:              Arc<gate::Gate>,
+    pub gate: Arc<gate::Gate>,
     /// Accepts the live human check's pass once (see verification.rs); `None` without ATTESTATION_PUBLIC_KEYS.
-    pub attestations:      Option<Arc<bbn_auth::AttestationConsumer>>,
+    pub attestations: Option<Arc<bbn_auth::AttestationConsumer>>,
 }
 
 impl FromRef<AppState> for AuthContext {
-    fn from_ref(s: &AppState) -> Self { s.auth.clone() }
+    fn from_ref(s: &AppState) -> Self {
+        s.auth.clone()
+    }
 }
 impl FromRef<AppState> for Database {
-    fn from_ref(s: &AppState) -> Self { s.db.clone() }
+    fn from_ref(s: &AppState) -> Self {
+        s.db.clone()
+    }
 }
 
 // ── Health ────────────────────────────────────────────────────────────────────
 
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
     match state.db.run_command(doc! { "ping": 1 }).await {
-        Ok(_)  => Json(json!({ "ok": true })).into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "error": "DB unreachable" }))).into_response(),
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "error": "DB unreachable" }))).into_response()
+        }
     }
 }
 
@@ -125,18 +131,19 @@ async fn not_found() -> impl IntoResponse {
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
 
-    let cfg = Config::from_env().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1); });
+    let cfg = Config::from_env().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
 
-    let db = Client::with_uri_str(&cfg.mongo_uri).await
-        .expect("Failed to connect to MongoDB")
-        .database(&cfg.db_name);
+    let db = Client::with_uri_str(&cfg.mongo_uri).await.expect("Failed to connect to MongoDB").database(&cfg.db_name);
 
-    let opaque = BbnOpaque::with_pepper(&cfg.opaque_setup_b64, &cfg.email_pepper, db.clone())
-        .unwrap_or_else(|e| { eprintln!("FATAL: OPAQUE_SERVER_SETUP / EMAIL_PEPPER rejected: {e}"); std::process::exit(1); });
+    let opaque = BbnOpaque::with_pepper(&cfg.opaque_setup_b64, &cfg.email_pepper, db.clone()).unwrap_or_else(|e| {
+        eprintln!("FATAL: OPAQUE_SERVER_SETUP / EMAIL_PEPPER rejected: {e}");
+        std::process::exit(1);
+    });
     println!("[authority] DB connected.");
 
     // TTL index on login sessions
@@ -175,14 +182,22 @@ async fn main() {
     tiers::seed_tiers(&db).await;
 
     // Load initial JWT TTL
-    let initial_ttl = db.collection::<mongodb::bson::Document>("meta_settings")
-        .find_one(doc! { "key": "jwt_user_ttl_secs" }).await.ok().flatten()
-        .and_then(|d| d.get_i64("value").ok()).unwrap_or(86_400) as u64;
+    let initial_ttl = db
+        .collection::<mongodb::bson::Document>("meta_settings")
+        .find_one(doc! { "key": "jwt_user_ttl_secs" })
+        .await
+        .ok()
+        .flatten()
+        .and_then(|d| d.get_i64("value").ok())
+        .unwrap_or(86_400) as u64;
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
 
     // The live human check's pass is accepted once; without ATTESTATION_PUBLIC_KEYS the feature is off, the authority starts.
     let attestations = bbn_auth::AttestationConsumer::from_env(bbn_auth::Role::AUTHORITY, db.clone())
-        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); })
+        .unwrap_or_else(|e| {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        })
         .map(Arc::new);
     if let Some(a) = &attestations {
         if let Err(e) = a.ensure_index().await {
@@ -192,14 +207,16 @@ async fn main() {
     }
 
     let state = AppState {
-        auth:              AuthContext::configure(bbn_auth::Role::AUTHORITY, db.clone())
-            .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
+        auth: AuthContext::configure(bbn_auth::Role::AUTHORITY, db.clone()).unwrap_or_else(|e| {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        }),
         db,
-        opaque:            Arc::new(opaque),
+        opaque: Arc::new(opaque),
         user_jwt_ttl_secs,
-        tiers_cache:       Arc::new(TokioRwLock::new(None)),
-        features_cache:    Arc::new(TokioRwLock::new(None)),
-        gate:              Arc::new(gate::Gate::new(cfg.setup_code)),
+        tiers_cache: Arc::new(TokioRwLock::new(None)),
+        features_cache: Arc::new(TokioRwLock::new(None)),
+        gate: Arc::new(gate::Gate::new(cfg.setup_code)),
         attestations,
     };
 
@@ -217,9 +234,14 @@ async fn main() {
             interval.tick().await;
             loop {
                 interval.tick().await;
-                let v = s.db.collection::<mongodb::bson::Document>("meta_settings")
-                    .find_one(doc! { "key": "jwt_user_ttl_secs" }).await.ok().flatten()
-                    .and_then(|d| d.get_i64("value").ok()).unwrap_or(86_400) as u64;
+                let v =
+                    s.db.collection::<mongodb::bson::Document>("meta_settings")
+                        .find_one(doc! { "key": "jwt_user_ttl_secs" })
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|d| d.get_i64("value").ok())
+                        .unwrap_or(86_400) as u64;
                 *s.user_jwt_ttl_secs.write().unwrap() = v;
             }
         });

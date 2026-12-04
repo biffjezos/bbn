@@ -94,7 +94,10 @@ mod tests {
     #[test]
     fn unknown_roles_are_nothing() {
         for r in ["", "API-USER", "api_user", "Admin", "root", "superuser", "user "] {
-            assert!(!is_registered(r) && !is_assignable(r) && !is_admin(r) && !is_individual(r) && !may_use_script_api(r), "{r:?}");
+            assert!(
+                !is_registered(r) && !is_assignable(r) && !is_admin(r) && !is_individual(r) && !may_use_script_api(r),
+                "{r:?}"
+            );
         }
     }
 

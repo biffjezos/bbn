@@ -37,11 +37,11 @@ mod session;
 use std::{collections::HashMap, env, path::Path as FsPath, sync::Arc, time::Duration};
 
 use axum::{
+    Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Json, Response},
     routing::{any, get, post},
-    Router,
 };
 use guards::AuthContext;
 use serde::{Deserialize, Serialize};
@@ -54,23 +54,19 @@ use tower_http::services::{ServeDir, ServeFile};
 /// All optional so graceful degradation is automatic.
 #[derive(Debug, Serialize, Deserialize, Default)]
 struct MeData {
-    nickname:     Option<String>,
-    age:          Option<u32>,
-    sex:          Option<String>,
-    bio:          Option<String>,
-    tier:         Option<String>,
+    nickname: Option<String>,
+    age: Option<u32>,
+    sex: Option<String>,
+    bio: Option<String>,
+    tier: Option<String>,
     account_type: Option<String>,
-    email:        Option<String>,
+    email: Option<String>,
 }
 
 /// Call GET {gateway_url}/api/users/me on behalf of the logged-in user.
 /// Returns None on any error (network, timeout, 4xx/5xx, parse failure).
 /// Timeout is 3 s — page still renders if the gateway is slow or down.
-async fn fetch_me(
-    client: &reqwest::Client,
-    gateway_url: &str,
-    token: &str,
-) -> Option<MeData> {
+async fn fetch_me(client: &reqwest::Client, gateway_url: &str, token: &str) -> Option<MeData> {
     let res = client
         .get(format!("{gateway_url}/api/users/me"))
         .header("Authorization", format!("Bearer {token}"))
@@ -85,14 +81,14 @@ async fn fetch_me(
 }
 
 pub struct AppState {
-    pub gateway_url:   String,
-    pub http_client:   reqwest::Client,
+    pub gateway_url: String,
+    pub http_client: reqwest::Client,
     /// One template engine per language: each has its own `t()` function.
-    pub tera:          HashMap<String, Tera>,
-    pub i18n:          i18n::I18n,
+    pub tera: HashMap<String, Tera>,
+    pub i18n: i18n::I18n,
     pub asset_version: String,
     /// Verifies the `bbn_tok` cookie. Holds no signing key.
-    pub decoder:       bbn_auth::TokenDecoder,
+    pub decoder: bbn_auth::TokenDecoder,
     pub map: MapConfig,
     /// The one password rule (see PASSWORD_MIN_LENGTH).
     pub password_min_length: usize,
@@ -106,10 +102,10 @@ pub struct AppState {
 /// Map tile settings exposed to the browser via <meta> tags in base.html.
 #[derive(Clone)]
 pub struct MapConfig {
-    pub tile_url:     String,
-    pub attribution:  String,
-    pub max_zoom:     u8,
-    pub dark_filter:  bool,
+    pub tile_url: String,
+    pub attribution: String,
+    pub max_zoom: u8,
+    pub dark_filter: bool,
 }
 
 const DEFAULT_TILE_URL: &str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -143,21 +139,21 @@ fn render(state: &AppState, headers: &HeaderMap, template: &str, mut ctx: Contex
         let title = state.i18n.messages(&lang).and_then(|m| m.get(&key).cloned()).unwrap_or(key);
         ctx.insert("page_title", &title);
     }
-    ctx.insert("lang",           &lang);
-    ctx.insert("languages",      state.i18n.available());
-    ctx.insert("asset_version",  &state.asset_version);
-    ctx.insert("password_min",   &state.password_min_length);
+    ctx.insert("lang", &lang);
+    ctx.insert("languages", state.i18n.available());
+    ctx.insert("asset_version", &state.asset_version);
+    ctx.insert("password_min", &state.password_min_length);
     ctx.insert("key_fingerprint", &state.key_fingerprint);
     ctx.insert("verification_keys", &state.verification_keys);
-    ctx.insert("map_tile_url",   &state.map.tile_url);
-    ctx.insert("map_tile_attr",  &state.map.attribution);
-    ctx.insert("map_max_zoom",   &state.map.max_zoom);
+    ctx.insert("map_tile_url", &state.map.tile_url);
+    ctx.insert("map_tile_attr", &state.map.attribution);
+    ctx.insert("map_max_zoom", &state.map.max_zoom);
     ctx.insert("map_dark_filter", &state.map.dark_filter);
-    ctx.insert("is_logged_in",   &auth.is_logged_in);
-    ctx.insert("nickname",       &auth.nickname);
-    ctx.insert("tier",           &auth.tier);
-    ctx.insert("role",           &auth.role);
-    ctx.insert("sex",            &auth.sex);
+    ctx.insert("is_logged_in", &auth.is_logged_in);
+    ctx.insert("nickname", &auth.nickname);
+    ctx.insert("tier", &auth.tier);
+    ctx.insert("role", &auth.role);
+    ctx.insert("sex", &auth.sex);
     let tera = state.tera.get(&lang).or_else(|| state.tera.get(i18n::DEFAULT_LANG)).expect("default language engine");
     match tera.render(template, &ctx) {
         Ok(html) => Html(html).into_response(),
@@ -172,10 +168,7 @@ fn render(state: &AppState, headers: &HeaderMap, template: &str, mut ctx: Contex
 async fn i18n_json(State(state): State<Arc<AppState>>, Path(file): Path<String>) -> Response {
     let Some(code) = file.strip_suffix(".json") else { return StatusCode::NOT_FOUND.into_response() };
     match state.i18n.messages(code) {
-        Some(m) => (
-            [(axum::http::header::CACHE_CONTROL, "no-cache")],
-            Json(&*m),
-        ).into_response(),
+        Some(m) => ([(axum::http::header::CACHE_CONTROL, "no-cache")], Json(&*m)).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -188,30 +181,21 @@ async fn health() -> impl IntoResponse {
 
 // Public pages — guard optional (serves everyone, injects auth context if present)
 
-async fn page_index(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     let auth = guards::check_auth(&headers, &state.decoder);
     let mut ctx = Context::new();
     ctx.insert("page_title", "");
     render(&state, &headers, "pages/index.html", ctx, auth)
 }
 
-async fn page_donate(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_donate(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     let auth = guards::check_auth(&headers, &state.decoder);
     let mut ctx = Context::new();
     ctx.insert("page_title_key", "donate.page.title");
     render(&state, &headers, "pages/donate.html", ctx, auth)
 }
 
-async fn page_profile_view(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_profile_view(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     let auth = guards::check_auth(&headers, &state.decoder);
     let mut ctx = Context::new();
     ctx.insert("page_title_key", "profile_view.page.title");
@@ -220,10 +204,7 @@ async fn page_profile_view(
 
 // Protected pages — require valid user JWT
 
-async fn page_messages(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_messages(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
@@ -234,10 +215,7 @@ async fn page_messages(
     }
 }
 
-async fn page_messages_thread(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_messages_thread(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
@@ -248,15 +226,12 @@ async fn page_messages_thread(
     }
 }
 
-async fn page_profile(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_profile(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let me = match &auth.raw_token {
                 Some(t) => fetch_me(&state.http_client, &state.gateway_url, t).await,
-                None    => None,
+                None => None,
             };
             let mut ctx = Context::new();
             ctx.insert("page_title_key", "profile.page.title");
@@ -267,10 +242,7 @@ async fn page_profile(
     }
 }
 
-async fn page_favourites(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_favourites(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
@@ -281,15 +253,12 @@ async fn page_favourites(
     }
 }
 
-async fn page_settings(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_settings(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     match guards::require_user(&headers, &state.decoder) {
         Ok(auth) => {
             let me = match &auth.raw_token {
                 Some(t) => fetch_me(&state.http_client, &state.gateway_url, t).await,
-                None    => None,
+                None => None,
             };
             let mut ctx = Context::new();
             ctx.insert("page_title_key", "settings.page.title");
@@ -302,10 +271,7 @@ async fn page_settings(
 
 // Admin-only page
 
-async fn page_admin(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
+async fn page_admin(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     match guards::require_admin(&headers, &state.decoder) {
         Ok(auth) => {
             let mut ctx = Context::new();
@@ -319,8 +285,8 @@ async fn page_admin(
 // ── Password policy ───────────────────────────────────────────
 
 const PASSWORD_MIN_DEFAULT: usize = 8;
-const PASSWORD_MIN_FLOOR:   usize = 8;
-const PASSWORD_MIN_CEIL:    usize = 128;
+const PASSWORD_MIN_FLOOR: usize = 8;
+const PASSWORD_MIN_CEIL: usize = 128;
 
 /// `KEY_FINGERPRINT`: `on` (default, also when unset or empty) or `off`. Anything else stops the server at start,
 /// so a typo cannot silently switch the option off. It only controls the optional fingerprint panel; pinning a
@@ -339,7 +305,9 @@ fn parse_password_min_length(raw: Option<&str>) -> Result<usize, String> {
     let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else { return Ok(PASSWORD_MIN_DEFAULT) };
     match raw.parse::<usize>() {
         Ok(n) if (PASSWORD_MIN_FLOOR..=PASSWORD_MIN_CEIL).contains(&n) => Ok(n),
-        _ => Err(format!("PASSWORD_MIN_LENGTH must be a whole number from {PASSWORD_MIN_FLOOR} to {PASSWORD_MIN_CEIL}, got '{raw}'")),
+        _ => Err(format!(
+            "PASSWORD_MIN_LENGTH must be a whole number from {PASSWORD_MIN_FLOOR} to {PASSWORD_MIN_CEIL}, got '{raw}'"
+        )),
     }
 }
 
@@ -368,18 +336,18 @@ async fn main() {
 
     // ── Config ───────────────────────────────────────────
     let gateway_url = env::var("GATEWAY_URL").expect("GATEWAY_URL is required");
-    let gateway_host =
-        env::var("GATEWAY_ALLOWED_HOST").expect("GATEWAY_ALLOWED_HOST is required");
-    let decoder = bbn_auth::TokenDecoder::from_env(bbn_auth::Role::SERVER)
-        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
-    let port: u16 = env::var("PORT")
-        .unwrap_or_else(|_| "8080".into())
-        .parse()
-        .expect("PORT must be a number");
-    let static_dir    = env::var("STATIC_DIR").unwrap_or_else(|_| "./static".into());
+    let gateway_host = env::var("GATEWAY_ALLOWED_HOST").expect("GATEWAY_ALLOWED_HOST is required");
+    let decoder = bbn_auth::TokenDecoder::from_env(bbn_auth::Role::SERVER).unwrap_or_else(|e| {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    });
+    let port: u16 = env::var("PORT").unwrap_or_else(|_| "8080".into()).parse().expect("PORT must be a number");
+    let static_dir = env::var("STATIC_DIR").unwrap_or_else(|_| "./static".into());
     let templates_dir = env::var("TEMPLATES_DIR").unwrap_or_else(|_| "./templates".into());
-    let csp_mode = security::CspMode::parse(env::var("CSP_MODE").ok().as_deref())
-        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    let csp_mode = security::CspMode::parse(env::var("CSP_MODE").ok().as_deref()).unwrap_or_else(|e| {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    });
     let map = MapConfig::from_env();
     let security_cfg = security::SecurityConfig {
         mode: csp_mode,
@@ -387,11 +355,19 @@ async fn main() {
         report_key: security::new_report_key(),
     };
     let password_min_length = parse_password_min_length(env::var("PASSWORD_MIN_LENGTH").ok().as_deref())
-        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+        .unwrap_or_else(|e| {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        });
     // Optional: without it the check cannot start (the page refuses an unauthenticated key), the server still does.
-    let verification_keys = bbn_auth::page_keys_from_env().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1); });
-    let key_fingerprint = parse_key_fingerprint(env::var("KEY_FINGERPRINT").ok().as_deref())
-        .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); });
+    let verification_keys = bbn_auth::page_keys_from_env().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let key_fingerprint = parse_key_fingerprint(env::var("KEY_FINGERPRINT").ok().as_deref()).unwrap_or_else(|e| {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    });
     let asset_version = env::var("ASSET_VERSION")
         .or_else(|_| env::var("RAILWAY_GIT_COMMIT_SHA").map(|s| s[..s.len().min(7)].to_string()))
         .unwrap_or_else(|_| "dev".into());
@@ -456,14 +432,8 @@ async fn main() {
         // CSP violation reports (size-limited and rate-limited, logs directive + origin only)
         .route("/csp-report", post(security::csp_report).with_state(security_cfg.report_key.clone()))
         // Root-level static files
-        .route_service(
-            "/service-worker.js",
-            ServeFile::new(format!("{static_dir}/service-worker.js")),
-        )
-        .route_service(
-            "/manifest.json",
-            ServeFile::new(format!("{static_dir}/manifest.json")),
-        )
+        .route_service("/service-worker.js", ServeFile::new(format!("{static_dir}/service-worker.js")))
+        .route_service("/manifest.json", ServeFile::new(format!("{static_dir}/manifest.json")))
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(security_cfg, security::headers));
 
@@ -473,25 +443,19 @@ async fn main() {
     tracing::info!("templates dir: {templates_dir}");
     tracing::info!("gateway: {gateway_url}");
 
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
-        .await
-        .expect("failed to bind");
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("failed to bind");
 
     axum::serve(listener, app).await.expect("server failed");
 }
 
 fn validate_gateway_url(raw: &str, expected_host: &str) {
-    let parsed =
-        url::Url::parse(raw).unwrap_or_else(|e| panic!("GATEWAY_URL is not a valid URL: {e}"));
+    let parsed = url::Url::parse(raw).unwrap_or_else(|e| panic!("GATEWAY_URL is not a valid URL: {e}"));
     match parsed.scheme() {
         "http" | "https" => {}
         s => panic!("GATEWAY_URL scheme must be http or https, got '{s}'"),
     }
     let host = parsed.host_str().unwrap_or("");
-    assert!(
-        host == expected_host,
-        "GATEWAY_URL host '{host}' does not match GATEWAY_ALLOWED_HOST '{expected_host}'"
-    );
+    assert!(host == expected_host, "GATEWAY_URL host '{host}' does not match GATEWAY_ALLOWED_HOST '{expected_host}'");
 }
 
 #[cfg(test)]
@@ -504,7 +468,9 @@ mod key_fingerprint_tests {
         assert_eq!(parse(Some("")), Ok(true));
         assert_eq!(parse(Some(" ON ")), Ok(true));
         assert_eq!(parse(Some("off")), Ok(false));
-        for bad in ["0", "false", "of", "yes", "1"] { assert!(parse(Some(bad)).is_err(), "{bad}"); }
+        for bad in ["0", "false", "of", "yes", "1"] {
+            assert!(parse(Some(bad)).is_err(), "{bad}");
+        }
     }
 }
 

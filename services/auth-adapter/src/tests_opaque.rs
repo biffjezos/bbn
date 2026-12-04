@@ -11,8 +11,7 @@ use hmmly_auth_opaque::{
 use opaque_ke::{
     ClientLogin, ClientLoginFinishParameters, ClientRegistration, ClientRegistrationFinishParameters,
     CredentialFinalization, CredentialRequest, CredentialResponse, RegistrationRequest, RegistrationResponse,
-    RegistrationUpload, ServerLogin, ServerLoginParameters, ServerRegistration, ServerSetup,
-    ciphersuite::CipherSuite,
+    RegistrationUpload, ServerLogin, ServerLoginParameters, ServerRegistration, ServerSetup, ciphersuite::CipherSuite,
 };
 
 // ── The old cipher suite, verbatim ────────────────────────────────────────────
@@ -58,7 +57,12 @@ fn old_login_finish(state: OldClientLogin, password: &[u8], server_response: &st
 
 // ── Old server flows (authority-service / users-service), as plain functions ──
 
-fn old_server_register(setup: &ServerSetup<OldCs>, identifier: &[u8], request: &str, upload: impl FnOnce(&str) -> String) -> Vec<u8> {
+fn old_server_register(
+    setup: &ServerSetup<OldCs>,
+    identifier: &[u8],
+    request: &str,
+    upload: impl FnOnce(&str) -> String,
+) -> Vec<u8> {
     let req = RegistrationRequest::<OldCs>::deserialize(&wire::decode(request).unwrap()).unwrap();
     let started = ServerRegistration::<OldCs>::start(setup, req, identifier).unwrap();
     let up = upload(&wire::encode(started.message.serialize()));
@@ -66,11 +70,18 @@ fn old_server_register(setup: &ServerSetup<OldCs>, identifier: &[u8], request: &
     ServerRegistration::<OldCs>::finish(upload).serialize().to_vec()
 }
 
-fn old_server_login(setup: &ServerSetup<OldCs>, identifier: &[u8], record: &[u8], request: &str, finalize: impl FnOnce(&str) -> String) -> bool {
+fn old_server_login(
+    setup: &ServerSetup<OldCs>,
+    identifier: &[u8],
+    record: &[u8],
+    request: &str,
+    finalize: impl FnOnce(&str) -> String,
+) -> bool {
     let rec = ServerRegistration::<OldCs>::deserialize(record).unwrap();
     let req = CredentialRequest::<OldCs>::deserialize(&wire::decode(request).unwrap()).unwrap();
     let started =
-        ServerLogin::<OldCs>::start(&mut rng(), setup, Some(rec), req, identifier, ServerLoginParameters::default()).unwrap();
+        ServerLogin::<OldCs>::start(&mut rng(), setup, Some(rec), req, identifier, ServerLoginParameters::default())
+            .unwrap();
     let fin = finalize(&wire::encode(started.message.serialize()));
     let fin = CredentialFinalization::<OldCs>::deserialize(&wire::decode(&fin).unwrap()).unwrap();
     started.state.finish(fin, ServerLoginParameters::default()).is_ok()
@@ -123,13 +134,18 @@ async fn old_records_log_in_through_the_library_and_back() {
 
     // 1. An account registered by the OLD server + OLD client.
     let (reg, request) = old_register_start(pw);
-    let record = old_server_register(&old_setup, id.as_bytes(), &request, |response| old_register_finish(reg, pw, response));
+    let record =
+        old_server_register(&old_setup, id.as_bytes(), &request, |response| old_register_finish(reg, pw, response));
 
     // 2. It logs in through the NEW server with the OLD client.
-    let server = new_server(&setup_bytes, Credential { account: ACCOUNT.into(), identifier: id.clone(), record: record.clone() });
+    let server = new_server(
+        &setup_bytes,
+        Credential { account: ACCOUNT.into(), identifier: id.clone(), record: record.clone() },
+    );
     let (login, request) = old_login_start(pw);
     let challenge = server.login_start(&id, &request).await.unwrap();
-    let (finalization, export_old) = old_login_finish(login, pw, &challenge.response).expect("old client accepts the new server");
+    let (finalization, export_old) =
+        old_login_finish(login, pw, &challenge.response).expect("old client accepts the new server");
     assert_eq!(server.login_finish(&challenge.state_token, &finalization).await.unwrap(), ACCOUNT);
 
     // 3. A wrong password fails on the client (as the old UI expects) and cannot be forced on the server.
@@ -150,7 +166,8 @@ async fn old_records_log_in_through_the_library_and_back() {
     assert_eq!(export_old, export_new);
 
     // 5. An unknown identifier is answered like a known one (no account enumeration) and never logs in.
-    let unknown = Identifier::from_stored(b"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".as_slice());
+    let unknown =
+        Identifier::from_stored(b"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".as_slice());
     let (login, request) = old_login_start(pw);
     let challenge = server.login_start(&unknown, &request).await.unwrap();
     let outcome = old_login_finish(login, pw, &challenge.response);
@@ -208,11 +225,13 @@ async fn password_change_on_an_old_record() {
     let challenge = server.change_password_start(ACCOUNT, &cred_request, &reg_request).await.unwrap();
     let (finalization, _) = old_login_finish(login, old_pw, &challenge.credential_response).unwrap();
     let upload = old_register_finish(reg3, new_pw, &challenge.registration_response);
-    let new_record = server.change_password_finish(ACCOUNT, &challenge.state_token, &finalization, &upload).await.unwrap();
+    let new_record =
+        server.change_password_finish(ACCOUNT, &challenge.state_token, &finalization, &upload).await.unwrap();
     drop(reg);
 
     // the new record accepts the new password and rejects the old one
-    let after = new_server(&setup_bytes, Credential { account: ACCOUNT.into(), identifier: id.clone(), record: new_record });
+    let after =
+        new_server(&setup_bytes, Credential { account: ACCOUNT.into(), identifier: id.clone(), record: new_record });
     let (login, request) = old_login_start(new_pw);
     let challenge = after.login_start(&id, &request).await.unwrap();
     let (fin, _) = old_login_finish(login, new_pw, &challenge.response).unwrap();

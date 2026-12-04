@@ -8,21 +8,19 @@
 use std::env;
 
 use axum::{
+    Router,
     extract::{FromRef, Path, State},
     http::StatusCode,
     response::{IntoResponse, Json},
     routing::{delete, get, post},
-    Router,
 };
 use bbn_auth::{AuthContext, RegisteredByGateway, ServiceToken};
-use common::{
-    mongo::safe_object_id,
-};
+use common::mongo::safe_object_id;
 use futures_util::TryStreamExt;
 use mongodb::{
-    bson::{doc, DateTime as BsonDateTime, Document},
-    options::IndexOptions,
     Client, Database, IndexModel,
+    bson::{DateTime as BsonDateTime, Document, doc},
+    options::IndexOptions,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -30,17 +28,14 @@ use serde_json::json;
 // ── Config ────────────────────────────────────────────────────────────────────
 
 struct Config {
-    port:           u16,
-    mongo_uri:      String,
-    db_name:        String,
+    port: u16,
+    mongo_uri: String,
+    db_name: String,
 }
 
 impl Config {
     fn from_env() -> Result<Self, String> {
-        let missing: Vec<_> = ["MONGO_URI"]
-            .iter()
-            .filter(|k| env::var(k).is_err())
-            .collect();
+        let missing: Vec<_> = ["MONGO_URI"].iter().filter(|k| env::var(k).is_err()).collect();
         if !missing.is_empty() {
             return Err(format!(
                 "FATAL: missing env vars: {}",
@@ -48,9 +43,9 @@ impl Config {
             ));
         }
         Ok(Self {
-            port:           env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
-            mongo_uri:      env::var("MONGO_URI").unwrap(),
-            db_name:        env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
+            port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
+            mongo_uri: env::var("MONGO_URI").unwrap(),
+            db_name: env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
         })
     }
 }
@@ -59,29 +54,33 @@ impl Config {
 
 #[derive(Clone)]
 struct AppState {
-    db:   Database,
+    db: Database,
     auth: AuthContext,
 }
 
 impl FromRef<AppState> for AuthContext {
-    fn from_ref(state: &AppState) -> Self { state.auth.clone() }
+    fn from_ref(state: &AppState) -> Self {
+        state.auth.clone()
+    }
 }
 impl FromRef<AppState> for Database {
-    fn from_ref(state: &AppState) -> Self { state.db.clone() }
+    fn from_ref(state: &AppState) -> Self {
+        state.db.clone()
+    }
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const VALID_REASONS: &[&str] = &[
-    "spam", "harassment", "inappropriate_content", "fake_profile", "other",
-];
+const VALID_REASONS: &[&str] = &["spam", "harassment", "inappropriate_content", "fake_profile", "other"];
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
     match state.db.run_command(doc! { "ping": 1 }).await {
-        Ok(_)  => Json(json!({ "ok": true })).into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "error": "DB unreachable" }))).into_response(),
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "error": "DB unreachable" }))).into_response()
+        }
     }
 }
 
@@ -90,9 +89,9 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
 #[derive(Deserialize)]
 struct UserProjection {
     #[serde(rename = "_id")]
-    id:       mongodb::bson::oid::ObjectId,
+    id: mongodb::bson::oid::ObjectId,
     nickname: Option<String>,
-    sex:      Option<String>,
+    sex: Option<String>,
 }
 
 async fn get_blocks(
@@ -100,14 +99,18 @@ async fn get_blocks(
     RegisteredByGateway(identity): RegisteredByGateway,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    let entries: Vec<Document> = match state.db
+    let entries: Vec<Document> = match state
+        .db
         .collection::<Document>("blocks")
         .find(doc! { "blockerUserId": &identity.sub })
         .sort(doc! { "createdAt": -1 })
         .await
     {
         Ok(cursor) => cursor.try_collect().await.unwrap_or_default(),
-        Err(e) => { eprintln!("[blocks GET] find: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Err(e) => {
+            eprintln!("[blocks GET] find: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     };
 
     if entries.is_empty() {
@@ -115,34 +118,33 @@ async fn get_blocks(
     }
 
     // Enrich with nickname/sex from users collection
-    let oids: Vec<_> = entries
-        .iter()
-        .filter_map(|e| e.get_str("blockedUserId").ok())
-        .filter_map(safe_object_id)
-        .collect();
+    let oids: Vec<_> =
+        entries.iter().filter_map(|e| e.get_str("blockedUserId").ok()).filter_map(safe_object_id).collect();
 
-    let users: Vec<UserProjection> = match state.db
+    let users: Vec<UserProjection> = match state
+        .db
         .collection::<UserProjection>("users")
         .find(doc! { "_id": { "$in": &oids } })
         .projection(doc! { "_id": 1, "nickname": 1, "sex": 1 })
         .await
     {
         Ok(cursor) => cursor.try_collect().await.unwrap_or_default(),
-        Err(e) => { eprintln!("[blocks GET] users find: {e}"); vec![] }
+        Err(e) => {
+            eprintln!("[blocks GET] users find: {e}");
+            vec![]
+        }
     };
 
-    let user_map: std::collections::HashMap<String, &UserProjection> = users
-        .iter()
-        .map(|u| (u.id.to_hex(), u))
-        .collect();
+    let user_map: std::collections::HashMap<String, &UserProjection> =
+        users.iter().map(|u| (u.id.to_hex(), u)).collect();
 
     let blocks: Vec<_> = entries
         .iter()
         .filter_map(|e| {
             let blocked_id = e.get_str("blockedUserId").ok()?.to_string();
-            let reason     = e.get_str("reason").ok()?.to_string();
+            let reason = e.get_str("reason").ok()?.to_string();
             let created_at = e.get_datetime("createdAt").ok().and_then(|d| d.try_to_rfc3339_string().ok());
-            let profile    = user_map.get(&blocked_id);
+            let profile = user_map.get(&blocked_id);
             Some(json!({
                 "userId":    blocked_id,
                 "nickname":  profile.and_then(|u| u.nickname.as_deref()).unwrap_or(&blocked_id),
@@ -176,29 +178,34 @@ async fn post_block(
 
     let reason = match body.reason.as_deref() {
         Some(r) if VALID_REASONS.contains(&r) => r.to_string(),
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({
-            "error": format!("reason must be one of: {}.", VALID_REASONS.join(", "))
-        }))).into_response(),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!("reason must be one of: {}.", VALID_REASONS.join(", "))
+                })),
+            )
+                .into_response();
+        }
     };
 
     let oid = match safe_object_id(&blocked_id) {
         Some(id) => id,
-        None     => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid user id." }))).into_response(),
     };
 
     // Verify the target user exists
-    match state.db
-        .collection::<Document>("users")
-        .find_one(doc! { "_id": oid })
-        .projection(doc! { "_id": 1 })
-        .await
-    {
+    match state.db.collection::<Document>("users").find_one(doc! { "_id": oid }).projection(doc! { "_id": 1 }).await {
         Ok(Some(_)) => {}
-        Ok(None)    => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
-        Err(e)      => { eprintln!("[blocks POST] user lookup: {e}"); return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(); }
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[blocks POST] user lookup: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
     }
 
-    match state.db
+    match state
+        .db
         .collection::<Document>("blocks")
         .insert_one(doc! {
             "blockerUserId": &identity.sub,
@@ -208,9 +215,14 @@ async fn post_block(
         })
         .await
     {
-        Ok(_)                                      => (StatusCode::CREATED, Json(json!({ "ok": true }))).into_response(),
-        Err(e) if e.to_string().contains("11000") => (StatusCode::CONFLICT, Json(json!({ "error": "User is already blocked." }))).into_response(),
-        Err(e) => { eprintln!("[blocks POST] insert: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Ok(_) => (StatusCode::CREATED, Json(json!({ "ok": true }))).into_response(),
+        Err(e) if e.to_string().contains("11000") => {
+            (StatusCode::CONFLICT, Json(json!({ "error": "User is already blocked." }))).into_response()
+        }
+        Err(e) => {
+            eprintln!("[blocks POST] insert: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -222,7 +234,8 @@ async fn delete_block(
     State(state): State<AppState>,
     Path(blocked_id): Path<String>,
 ) -> impl IntoResponse {
-    match state.db
+    match state
+        .db
         .collection::<Document>("blocks")
         .delete_one(doc! {
             "blockerUserId": &identity.sub,
@@ -230,9 +243,14 @@ async fn delete_block(
         })
         .await
     {
-        Ok(r) if r.deleted_count == 0 => (StatusCode::NOT_FOUND, Json(json!({ "error": "Block not found." }))).into_response(),
-        Ok(_)  => Json(json!({ "ok": true })).into_response(),
-        Err(e) => { eprintln!("[blocks DELETE] {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        Ok(r) if r.deleted_count == 0 => {
+            (StatusCode::NOT_FOUND, Json(json!({ "error": "Block not found." }))).into_response()
+        }
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => {
+            eprintln!("[blocks DELETE] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
     }
 }
 
@@ -240,58 +258,52 @@ async fn delete_block(
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
 
     let cfg = Config::from_env().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
 
-    let db = Client::with_uri_str(&cfg.mongo_uri)
-        .await
-        .expect("Failed to connect to MongoDB")
-        .database(&cfg.db_name);
+    let db = Client::with_uri_str(&cfg.mongo_uri).await.expect("Failed to connect to MongoDB").database(&cfg.db_name);
     println!("[blocks] DB connected.");
 
     // Ensure blocks indexes (idempotent, non-fatal).
     {
         let blocks = db.collection::<Document>("blocks");
-        if let Err(e) = blocks.create_index(
-            IndexModel::builder()
-                .keys(doc! { "blockerUserId": 1, "blockedUserId": 1 })
-                .options(IndexOptions::builder().unique(true).build())
-                .build(),
-        ).await {
+        if let Err(e) = blocks
+            .create_index(
+                IndexModel::builder()
+                    .keys(doc! { "blockerUserId": 1, "blockedUserId": 1 })
+                    .options(IndexOptions::builder().unique(true).build())
+                    .build(),
+            )
+            .await
+        {
             eprintln!("[blocks] unique block index: {e}");
         }
-        if let Err(e) = blocks.create_index(
-            IndexModel::builder()
-                .keys(doc! { "blockedUserId": 1 })
-                .build(),
-        ).await {
+        if let Err(e) = blocks.create_index(IndexModel::builder().keys(doc! { "blockedUserId": 1 }).build()).await {
             eprintln!("[blocks] blockedUserId index: {e}");
         }
     }
 
     let state = AppState {
-        auth: AuthContext::configure(bbn_auth::Role::BLOCKS, db.clone())
-            .unwrap_or_else(|e| { eprintln!("FATAL: {e}"); std::process::exit(1); }),
+        auth: AuthContext::configure(bbn_auth::Role::BLOCKS, db.clone()).unwrap_or_else(|e| {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        }),
         db,
     };
 
     let app = Router::new()
-        .route("/health",           get(health))
-        .route("/blocks",           get(get_blocks))
+        .route("/health", get(health))
+        .route("/blocks", get(get_blocks))
         .route("/blocks/{user_id}", post(post_block))
         .route("/blocks/{user_id}", delete(delete_block))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found." }))) })
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port))
-        .await
-        .unwrap();
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[blocks] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
 }
