@@ -36,6 +36,7 @@ mod callee;
 mod config;
 mod limiter;
 pub mod roles;
+pub mod session_slots;
 pub mod slots_plan;
 mod verification_mode;
 pub mod verified;
