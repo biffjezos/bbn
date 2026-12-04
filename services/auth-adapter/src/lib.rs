@@ -881,8 +881,8 @@ impl ServiceTokenCache {
 }
 
 pub use attest::{
-    AUDIENCE_AUTHORITY, AUDIENCE_BROWSER, AttestationConsumer, AttestationIssuer, ISSUER as ATTESTATION_ISSUER,
-    KeyProofExt, PassClaims, PassExt, page_keys_from_env,
+    AUDIENCE_AUTHORITY, AttestationConsumer, AttestationKeys, ISSUER as ATTESTATION_ISSUER, PassClaims, PassExt,
+    page_keys_from_env,
 };
 pub use callee::{CalleeContext, FromGateway, GatewayService};
 

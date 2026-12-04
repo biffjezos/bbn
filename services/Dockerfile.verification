@@ -23,7 +23,7 @@ COPY services/server/Cargo.toml ./server/Cargo.toml
 RUN mkdir -p ./server/src && echo 'fn main(){}' > ./server/src/main.rs
 COPY services/location-service/Cargo.toml ./location-service/Cargo.toml
 RUN mkdir -p ./location-service/src && echo 'fn main(){}' > ./location-service/src/main.rs
-# Build target (the pose models in models/ are compiled into the binary: nothing is downloaded at build or run time)
+# Build target (the pose models are compiled into the library hmmly-verification: nothing is downloaded at run time)
 COPY services/verification-service ./verification-service
 RUN cargo build --release -p verification-service
 

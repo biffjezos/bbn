@@ -5,83 +5,94 @@
 //! owner. The collection is in its OWN database (`VERIFICATION_MONGO_URI`), apart from the account data, so it can
 //! be moved to a better protected database by changing one variable. When an account is deleted its wrapped key
 //! goes with it, which makes any ciphertext left behind permanently unreadable.
+//!
+//! The library defines the contract (`HeadshotStore`, `SealedHeadshot`); this is its MongoDB implementation.
 
-use std::{collections::HashMap, sync::Mutex};
-
+use hmmly_verification_core::store::{Headshot, HeadshotStore, SealedHeadshot, StoreError};
 use mongodb::{
     Collection,
-    bson::{Binary, DateTime, doc, spec::BinarySubtype},
+    bson::{Binary, DateTime, Document, doc, spec::BinarySubtype},
 };
-
-#[derive(Debug, PartialEq, Eq, Clone)]
-pub struct Headshot {
-    pub sealed: Vec<u8>,
-    pub created_ms: i64,
-}
-
-pub enum Store {
-    Mongo(Collection<mongodb::bson::Document>),
-    /// Tests, and nothing else.
-    #[allow(dead_code)]
-    Memory(Mutex<HashMap<String, Headshot>>),
-}
 
 const COLLECTION: &str = "headshots";
 
-impl Store {
-    pub async fn mongo(uri: &str, db_name: &str) -> Result<Self, String> {
+pub struct MongoStore {
+    coll: Collection<Document>,
+}
+
+impl MongoStore {
+    pub async fn connect(uri: &str, db_name: &str) -> Result<Self, String> {
         let client = mongodb::Client::with_uri_str(uri).await.map_err(|e| format!("VERIFICATION_MONGO_URI: {e}"))?;
-        let coll = client.database(db_name).collection::<mongodb::bson::Document>(COLLECTION);
         // `_id` is the account id: one headshot per account, enforced by the database itself.
-        Ok(Self::Mongo(coll))
+        Ok(Self { coll: client.database(db_name).collection::<Document>(COLLECTION) })
+    }
+}
+
+/// The stored document (pure, so its shape is tested without a database).
+pub fn to_document(account: &str, sealed: SealedHeadshot, now_ms: i64) -> Document {
+    doc! {
+        "_id": account,
+        "sealed": Binary { subtype: BinarySubtype::Generic, bytes: sealed.into_bytes() },
+        "createdAt": DateTime::from_millis(now_ms),
+        "v": 1,
+    }
+}
+
+/// Back from a stored document; a damaged record is an error, never a headshot.
+pub fn from_document(d: &Document) -> Result<Headshot, StoreError> {
+    let bytes = d.get_binary_generic("sealed").map_err(|_| StoreError)?.clone();
+    let sealed = SealedHeadshot::from_bytes(bytes).map_err(|_| StoreError)?;
+    let created_ms = d.get_datetime("createdAt").map(|t| t.timestamp_millis()).unwrap_or(0);
+    Ok(Headshot { sealed, created_ms })
+}
+
+impl HeadshotStore for MongoStore {
+    async fn put(&self, account: &str, sealed: SealedHeadshot, now_ms: i64) -> Result<(), StoreError> {
+        self.coll
+            .replace_one(doc! { "_id": account }, to_document(account, sealed, now_ms))
+            .upsert(true)
+            .await
+            .map(|_| ())
+            .map_err(|_| StoreError)
     }
 
-    #[allow(dead_code)]
-    pub fn memory() -> Self {
-        Self::Memory(Mutex::new(HashMap::new()))
-    }
-
-    /// Store (or replace) the account's sealed headshot.
-    pub async fn put(&self, account: &str, sealed: Vec<u8>) -> Result<(), String> {
-        let now = DateTime::now();
-        match self {
-            Self::Mongo(c) => c
-                .replace_one(
-                    doc! { "_id": account },
-                    doc! { "_id": account, "sealed": Binary { subtype: BinarySubtype::Generic, bytes: sealed }, "createdAt": now, "v": 1 },
-                )
-                .upsert(true)
-                .await
-                .map(|_| ())
-                .map_err(|e| e.to_string()),
-            Self::Memory(m) => {
-                m.lock().unwrap().insert(account.to_string(), Headshot { sealed, created_ms: now.timestamp_millis() });
-                Ok(())
-            }
+    async fn get(&self, account: &str) -> Result<Option<Headshot>, StoreError> {
+        match self.coll.find_one(doc! { "_id": account }).await.map_err(|_| StoreError)? {
+            Some(d) => from_document(&d).map(Some),
+            None => Ok(None),
         }
     }
 
-    pub async fn get(&self, account: &str) -> Result<Option<Headshot>, String> {
-        match self {
-            Self::Mongo(c) => {
-                let Some(d) = c.find_one(doc! { "_id": account }).await.map_err(|e| e.to_string())? else {
-                    return Ok(None);
-                };
-                let sealed = d.get_binary_generic("sealed").map_err(|e| e.to_string())?.clone();
-                let created_ms = d.get_datetime("createdAt").map(|t| t.timestamp_millis()).unwrap_or(0);
-                Ok(Some(Headshot { sealed, created_ms }))
-            }
-            Self::Memory(m) => Ok(m.lock().unwrap().get(account).cloned()),
-        }
+    async fn delete(&self, account: &str) -> Result<bool, StoreError> {
+        self.coll.delete_one(doc! { "_id": account }).await.map(|r| r.deleted_count > 0).map_err(|_| StoreError)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sealed(len: usize) -> SealedHeadshot {
+        let mut b = vec![7u8; len];
+        b[0] = 0x01;
+        SealedHeadshot::from_bytes(b).unwrap()
     }
 
-    /// Delete the account's headshot; true if there was one.
-    pub async fn delete(&self, account: &str) -> Result<bool, String> {
-        match self {
-            Self::Mongo(c) => {
-                c.delete_one(doc! { "_id": account }).await.map(|r| r.deleted_count > 0).map_err(|e| e.to_string())
-            }
-            Self::Memory(m) => Ok(m.lock().unwrap().remove(account).is_some()),
-        }
+    #[test]
+    fn a_document_round_trips_and_is_keyed_by_the_account() {
+        let d = to_document("acct-1", sealed(500), 1_700_000_000_123);
+        assert_eq!(d.get_str("_id").unwrap(), "acct-1");
+        let h = from_document(&d).unwrap();
+        assert_eq!((h.sealed.as_bytes().len(), h.created_ms), (500, 1_700_000_000_123));
+        assert_eq!(h.sealed, sealed(500));
+    }
+
+    #[test]
+    fn a_damaged_record_is_an_error_and_never_a_headshot() {
+        // plain bytes (not a sealed box), a missing field, a wrong type
+        let plain = doc! { "_id": "a", "sealed": Binary { subtype: BinarySubtype::Generic, bytes: vec![0xff; 300] }, "createdAt": DateTime::now() };
+        assert_eq!(from_document(&plain), Err(StoreError));
+        assert_eq!(from_document(&doc! { "_id": "a" }), Err(StoreError));
+        assert_eq!(from_document(&doc! { "_id": "a", "sealed": "text" }), Err(StoreError));
     }
 }

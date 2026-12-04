@@ -5,7 +5,7 @@
 // service made for THIS attempt, so only that service process can open it: the public server and the gateway only
 // ever carry ciphertext. A frame is bound to its session, to the number of frames and to its own position, so it
 // cannot be moved, repeated, dropped or reordered. The Rust side builds the same context in
-// services/verification-service/src/channel.rs (a fixture test keeps the two in step).
+// the library hmmly-verification (`channel::frame_context`; a fixture sealed by this code is part of its tests).
 //
 // The key the service hands out must itself be authenticated, otherwise whoever sits between us and the service
 // (an internal hop) could substitute its own key and read the frames. That is the job of openChannel(): it refuses
