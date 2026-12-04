@@ -1,15 +1,11 @@
-//! The two signed statements of the live human check, made by the verification service with its own Ed25519 key
-//! (`hmmly-auth` attestation tokens: own header type, `iss` = the key id `verification`, `aud` and `jti` required,
-//! never valid as any other kind of token).
-//!
-//! * [`AttestationIssuer::key_proof`] — for the BROWSER: "this public key is the key of this session". The page
-//!   checks it against the pinned public key before it seals a single camera frame to that key.
-//! * [`AttestationIssuer::pass`] — for the AUTHORITY: "this session passed its challenge" (with the SHA-256 of the
-//!   headshot frame, so a later age check can compare). Single use is the consumer's job (a later step).
+//! The authority's side of the live human check: it accepts the PASS once ([`AttestationConsumer`]) and tells the
+//! public server which public keys the page may pin. The statements themselves (key proof for the browser, pass for
+//! the authority) are signed by the verification library (`hmmly-verification-core`, `Attester`); this crate only
+//! hands the service its keys ([`AttestationKeys`]) and never signs anything.
 
 use std::time::Duration;
 
-use hmmly_auth_core::{Attestation, AttestationSigner, AttestationVerifier, UsedTokens, consume_attestation};
+use hmmly_auth_core::{AttestationVerifier, UsedTokens, consume_attestation};
 use mongodb::{
     Database,
     bson::{DateTime, Document, doc},
@@ -24,20 +20,10 @@ use crate::{
 
 /// The issuer AND the key id: the library refuses a token whose `iss` differs from the key id it was signed with.
 pub const ISSUER: &str = "verification";
-pub const AUDIENCE_BROWSER: &str = "browser";
 pub const AUDIENCE_AUTHORITY: &str = "authority";
 
-/// Longer than a session lives (two minutes), short enough to be useless afterwards.
-const KEY_PROOF_TTL: Duration = Duration::from_secs(150);
 /// How long a passed check may be used to register. The page drops the pass after 15 minutes as well.
 const PASS_TTL: Duration = Duration::from_secs(15 * 60);
-
-/// What the browser is told about the session key. `pk` is the same base64 text the service answered with.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeyProofExt {
-    pub challenge: String,
-    pub pk: String,
-}
 
 /// What the authority is told about a passed check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,64 +34,31 @@ pub struct PassExt {
     pub hs: Option<String>,
 }
 
-pub struct AttestationIssuer {
-    signer: AttestationSigner,
+/// The verification service's own Ed25519 key pair as raw bytes, for `hmmly_verification_core::attest::Attester`
+/// (the library signs the key proof and the pass; whether the two keys belong together is checked there, at start).
+/// The signing key is a SECRET: never print it.
+pub struct AttestationKeys {
+    pub signing_key_pkcs8: Vec<u8>,
+    pub public_key: Vec<u8>,
 }
 
-impl AttestationIssuer {
+impl AttestationKeys {
     /// At start: `ATTESTATION_SIGNING_KEY` and `ATTESTATION_PUBLIC_KEYS` checked against the role (see `config.rs`).
     pub fn from_env(role: Role) -> Result<Self, String> {
         Self::from_config(&AuthConfig::from_env(role)?)
     }
 
     pub(crate) fn from_config(cfg: &AuthConfig) -> Result<Self, String> {
-        let key = cfg.attestation_signing_key.as_ref().ok_or("this service has no attestation signing key")?;
-        let signer = AttestationSigner::ed25519(key, ISSUER)
-            .map_err(|e| format!("ATTESTATION_SIGNING_KEY is not a usable Ed25519 key: {e}"))?;
-        // Start-up self-check: what this key signs must verify with the configured public key (catches a pair that
-        // does not match, or a public key listed under another key id).
-        let probe = Attestation::new(
-            ISSUER,
-            "probe",
-            "probe",
-            Duration::from_secs(60),
-            PassExt { challenge: "probe".into(), hs: None },
-        )
-        .map_err(|e| format!("attestation probe: {e}"))?;
-        let token = signer.issue(&probe).map_err(|e| format!("ATTESTATION_SIGNING_KEY cannot sign: {e}"))?;
-        let mut verifier = AttestationVerifier::new();
-        for (kid, key) in &cfg.attestation_public_keys {
-            verifier = verifier.with_ed25519(kid, key).map_err(|e| format!("ATTESTATION_PUBLIC_KEYS: {e}"))?;
-        }
-        verifier
-            .expect_audience("probe")
-            .verify_attestation::<PassExt>(&token)
-            .map_err(|_| "ATTESTATION_PUBLIC_KEYS must contain the public key of ATTESTATION_SIGNING_KEY (under the key id `verification`)".to_string())?;
-        Ok(Self { signer })
-    }
-
-    /// "This public key (base64, as sent to the browser) belongs to this session and this challenge."
-    pub fn key_proof(&self, session_id: &str, challenge: &str, public_key_b64: &str) -> Result<String, AuthError> {
-        let a = Attestation::new(
-            ISSUER,
-            session_id,
-            AUDIENCE_BROWSER,
-            KEY_PROOF_TTL,
-            KeyProofExt { challenge: challenge.to_string(), pk: public_key_b64.to_string() },
-        )?;
-        self.signer.issue(&a)
-    }
-
-    /// "This session passed this challenge", for the authority; `headshot_sha256` is the hex digest of the headshot frame.
-    pub fn pass(&self, session_id: &str, challenge: &str, headshot_sha256: Option<&str>) -> Result<String, AuthError> {
-        let a = Attestation::new(
-            ISSUER,
-            session_id,
-            AUDIENCE_AUTHORITY,
-            PASS_TTL,
-            PassExt { challenge: challenge.to_string(), hs: headshot_sha256.map(str::to_string) },
-        )?;
-        self.signer.issue(&a)
+        let signing_key_pkcs8 =
+            cfg.attestation_signing_key.clone().ok_or("this service has no attestation signing key")?;
+        // The key id is the issuer: the public key of this service is the one listed under it.
+        let public_key = cfg
+            .attestation_public_keys
+            .iter()
+            .find(|(kid, _)| kid == ISSUER)
+            .map(|(_, key)| key.clone())
+            .ok_or("ATTESTATION_PUBLIC_KEYS must list the public key under the key id `verification`")?;
+        Ok(Self { signing_key_pkcs8, public_key })
     }
 }
 

@@ -6,9 +6,10 @@
 
 use std::time::Duration;
 
-use bbn_auth::{KeyProofExt, PassExt};
+use bbn_auth::PassExt;
 use hmmly_auth_core::{Attestation, AttestationSigner, generate_ed25519};
 use hmmly_auth_opaque::wire;
+use hmmly_verification_core::attest::KeyProofExt;
 use serde_json::json;
 
 const SESSION: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90";

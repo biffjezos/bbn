@@ -1,8 +1,16 @@
 //! The HTTP side: `POST /verify/session` and `POST /verify/frames`, both only through the gateway.
 //!
-//! Handlers are thin; the logic is in plain functions over [`AppState`] so it can be tested without keys.
+//! The check itself (sealed frames, sessions, detector, key proof and pass) is the library `hmmly-verification-core`.
+//! What stays here, because the library cannot enforce it: the routes and JSON, the request-size bounds before any
+//! base64 decoding, the bound on parallel checks (refused BEFORE the call), the registered-account rule for the
+//! headshot, the verification mode and who may call (gateway only). Single use of the pass is the authority's.
+//!
+//! Handlers are thin; the logic is in plain functions over [`Core`] so it can be tested without keys.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     Json, Router,
@@ -13,54 +21,42 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use bbn_auth::{CalleeContext, FromGateway, GatewayService};
-use hmmly_keys_core::seal;
+use hmmly_verification_core::{
+    channel::{MAX_FRAMES, MAX_SEALED_FRAME, MIN_FRAMES},
+    detect::Detector,
+    service::{Outcome, PoseCheck, Service, ServiceError},
+    store::{HeadshotStore, MAX_SEALED_HEADSHOT, SealedHeadshot},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use crate::{
-    attest::Attester,
-    channel::{self, ChannelError, MAX_FRAMES, MAX_SEALED_FRAME, MIN_FRAMES},
-    detect::{Challenge, Detector, Reason, Verdict},
-    mode::Mode,
-    session::{self, OpenError, Sessions},
-    store::Store,
-};
+use crate::{mode::Mode, store::MongoStore};
 
 /// The whole request body of one attempt (base64 inflates by a third): a hard bound before anything is parsed.
 pub const MAX_BODY: usize = 3 * 1024 * 1024;
-/// The sealed headshot (about 100 KB for a 640x480 JPEG): the largest ciphertext and request body accepted.
-pub const MAX_HEADSHOT_SEALED: usize = 256 * 1024;
+/// The sealed headshot (about 100 KB for a 640x480 JPEG): the largest request body accepted.
 pub const MAX_HEADSHOT_BODY: usize = 400 * 1024;
 /// Detections that may run at the same time; more are told to retry (nothing queues without bound).
 pub const MAX_PARALLEL_CHECKS: usize = 2;
 
-/// The part of the detector the handlers need (a fake in tests).
-pub trait PoseCheck: Send + Sync + 'static {
-    fn check(&self, frames: &[&[u8]], challenge: Challenge) -> Verdict;
-}
-impl PoseCheck for Detector {
-    fn check(&self, frames: &[&[u8]], challenge: Challenge) -> Verdict {
-        Detector::check(self, frames, challenge)
-    }
-}
-
 /// Everything the logic needs; no keys, so tests can build one.
-pub struct Core {
-    pub sessions: Sessions,
+pub struct Core<P, S> {
+    pub service: Arc<Service<P>>,
     /// The sealed headshots (ciphertext only), in their own database.
-    pub store: Store,
+    pub store: S,
     /// VERIFICATION_MODE: how the check is used (the gateway reads it from here and keeps it).
     pub mode: Mode,
-    pub pose: Arc<dyn PoseCheck>,
-    pub attester: Arc<dyn Attester>,
     pub busy: Arc<Semaphore>,
 }
+
+/// The real thing: the detector with the models of the library, and the MongoDB store.
+pub type LiveCore = Core<Detector, MongoStore>;
 
 #[derive(Clone)]
 pub struct AppState {
     pub auth: CalleeContext,
-    pub core: Arc<Core>,
+    pub core: Arc<LiveCore>,
 }
 
 impl axum::extract::FromRef<AppState> for CalleeContext {
@@ -89,6 +85,12 @@ fn fail(status: StatusCode, code: &str, message: &str) -> Reply {
     (status, json!({ "error": message, "code": code }))
 }
 
+fn busy(wait_secs: u64) -> Reply {
+    let mut r = fail(StatusCode::SERVICE_UNAVAILABLE, "BUSY", "The check is busy. Try again in a moment.");
+    r.1["retryAfter"] = json!(wait_secs);
+    r
+}
+
 fn respond(reply: Reply) -> Response {
     let (status, body) = reply;
     let mut res = (status, Json(body.clone())).into_response();
@@ -107,7 +109,7 @@ async fn get_mode(State(s): State<AppState>, _gateway: GatewayService) -> Respon
     respond(mode_answer(&s.core))
 }
 
-pub fn mode_answer(s: &Core) -> Reply {
+pub fn mode_answer<P, S>(s: &Core<P, S>) -> Reply {
     (StatusCode::OK, json!({ "mode": s.mode.name() }))
 }
 
@@ -117,34 +119,21 @@ async fn open_session(State(s): State<AppState>, FromGateway(identity): FromGate
     respond(start_session(&s.core, &identity.sub))
 }
 
-pub fn start_session(s: &Core, owner: &str) -> Reply {
-    let challenge = session::pick_challenge();
-    let Ok((private_key, public_key)) = seal::generate_keypair() else {
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "KEYGEN_FAILED", "Could not start the check.");
-    };
-    let session_id = match s.sessions.open(owner, challenge, private_key) {
-        Ok(id) => id,
-        Err(OpenError::Full) => {
-            let mut r = fail(StatusCode::SERVICE_UNAVAILABLE, "BUSY", "The check is busy. Try again in a moment.");
-            r.1["retryAfter"] = json!(10);
-            return r;
-        }
-    };
-    let name = session::wire_name(challenge);
-    let public_key_b64 = B64.encode(public_key);
-    let Ok(proof) = s.attester.key_proof(&session_id, name, &public_key_b64) else {
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "SIGNING_FAILED", "Could not start the check.");
-    };
-    (
-        StatusCode::OK,
-        json!({
-            "sessionId": session_id,
-            "challenge": name,
-            "publicKey": public_key_b64,
-            "keyProof": proof,
-            "expiresIn": session::TTL.as_secs(),
-        }),
-    )
+pub fn start_session<P: PoseCheck, S>(s: &Core<P, S>, owner: &str) -> Reply {
+    match s.service.start(Instant::now(), owner) {
+        Ok(started) => (
+            StatusCode::OK,
+            json!({
+                "sessionId": started.session_id,
+                "challenge": started.challenge,
+                "publicKey": started.public_key,
+                "keyProof": started.key_proof,
+                "expiresIn": started.expires_in.as_secs(),
+            }),
+        ),
+        Err(e) if e.code() == "BUSY" => busy(10),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.code(), "Could not start the check."),
+    }
 }
 
 // ── POST /verify/frames ───────────────────────────────────────────────────────
@@ -166,30 +155,26 @@ async fn check_frames(
     respond(run_check(&s.core, &identity.sub, body).await)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn reason_code(r: Reason) -> &'static str {
-    match r {
-        Reason::Passed => "passed",
-        Reason::TooFewFrames => "too_few_frames",
-        Reason::TooManyFrames => "too_many_frames",
-        Reason::BadImage => "bad_image",
-        Reason::ImageTooLarge => "image_too_large",
-        Reason::Static => "static",
-        Reason::NoHand => "no_hand",
-        Reason::WrongPose => "wrong_pose",
-        Reason::NoFace => "no_face",
-        Reason::NoBlink => "no_blink",
+/// The library's error codes as they answer the browser (the status and the wording are bbn's).
+fn service_error(e: ServiceError) -> Reply {
+    match e.code() {
+        "BAD_REQUEST" => fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request."),
+        "SESSION_GONE" => fail(StatusCode::NOT_FOUND, "SESSION_GONE", "The check expired. Start again."),
+        "FRAMES_REJECTED" => {
+            fail(StatusCode::BAD_REQUEST, "FRAMES_REJECTED", "The frames could not be read. Start again.")
+        }
+        "BUSY" => busy(10),
+        code => fail(StatusCode::INTERNAL_SERVER_ERROR, code, "The check failed. Start again."),
     }
 }
 
-pub async fn run_check(s: &Core, owner: &str, body: FramesBody) -> Reply {
-    // Shape first, before any decoding or decryption.
-    let sid_ok = body.session_id.len() == 32 && body.session_id.bytes().all(|b| b.is_ascii_hexdigit());
-    if !sid_ok || !(MIN_FRAMES..=MAX_FRAMES).contains(&body.frames.len()) {
+pub async fn run_check<P, S>(s: &Core<P, S>, owner: &str, body: FramesBody) -> Reply
+where
+    P: PoseCheck + 'static,
+{
+    // The size bounds first, before any decoding: the library takes frames that are already decoded, so only this
+    // layer can refuse what has not been allocated yet.
+    if !(MIN_FRAMES..=MAX_FRAMES).contains(&body.frames.len()) {
         return fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request.");
     }
     let mut sealed: Vec<Vec<u8>> = Vec::with_capacity(body.frames.len());
@@ -204,51 +189,34 @@ pub async fn run_check(s: &Core, owner: &str, body: FramesBody) -> Reply {
         }
     }
 
-    // A free slot first: a busy answer must not use up the session.
+    // A free slot first, BEFORE the library is called: a busy answer must not use up the session, and the detector
+    // is CPU-heavy, so nothing may queue without bound.
     let Ok(permit) = s.busy.clone().try_acquire_owned() else {
-        let mut r = fail(StatusCode::SERVICE_UNAVAILABLE, "BUSY", "The check is busy. Try again in a moment.");
-        r.1["retryAfter"] = json!(3);
-        return r;
+        return busy(3);
     };
-    let Some(session) = s.sessions.take(&body.session_id, owner) else {
-        return fail(StatusCode::NOT_FOUND, "SESSION_GONE", "The check expired. Start again.");
-    };
-    let challenge = session.challenge;
-    let session_id = body.session_id;
-    let task_session_id = session_id.clone();
-
-    let pose = s.pose.clone();
-    // The key and the frames stay inside this blocking task; they are wiped when it ends.
+    let service = s.service.clone();
+    let (owner, session_id) = (owner.to_string(), body.session_id);
+    // The key and the frames stay inside this blocking task; the library wipes them when it ends.
     let outcome = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let frames = channel::open_frames(&session.private_key, &task_session_id, &sealed)?;
-        let refs: Vec<&[u8]> = frames.iter().map(|f| f.as_slice()).collect();
-        // The last frame is the headshot the browser keeps: its digest goes into the pass, so a later check can
-        // compare the stored headshot with the frame that was verified.
-        let headshot_sha256 = sha256_hex(refs.last().copied().unwrap_or_default());
-        Ok::<(Verdict, String), ChannelError>((pose.check(&refs, challenge), headshot_sha256))
+        service.check(Instant::now(), &owner, &session_id, &sealed)
     })
     .await;
 
-    let (verdict, headshot_sha256) = match outcome {
-        Ok(Ok(v)) => v,
-        Ok(Err(ChannelError::Shape | ChannelError::Open)) => {
-            return fail(StatusCode::BAD_REQUEST, "FRAMES_REJECTED", "The frames could not be read. Start again.");
+    match outcome {
+        Ok(Ok(Outcome::Passed { challenge, attestation })) => {
+            tracing::info!(passed = true, "verification attempt");
+            (
+                StatusCode::OK,
+                json!({ "passed": true, "reason": "passed", "challenge": challenge, "attestation": attestation }),
+            )
         }
-        Err(_) => return fail(StatusCode::INTERNAL_SERVER_ERROR, "CHECK_FAILED", "The check failed. Start again."),
-    };
-    tracing::info!(passed = verdict.passed, reason = reason_code(verdict.reason), "verification attempt");
-
-    if !verdict.passed {
-        return (StatusCode::OK, json!({ "passed": false, "reason": reason_code(verdict.reason) }));
-    }
-    let name = session::wire_name(challenge);
-    match s.attester.pass(&session_id, name, &headshot_sha256) {
-        Ok(attestation) => (
-            StatusCode::OK,
-            json!({ "passed": true, "reason": "passed", "challenge": name, "attestation": attestation }),
-        ),
-        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "SIGNING_FAILED", "The check failed. Start again."),
+        Ok(Ok(Outcome::Failed(reason))) => {
+            tracing::info!(passed = false, reason = reason.code(), "verification attempt");
+            (StatusCode::OK, json!({ "passed": false, "reason": reason.code() }))
+        }
+        Ok(Err(e)) => service_error(e),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "CHECK_FAILED", "The check failed. Start again."),
     }
 }
 
@@ -282,39 +250,50 @@ fn store_failed() -> Reply {
     fail(StatusCode::INTERNAL_SERVER_ERROR, "STORE_FAILED", "Could not reach the store. Try again.")
 }
 
-pub async fn store_headshot(s: &Core, owner: &str, registered: bool, body: HeadshotBody) -> Reply {
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+pub async fn store_headshot<P, S: HeadshotStore>(
+    s: &Core<P, S>,
+    owner: &str,
+    registered: bool,
+    body: HeadshotBody,
+) -> Reply {
     if !registered {
         return not_registered();
     }
-    // Only the shape can be checked: the content is ciphertext. A sealed box is the version byte 0x01, a 65-byte
-    // ephemeral key and a 16-byte tag around the JPEG, so anything shorter than 100 bytes is not one.
-    if body.sealed.len() > MAX_HEADSHOT_SEALED * 4 / 3 + 8 {
+    // Size bound before decoding; then only the SHAPE of a sealed box can be checked (the content is ciphertext):
+    // the library refuses plain image bytes.
+    if body.sealed.len() > MAX_SEALED_HEADSHOT * 4 / 3 + 8 {
         return fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request.");
     }
-    let Ok(sealed) = B64.decode(&body.sealed) else {
+    let Ok(bytes) = B64.decode(&body.sealed) else {
         return fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request.");
     };
-    if !(100..=MAX_HEADSHOT_SEALED).contains(&sealed.len()) || sealed[0] != 0x01 {
+    let Ok(sealed) = SealedHeadshot::from_bytes(bytes) else {
         return fail(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid request.");
-    }
-    match s.store.put(owner, sealed).await {
+    };
+    match s.store.put(owner, sealed, now_ms()).await {
         Ok(()) => (StatusCode::OK, json!({ "stored": true })),
         Err(_) => store_failed(),
     }
 }
 
-pub async fn read_headshot(s: &Core, owner: &str, registered: bool) -> Reply {
+pub async fn read_headshot<P, S: HeadshotStore>(s: &Core<P, S>, owner: &str, registered: bool) -> Reply {
     if !registered {
         return not_registered();
     }
     match s.store.get(owner).await {
-        Ok(Some(h)) => (StatusCode::OK, json!({ "sealed": B64.encode(&h.sealed), "createdAt": h.created_ms })),
+        Ok(Some(h)) => {
+            (StatusCode::OK, json!({ "sealed": B64.encode(h.sealed.as_bytes()), "createdAt": h.created_ms }))
+        }
         Ok(None) => fail(StatusCode::NOT_FOUND, "NO_HEADSHOT", "No headshot stored."),
         Err(_) => store_failed(),
     }
 }
 
-pub async fn remove_headshot(s: &Core, owner: &str, registered: bool) -> Reply {
+pub async fn remove_headshot<P, S: HeadshotStore>(s: &Core<P, S>, owner: &str, registered: bool) -> Reply {
     if !registered {
         return not_registered();
     }
@@ -329,42 +308,53 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    struct FakePose(Mutex<Vec<Verdict>>, Mutex<Vec<(usize, Challenge)>>);
-    impl FakePose {
-        fn new(v: Verdict) -> Arc<Self> {
-            Arc::new(Self(Mutex::new(vec![v]), Mutex::new(vec![])))
-        }
-    }
+    use hmmly_auth_core::{AttestationVerifier, generate_ed25519};
+    use hmmly_keys_core::seal;
+    use hmmly_verification_core::{
+        attest::{Attester, KeyProofExt},
+        channel::frame_context,
+        detect::{Challenge, Reason, Verdict},
+        store::MemoryStore,
+    };
+    use sha2::{Digest, Sha256};
+
+    /// Answers with a fixed verdict and records how many frames the detector got.
+    struct FakePose(Verdict, Arc<Mutex<Vec<usize>>>);
     impl PoseCheck for FakePose {
-        fn check(&self, frames: &[&[u8]], challenge: Challenge) -> Verdict {
-            self.1.lock().unwrap().push((frames.len(), challenge));
-            *self.0.lock().unwrap().last().unwrap()
+        fn check(&self, frames: &[&[u8]], _: Challenge) -> Verdict {
+            self.1.lock().unwrap().push(frames.len());
+            self.0
         }
     }
 
-    struct FakeAttester;
-    impl Attester for FakeAttester {
-        fn key_proof(&self, session_id: &str, challenge: &str, public_key_b64: &str) -> Result<String, String> {
-            Ok(format!("proof:{session_id}:{challenge}:{public_key_b64}"))
-        }
-        fn pass(&self, session_id: &str, challenge: &str, headshot_sha256: &str) -> Result<String, String> {
-            Ok(format!("pass:{session_id}:{challenge}:{headshot_sha256}"))
-        }
+    fn sha256_hex(bytes: &[u8]) -> String {
+        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    fn core(v: Verdict) -> (Core, Arc<FakePose>) {
-        let pose = FakePose::new(v);
+    /// The real attester with a fresh key pair; the public key is what the page and the authority pin.
+    fn attester() -> (Attester, Vec<u8>) {
+        let (private, public) = generate_ed25519().unwrap();
+        (Attester::new(&private, &public).unwrap(), public)
+    }
+
+    fn core_with_key(v: Verdict) -> (Core<FakePose, MemoryStore>, Arc<Mutex<Vec<usize>>>, Vec<u8>) {
+        let seen = Arc::new(Mutex::new(vec![]));
+        let (attester, public) = attester();
         (
             Core {
-                sessions: Sessions::default(),
-                store: Store::memory(),
+                service: Arc::new(Service::new(FakePose(v, seen.clone()), attester)),
+                store: MemoryStore::new(),
                 mode: Mode::Required,
-                pose: pose.clone(),
-                attester: Arc::new(FakeAttester),
                 busy: Arc::new(Semaphore::new(MAX_PARALLEL_CHECKS)),
             },
-            pose,
+            seen,
+            public,
         )
+    }
+
+    fn core(v: Verdict) -> (Core<FakePose, MemoryStore>, Arc<Mutex<Vec<usize>>>) {
+        let (c, seen, _) = core_with_key(v);
+        (c, seen)
     }
 
     const PASS: Verdict = Verdict { passed: true, reason: Reason::Passed };
@@ -376,9 +366,7 @@ mod tests {
         let public = B64.decode(reply["publicKey"].as_str().unwrap()).unwrap();
         let frames = (0..n)
             .map(|i| {
-                B64.encode(
-                    seal::seal(&public, format!("jpeg {i}").as_bytes(), &channel::frame_context(&sid, n, i)).unwrap(),
-                )
+                B64.encode(seal::seal(&public, format!("jpeg {i}").as_bytes(), &frame_context(&sid, n, i)).unwrap())
             })
             .collect();
         FramesBody { session_id: sid, frames }
@@ -386,33 +374,62 @@ mod tests {
 
     #[tokio::test]
     async fn a_guest_can_pass_and_gets_an_attestation_for_its_session() {
-        let (c, pose) = core(PASS);
+        let (c, seen, public) = core_with_key(PASS);
         let (st, reply) = start_session(&c, "guest-1");
         assert_eq!(st, StatusCode::OK);
         assert_eq!(reply["publicKey"].as_str().map(|k| B64.decode(k).unwrap().len()), Some(65));
-        assert!(reply["keyProof"].as_str().unwrap().starts_with("proof:"));
+        let sid = reply["sessionId"].as_str().unwrap().to_string();
+        // the key proof is a real token for the browser: it names the session, the challenge and exactly the key text sent
+        let verifier =
+            |aud: &str| AttestationVerifier::new().with_ed25519("verification", &public).unwrap().expect_audience(aud);
+        let proof = verifier("browser").verify_attestation::<KeyProofExt>(reply["keyProof"].as_str().unwrap()).unwrap();
+        assert_eq!((proof.sub.as_str(), proof.iss.as_str()), (sid.as_str(), "verification"));
+        assert_eq!(proof.ext.pk, reply["publicKey"].as_str().unwrap());
+        assert_eq!(proof.ext.challenge, reply["challenge"].as_str().unwrap());
         let body = browser_frames(&reply, 6);
         let (st, out) = run_check(&c, "guest-1", body).await;
         assert_eq!(st, StatusCode::OK, "{out}");
         assert_eq!(out["passed"], true);
-        // the pass names the session and carries the digest of the LAST frame (the headshot): "jpeg 5" is what browser_frames made
-        let sid = reply["sessionId"].as_str().unwrap();
-        assert_eq!(
-            out["attestation"],
-            json!(format!("pass:{sid}:{}:{}", out["challenge"].as_str().unwrap(), sha256_hex(b"jpeg 5")))
+        // the pass is for the authority (the consumer in bbn-auth) and carries the digest of the LAST frame (the headshot)
+        let pass = verifier("authority")
+            .verify_attestation::<bbn_auth::PassExt>(out["attestation"].as_str().unwrap())
+            .unwrap();
+        assert_eq!((pass.sub.as_str(), pass.aud.as_str()), (sid.as_str(), "authority"));
+        assert_eq!(pass.ext.challenge, out["challenge"].as_str().unwrap());
+        assert_eq!(pass.ext.hs, Some(sha256_hex(b"jpeg 5")), "\"jpeg 5\" is the last frame browser_frames made");
+        assert!(
+            verifier("browser").verify_attestation::<bbn_auth::PassExt>(out["attestation"].as_str().unwrap()).is_err(),
+            "a pass is no key proof"
         );
-        // the key proof names exactly the public key text the browser got
-        assert_eq!(
-            reply["keyProof"],
-            json!(format!(
-                "proof:{sid}:{}:{}",
-                reply["challenge"].as_str().unwrap(),
-                reply["publicKey"].as_str().unwrap()
-            ))
-        );
-        let seen = pose.1.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].0, 6, "the detector got all six frames, opened");
+        assert_eq!(*seen.lock().unwrap(), vec![6], "the detector got all six frames, opened");
+    }
+
+    /// The wire words the page knows: the library's codes are a compatibility contract with the browser.
+    #[test]
+    fn the_failure_reasons_keep_their_wire_words() {
+        for (reason, word) in [
+            (Reason::Passed, "passed"),
+            (Reason::TooFewFrames, "too_few_frames"),
+            (Reason::TooManyFrames, "too_many_frames"),
+            (Reason::BadImage, "bad_image"),
+            (Reason::ImageTooLarge, "image_too_large"),
+            (Reason::Static, "static"),
+            (Reason::NoHand, "no_hand"),
+            (Reason::WrongPose, "wrong_pose"),
+            (Reason::NoFace, "no_face"),
+            (Reason::NoBlink, "no_blink"),
+        ] {
+            assert_eq!(reason.code(), word);
+        }
+    }
+
+    #[test]
+    fn the_library_errors_answer_with_their_status_and_code() {
+        let (c, _) = core(PASS);
+        // an unknown session through the real service gives the library's own error value
+        let e = c.service.check(Instant::now(), "o", &"0".repeat(32), &vec![vec![0u8; 200]; 5]).unwrap_err();
+        let (st, out) = service_error(e);
+        assert_eq!((st, out["code"].clone()), (StatusCode::NOT_FOUND, json!("SESSION_GONE")));
     }
 
     #[tokio::test]
@@ -436,7 +453,7 @@ mod tests {
         let (_, reply) = start_session(&c, "alice");
         let (st, out) = run_check(&c, "mallory", browser_frames(&reply, 5)).await;
         assert_eq!((st, out["code"].clone()), (StatusCode::NOT_FOUND, json!("SESSION_GONE")));
-        assert!(pose.1.lock().unwrap().is_empty(), "nothing was decrypted or checked");
+        assert!(pose.lock().unwrap().is_empty(), "nothing was decrypted or checked");
         // and the stranger did not use up alice's session
         let (st, out) = run_check(&c, "alice", browser_frames(&reply, 5)).await;
         assert_eq!((st, out["passed"].clone()), (StatusCode::OK, json!(true)));
@@ -452,7 +469,7 @@ mod tests {
         wrong.session_id = a["sessionId"].as_str().unwrap().to_string();
         let (st, out) = run_check(&c, "a", wrong).await;
         assert_eq!((st, out["code"].clone()), (StatusCode::BAD_REQUEST, json!("FRAMES_REJECTED")));
-        assert!(pose.1.lock().unwrap().is_empty());
+        assert!(pose.lock().unwrap().is_empty());
         // altered frame
         let mut altered = browser_frames(&b, 5);
         let mut raw = B64.decode(&altered.frames[2]).unwrap();
@@ -461,7 +478,7 @@ mod tests {
         altered.frames[2] = B64.encode(raw);
         let (st, _) = run_check(&c, "b", altered).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
-        assert!(pose.1.lock().unwrap().is_empty());
+        assert!(pose.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -581,8 +598,8 @@ mod tests {
             ("not base64".to_string()),
             (B64.encode(vec![1u8; 99])),                      // too short to be a sealed box
             (B64.encode(not_sealed)),                         // not version 1
-            (B64.encode(vec![1u8; MAX_HEADSHOT_SEALED + 1])), // too large
-            ("A".repeat(MAX_HEADSHOT_SEALED * 2)),            // refused before decoding
+            (B64.encode(vec![1u8; MAX_SEALED_HEADSHOT + 1])), // too large
+            ("A".repeat(MAX_SEALED_HEADSHOT * 2)),            // refused before decoding
             (String::new()),
         ];
         for sealed in cases {
@@ -617,5 +634,31 @@ mod tests {
             head.contains(&["_gateway: ", "GatewayService"].concat()),
             "get_mode lost its gateway-only extractor: {head}"
         );
+    }
+
+    // Guard (the library cannot enforce these two): the size bounds and the free slot come BEFORE the library is
+    // called, and every route that takes a user is for the gateway only (pieces assembled so this test cannot
+    // satisfy itself).
+    #[test]
+    fn the_bounds_come_before_the_library_call_and_every_user_route_is_gateway_only() {
+        let src = include_str!("http.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let run = body.find(["pub async fn run_", "check"].concat().as_str()).expect("run_check");
+        let run = &body[run..];
+        let count = run.find(["MIN_FRAMES..", "=MAX_FRAMES"].concat().as_str()).expect("frame count bound");
+        let len = run.find(["MAX_SEALED_FRAME", " * 4 / 3"].concat().as_str()).expect("base64 length bound");
+        let decode = run.find(["B64.", "decode(f)"].concat().as_str()).expect("decoding");
+        let slot = run.find(["busy.clone().", "try_acquire_owned()"].concat().as_str()).expect("slot");
+        let call = run.find(["service.", "check("].concat().as_str()).expect("library call");
+        assert!(count < decode && len < decode, "the size bounds must come before any decoding");
+        assert!(decode < slot && slot < call, "a free slot must be taken before the library is called");
+        for handler in ["open_session", "check_frames", "put_headshot", "get_headshot", "delete_headshot"] {
+            let at = body.find(&format!("async fn {handler}(")).expect(handler);
+            let head = &body[at..at + 220];
+            assert!(
+                head.contains(&["From", "Gateway(identity)"].concat()),
+                "{handler} lost its gateway-only extractor"
+            );
+        }
     }
 }

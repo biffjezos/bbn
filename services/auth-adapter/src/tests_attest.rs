@@ -8,12 +8,15 @@ use std::{
 
 use hmmly_auth_core::{AttestationVerifier, UsedTokens, User, Verifier};
 use hmmly_auth_opaque::wire;
+use hmmly_verification_core::attest::{Attester, KeyProofExt};
 
 use super::tests_support::*;
 use super::*;
 
-fn issuer(keys: &Keys) -> AttestationIssuer {
-    AttestationIssuer::from_config(&keys.config(Role::VERIFICATION)).expect("valid issuer")
+/// The statements are signed by the verification library, exactly as the service does it (keys from our config).
+fn issuer(keys: &Keys) -> Attester {
+    let k = AttestationKeys::from_config(&keys.config(Role::VERIFICATION)).expect("keys");
+    Attester::new(&k.signing_key_pkcs8, &k.public_key).expect("valid issuer")
 }
 
 /// What a consumer does: the public key under the key id `verification`, its own audience.
@@ -129,22 +132,25 @@ fn public_keys_for_page_text(keys: &Keys, v: &KeyVars) -> Option<String> {
 }
 
 #[test]
-fn a_public_key_that_does_not_match_the_signing_key_stops_the_service_at_start() {
+fn the_service_gets_its_key_pair_and_the_library_refuses_a_pair_that_does_not_match() {
     let keys = Keys::new();
+    let ok = AttestationKeys::from_config(&keys.config(Role::VERIFICATION)).unwrap();
+    assert!(Attester::new(&ok.signing_key_pkcs8, &ok.public_key).is_ok());
+    // a public key that is not the pair of the signing key: the library stops the service at start
     let mut v = keys.vars(Role::VERIFICATION);
     v.attestation_public = Some(format!("verification:{}", Keys::new().attestation.public));
-    let cfg = AuthConfig::from_vars(Role::VERIFICATION, &v).unwrap();
-    assert!(AttestationIssuer::from_config(&cfg).err().unwrap().contains("must contain the public key"));
-    // listed under another key id: the issuer is always `verification`
+    let other = AttestationKeys::from_config(&AuthConfig::from_vars(Role::VERIFICATION, &v).unwrap()).unwrap();
+    assert_eq!(Attester::new(&other.signing_key_pkcs8, &other.public_key).err().unwrap().code(), "KEY_PAIR_MISMATCH");
+    // listed under another key id: this service's key is the one under `verification`
     let mut v = keys.vars(Role::VERIFICATION);
     v.attestation_public = Some(format!("other:{}", keys.attestation.public));
     let cfg = AuthConfig::from_vars(Role::VERIFICATION, &v).unwrap();
-    assert!(AttestationIssuer::from_config(&cfg).is_err());
+    assert!(AttestationKeys::from_config(&cfg).err().unwrap().contains("key id `verification`"));
     // junk
     let mut v = keys.vars(Role::VERIFICATION);
     v.attestation_signing = Some(wire::encode(b"not a pkcs8 key"));
-    let cfg = AuthConfig::from_vars(Role::VERIFICATION, &v).unwrap();
-    assert!(AttestationIssuer::from_config(&cfg).err().unwrap().contains("not a usable Ed25519 key"));
+    let junk = AttestationKeys::from_config(&AuthConfig::from_vars(Role::VERIFICATION, &v).unwrap()).unwrap();
+    assert_eq!(Attester::new(&junk.signing_key_pkcs8, &junk.public_key).err().unwrap().code(), "BAD_SIGNING_KEY");
 }
 
 #[test]

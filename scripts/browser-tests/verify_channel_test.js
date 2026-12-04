@@ -1,8 +1,9 @@
 // Browser test of ui/scripts/lib/verify-channel.js with the real hmmly-keys wasm (v0.4.1 sealed box).
 // Seals frames the way the page does, opens them the way the verification service does (same context string),
-// and checks the bindings. With FIXTURE_OUT=<file> it also writes the sealed frames as a fixture that the Rust
-// service's test opens (services/verification-service/tests/fixtures/js_sealed_frames.json), so the two
-// implementations stay in step.
+// and checks the bindings. With FIXTURE_OUT=<file> it also writes the sealed frames as a fixture. The Rust side is
+// the library hmmly-verification (core/tests/fixtures/js_sealed_frames.json, opened by its channel test): copy this
+// output over that file in a checkout of the pinned tag and run `cargo test -p hmmly-verification-core channel` to
+// prove the two implementations still agree (done for v0.1.0).
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '../../ui');

@@ -2,6 +2,18 @@
 
 > **Review status:** designed and written by AI agents only; no independent human cryptographic or security review.
 
+## Where the code lives (2026-12-04)
+
+The check itself (sealed frames, sessions, pose detector with its four embedded models, key proof and pass) is the
+owner's library **hmmly-verification** (`hmmly-verification-core`, git tag `v0.1.0`, contract: its `API.md`). This
+service is the application around it and keeps what the library cannot enforce: the HTTP routes and JSON, the request
+size bounds before any base64 decoding (3 MiB body, base64 length per frame), the bound on parallel checks (taken
+before the library is called), the registered-account rule for the headshot, `VERIFICATION_MODE`, gateway-only
+access, the MongoDB `HeadshotStore`, and the key pair (`bbn_auth::AttestationKeys`, from the env). The authority
+accepts a pass once (`AttestationConsumer`). Guard tests: `http.rs` (order of the bounds, gateway-only routes) and
+`bbn-auth` (library-signed tokens accepted by the consumer). Detector thresholds and models: change them in the
+library, not here. Fixture check with the browser code: `scripts/browser-tests/README.md`.
+
 ## Purpose and flow (owner-approved 2026-12-02)
 
 A guest proves a live person is present before registration. Footage is never stored.
@@ -66,7 +78,7 @@ that the account's owner passed it: it cannot be made without a live capture.
 ### Open
 - Step 4: the authority consumes a pass once (`UsedTokens::first_use` as ONE atomic insert, e.g. a Mongo unique `_id` with a
   TTL) and the gate requires it for register, login and the API; existing accounts: decision pending.
-- Accuracy of the detector on real webcams (tune `src/detect/thresholds.rs`).
+- Accuracy of the detector on real webcams (thresholds live in the library: `core/src/detect/thresholds.rs`).
 - The Mongo store is not integration-tested (no MongoDB in the development sandbox).
 
 ## Pose detection on the server (research result, 2026-12-02)
