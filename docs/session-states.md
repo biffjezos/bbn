@@ -89,3 +89,25 @@ setup code is the proof. Every other registration follows the verification mode.
 `authority-service/src/auth.rs` pins that the exemption flag is set in that one place only.
 
 Tokens issued before the 30-day lifetime clamp are not covered by it (test environment only).
+
+## Session limit (step B)
+
+An account holds at most `roles::max_sessions(role, channel)` sessions per channel at the same time: website user 2,
+venue manager 2, admin 3, any other role 1; script (api) 1 for every role. Guests are exempt. The limit is a table in
+one function, so raising it is one change.
+
+- **Where it lives:** collection `session_slots`, written only by the authority. One document per held session,
+  `_id` = `<account>:<web|api>:<k>`, with the token id, token version, issue time and `expiresAt` (TTL index).
+- **Opening a session:** the login claims a slot first (pending for 60 s), signs the token for it, then extends the
+  slot to the token's expiry. Two parallel logins are decided by the database (insert of a free slot, conditional
+  replace of a dead one), not by a read. A store error refuses the login (`503 SESSION_STORE`); losing the race
+  repeatedly gives `503 SESSION_BUSY`.
+- **A slot is dead (reusable)** when its token expired, the account's token version moved on, its token id was
+  revoked (logout, ended by the person), or (api) it was issued before the current API grant.
+- **At the limit** the login is refused: `403 SESSION_LIMIT`, with no word about the other sessions. The login form
+  then offers a box "End my other sessions and log in here"; a script sends `endOldSessions: true` (a strict boolean,
+  read only after the password proof). That revokes every session of the channel being logged into, never the other
+  channel, and then opens the new one.
+- **Script token lifetime:** admin setting `jwt_api_ttl_secs` (default 3600, minimum 60, cut to the library maximum;
+  a bad stored value means the default). The website keeps `jwt_user_ttl_secs`.
+- **Logout** revokes the token and gives the slot back; reauth only moves the slot's expiry forward.

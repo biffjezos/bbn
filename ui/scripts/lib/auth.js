@@ -188,8 +188,8 @@ export const Auth = (() => {
             }
         },
 
-        async login({ email, password }) {
-            const { exportKey, ...data } = await Api.login({ email, password, guestId: _guestId });
+        async login({ email, password, endOldSessions = false }) {
+            const { exportKey, ...data } = await Api.login({ email, password, guestId: _guestId, endOldSessions });
             // The export key goes to the crypto worker (the key unwrap needs it) and nowhere else.
             await loadClaimsFor(data.userId);
             await handOverSession(exportKey, data.userId);

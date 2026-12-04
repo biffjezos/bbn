@@ -212,16 +212,24 @@ function wireAuthForms() {
       const password = document.getElementById('loginPassword').value;
       const errorEl  = document.getElementById('loginError');
       const btn      = document.getElementById('loginSubmitBtn');
+      // The box is shown only after the server said the account is at its session limit; one tick is one use.
+      const endOldRow = document.getElementById('loginEndOldRow');
+      const endOldBox = document.getElementById('loginEndOld');
+      const endOldSessions = !endOldRow.classList.contains('d-none') && endOldBox.checked;
       errorEl.classList.add('d-none');
       btn.disabled = true;
+      let atLimit = false;
       try {
-        await Auth.login({ email, password });
+        await Auth.login({ email, password, endOldSessions });
         bootstrap.Modal.getInstance(document.getElementById('loginModal'))?.hide();
       } catch (err) {
+        atLimit = err.data?.code === 'SESSION_LIMIT';
         errorEl.textContent = err.message || t('app.login_failed.error');
         errorEl.classList.remove('d-none');
       } finally {
         document.getElementById('loginPassword').value = '';
+        endOldBox.checked = false;
+        endOldRow.classList.toggle('d-none', !atLimit);
         btn.disabled = false;
       }
     });

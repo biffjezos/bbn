@@ -394,4 +394,33 @@ mod tests {
         assert_eq!(prod.matches(&["extract_", "cookie("].concat()).count(), 2, "the definition and the one use");
         assert!(prod.contains(&["cookie_channel_", "ok(c.channel)"].concat()));
     }
+    /// The login page can end the account's other sessions, but only on a deliberate tick: the box starts hidden and
+    /// unticked, it appears only after the server's SESSION_LIMIT answer, it is read only while visible, one tick is one
+    /// use, and the request carries a real `true` or nothing.
+    #[test]
+    fn the_login_page_ends_old_sessions_only_on_a_deliberate_tick() {
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let page = squash(include_str!("../../../ui/scripts/boomboom.js"));
+        let api = squash(include_str!("../../../ui/scripts/lib/api.js"));
+        let html = squash(include_str!("../templates/partials/modal-login.html"));
+        let piece = |a: &str, b: &str| squash(&[a, b].concat());
+        assert!(html.contains(&piece("class=\"form-checkmb-3d-none\"", "id=\"loginEndOldRow\"")), "hidden at first");
+        assert!(
+            html.contains(&piece("id=\"loginEndOld\"", "/>")) && !html.contains("id=\"loginEndOld\"checked"),
+            "unticked"
+        );
+        assert!(
+            page.contains(&piece(
+                "constendOldSessions=!endOldRow.classList.contains('d-none')&&",
+                "endOldBox.checked;"
+            ))
+        );
+        assert!(
+            page.contains(&piece("atLimit=err.data?.code===", "'SESSION_LIMIT'")),
+            "shown only for the limit answer"
+        );
+        assert!(page.contains(&piece("endOldBox.checked=", "false;")), "one tick is one use");
+        assert!(page.contains(&piece("endOldRow.classList.toggle('d-none',", "!atLimit)")));
+        assert!(api.contains(&piece("endOldSessions===true?{endOldSessions:", "true}:{}")), "a real true or nothing");
+    }
 }
