@@ -87,6 +87,18 @@ impl Config {
 
 // ── App state ─────────────────────────────────────────────────────────────────
 
+/// The script token lifetime from the stored setting (bbn_auth::session_slots::api_ttl_secs: default 3600, bounds).
+async fn read_api_ttl(db: &Database) -> u64 {
+    let stored = db
+        .collection::<mongodb::bson::Document>("meta_settings")
+        .find_one(doc! { "key": bbn_auth::session_slots::API_TTL_KEY })
+        .await
+        .ok()
+        .flatten()
+        .and_then(|d| bbn_auth::session_slots::setting_value(&d));
+    bbn_auth::session_slots::api_ttl_secs(stored)
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Database,
@@ -94,6 +106,8 @@ pub struct AppState {
     pub opaque: Arc<BbnOpaque>,
     /// Cached user JWT TTL from admin_settings. Refreshed every 60 s.
     pub user_jwt_ttl_secs: Arc<RwLock<u64>>,
+    /// Cached lifetime of script (api) tokens (setting `jwt_api_ttl_secs`), same refresh.
+    pub api_jwt_ttl_secs: Arc<RwLock<u64>>,
     pub tiers_cache: Arc<TokioRwLock<Option<TiersCache>>>,
     pub features_cache: Arc<TokioRwLock<Option<FeaturesCache>>>,
     /// Who may use the app (admin exists? setup code set?), see gate.rs.
@@ -192,6 +206,7 @@ async fn main() {
         .and_then(|d| d.get_i64("value").ok())
         .unwrap_or(86_400) as u64;
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
+    let api_jwt_ttl_secs = Arc::new(RwLock::new(read_api_ttl(&db).await));
 
     // The live human check's pass is accepted once; without ATTESTATION_PUBLIC_KEYS the feature is off, the authority starts.
     let attestations = bbn_auth::AttestationConsumer::from_env(bbn_auth::Role::AUTHORITY, db.clone())
@@ -215,6 +230,7 @@ async fn main() {
         db,
         opaque: Arc::new(opaque),
         user_jwt_ttl_secs,
+        api_jwt_ttl_secs,
         tiers_cache: Arc::new(TokioRwLock::new(None)),
         features_cache: Arc::new(TokioRwLock::new(None)),
         gate: Arc::new(gate::Gate::new(cfg.setup_code)),
@@ -250,6 +266,7 @@ async fn main() {
                         .and_then(|d| d.get_i64("value").ok())
                         .unwrap_or(86_400) as u64;
                 *s.user_jwt_ttl_secs.write().unwrap() = v;
+                *s.api_jwt_ttl_secs.write().unwrap() = read_api_ttl(&s.db).await;
             }
         });
     }

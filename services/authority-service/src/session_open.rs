@@ -117,7 +117,11 @@ pub async fn open(state: &AppState, w: &Who<'_>) -> Result<String, Response> {
     Ok(token)
 }
 
-/// The token lifetime for a channel (the website's setting; the script lifetime is its own setting, see B5).
-pub fn ttl_for(state: &AppState, _channel: Channel) -> u64 {
-    *state.user_jwt_ttl_secs.read().unwrap()
+/// The token lifetime for a channel: the website's setting, or the script setting (`jwt_api_ttl_secs`). Login,
+/// registration and reauth all ask here, with the channel the session was decided to have.
+pub fn ttl_for(state: &AppState, channel: Channel) -> u64 {
+    match channel {
+        Channel::Web => *state.user_jwt_ttl_secs.read().unwrap(),
+        Channel::Api => *state.api_jwt_ttl_secs.read().unwrap(),
+    }
 }

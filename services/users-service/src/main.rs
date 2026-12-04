@@ -1136,6 +1136,14 @@ async fn seed_default_settings(db: &Database) {
             false,
         ),
         (
+            "jwt_api_ttl_secs",
+            3600,
+            "auth",
+            "Script (API) token lifetime (s)",
+            "Lifetime of tokens issued to scripts with API access, in seconds. Default: 3600 (1 h). Allowed: 60 and up (cut to the maximum).",
+            false,
+        ),
+        (
             "message_ttl_ms",
             14400000,
             "messages",
@@ -1307,6 +1315,23 @@ async fn admin_put_setting(
             StatusCode::BAD_REQUEST,
             Json(json!({
                 "error": format!("Lock timeouts must be between {LOCK_SECS_MIN} and {LOCK_SECS_MAX} seconds."),
+            })),
+        )
+            .into_response();
+    }
+    if key == bbn_auth::session_slots::API_TTL_KEY
+        && !(i64::try_from(bbn_auth::session_slots::API_TTL_MIN_SECS).unwrap_or(i64::MAX)
+            ..=i64::try_from(bbn_auth::MAX_USER_TOKEN_TTL_SECS).unwrap_or(i64::MAX))
+            .contains(&body.value)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": format!(
+                    "The script token lifetime must be between {} and {} seconds.",
+                    bbn_auth::session_slots::API_TTL_MIN_SECS,
+                    bbn_auth::MAX_USER_TOKEN_TTL_SECS
+                ),
             })),
         )
             .into_response();
@@ -2494,5 +2519,27 @@ mod api_access_grant_tests {
             let check = body.find(&["roles::admin_may_", "act("].concat());
             assert!(check.is_some(), "{name} must call roles::admin_may_act");
         }
+    }
+}
+
+#[cfg(test)]
+mod api_ttl_setting_tests {
+    /// The script token lifetime is seeded (default one hour) and the admin route refuses values outside the same
+    /// bounds the authority applies, before anything is saved.
+    #[test]
+    fn the_script_token_lifetime_is_seeded_and_bounded_on_save() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let b = squash(prod);
+        let piece = |a: &str, c: &str| squash(&[a, c].concat());
+        assert!(b.contains(&piece("\"jwt_api_ttl_secs\",3600,", "\"auth\"")), "seeded with the one-hour default");
+        let check = b.find(&piece("key==bbn_auth::session_slots::API_TTL_", "KEY&&")).expect("the bounds check");
+        let save = b.find(&piece("col.update_one(doc!{\"key\":&key}", ",doc!{\"$set\"")).expect("the save");
+        assert!(check < save, "bounds are checked before saving");
+        assert!(
+            b[check..save].contains(&piece("API_TTL_MIN_", "SECS"))
+                && b[check..save].contains("MAX_USER_TOKEN_TTL_SECS")
+        );
     }
 }

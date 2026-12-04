@@ -695,7 +695,7 @@ async fn auth_reauth_finish(
         return ApiRejection(e).into_response();
     }
     // Issue the fresh token first: if that fails the session stays locked.
-    let ttl = *state.user_jwt_ttl_secs.read().unwrap();
+    let ttl = crate::session_open::ttl_for(&state, claims.channel);
     let token = match state.auth.issue_reauthenticated_token(&claims, ttl) {
         Ok(t) => t,
         Err(e) => {
@@ -859,6 +859,24 @@ mod register_pass_tests {
             body.contains(&["end_old_sessions: Option<serde_json::", "Value>"].concat()),
             "raw value, not a lenient bool"
         );
+    }
+
+    /// The token lifetime comes from `session_open::ttl_for` (by channel) everywhere; the website's setting is not
+    /// read directly in the handlers, so a script session's reauth cannot get the website's lifetime.
+    #[test]
+    fn every_token_lifetime_is_chosen_by_channel() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let b = squash(body);
+        assert!(!b.contains(&["user_jwt_ttl_", "secs"].concat()), "a handler reads the website lifetime directly");
+        assert!(
+            b.contains(&squash(&["session_open::ttl_for(&state,claims.", "channel)"].concat())),
+            "reauth keeps its channel"
+        );
+        let open = squash(include_str!("session_open.rs").split("#[cfg(test)]").next().unwrap());
+        assert!(open.contains(&squash(&["ttl_secs:crate::session_open::ttl_for(state,w.", "channel)"].concat())));
+        assert!(open.contains(&squash(&["Channel::Api=>*state.api_jwt_ttl_", "secs.read()"].concat())));
     }
 
     /// Logout gives the slot back only after the token was revoked.

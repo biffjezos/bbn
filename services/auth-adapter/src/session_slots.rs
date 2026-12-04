@@ -72,6 +72,29 @@ pub fn parse_slot(d: &Document) -> Option<Slot> {
     })
 }
 
+/// Admin setting (`meta_settings`, key [`API_TTL_KEY`]): how long a script (api) token lives.
+pub const API_TTL_KEY: &str = "jwt_api_ttl_secs";
+/// One hour: a script that is used keeps asking for new tokens, one that is forgotten ends by itself.
+pub const API_TTL_DEFAULT_SECS: u64 = 3600;
+/// Shortest accepted lifetime.
+pub const API_TTL_MIN_SECS: u64 = 60;
+
+/// The api token lifetime from the stored setting. A missing value or one below the minimum (zero, negative, odd)
+/// falls back to the default; one above the library's maximum is cut to it. The ONE rule: the authority applies it
+/// when it issues, the admin route applies the same bounds when it saves.
+pub fn api_ttl_secs(stored: Option<i64>) -> u64 {
+    match stored.map(u64::try_from) {
+        Some(Ok(v)) if v >= API_TTL_MIN_SECS => v.min(crate::MAX_USER_TOKEN_TTL_SECS),
+        _ => API_TTL_DEFAULT_SECS,
+    }
+}
+
+/// The value of a stored setting document as a whole number (the driver gives i32 or i64 depending on how it was
+/// written).
+pub fn setting_value(d: &Document) -> Option<i64> {
+    d.get_i64("value").ok().or_else(|| d.get_i32("value").ok().map(i64::from))
+}
+
 /// What came of one attempt to take a slot.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Claim {
@@ -236,6 +259,25 @@ mod tests {
         let mut d = slot_doc("a", Channel::Web, 0, "j", 1, 1, 100);
         d.insert("expiresAt", "tomorrow");
         assert!(parse_slot(&d).is_none());
+    }
+
+    #[test]
+    fn the_api_lifetime_is_the_setting_within_bounds_and_the_default_otherwise() {
+        assert_eq!(api_ttl_secs(None), 3600);
+        assert_eq!(api_ttl_secs(Some(7200)), 7200);
+        assert_eq!(api_ttl_secs(Some(60)), 60);
+        for bad in [59, 0, -1, i64::MIN] {
+            assert_eq!(api_ttl_secs(Some(bad)), 3600, "{bad} is not accepted");
+        }
+        assert_eq!(api_ttl_secs(Some(i64::MAX)), crate::MAX_USER_TOKEN_TTL_SECS, "too long is cut to the maximum");
+    }
+
+    #[test]
+    fn a_setting_value_may_be_stored_as_either_integer_width() {
+        assert_eq!(setting_value(&doc! { "value": 5_i64 }), Some(5));
+        assert_eq!(setting_value(&doc! { "value": 5_i32 }), Some(5));
+        assert_eq!(setting_value(&doc! { "value": "5" }), None);
+        assert_eq!(setting_value(&doc! {}), None);
     }
 
     #[test]
