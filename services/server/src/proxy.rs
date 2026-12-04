@@ -33,7 +33,7 @@ const HOP_HEADERS: &[&str] = &[
 // ── HTTP proxy ───────────────────────────────────────────
 
 /// `POST /api/auth/logout`: a request with a bearer token (a script) takes the proxy's path, which only lets an
-/// api-user token through and revokes it at the authority; everything else (the website's cookie) goes to
+/// api-channel token through and revokes it at the authority; everything else (the website's cookie) goes to
 /// `session::logout` with its website and CSRF checks.
 pub async fn logout(
     State(state): State<Arc<AppState>>,
@@ -292,7 +292,7 @@ mod tests_ws_auth {
         }
     }
 
-    /// Source tripwire: a bearer on logout must go through the proxy's api-user check, never around it, and the
+    /// Source tripwire: a bearer on logout must go through the proxy's api-channel check, never around it, and the
     /// cookie path must keep its website and CSRF checks.
     #[test]
     fn a_bearer_logout_takes_the_api_user_path_and_the_cookie_logout_keeps_its_checks() {

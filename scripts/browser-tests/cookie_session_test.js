@@ -11,7 +11,7 @@ const KP = crypto.generateKeyPairSync('ed25519');
 const PUB = KP.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 function jwt(claims) {
-  const now = Math.floor(Date.now() / 1000), h = b64({ alg: 'EdDSA', typ: 'JWT', kid: 'k1' }), p = b64({ iat: now, exp: now + 600, tv: 1, ...claims });
+  const now = Math.floor(Date.now() / 1000), h = b64({ alg: 'EdDSA', typ: 'JWT', kid: 'k1' }), p = b64({ iat: now, exp: now + 600, tv: 1, ch: 'web', ...claims });
   return `${h}.${p}.${crypto.sign(null, Buffer.from(`${h}.${p}`), KP.privateKey).toString('base64url')}`;
 }
 const seen = []; // what the gateway received
@@ -22,7 +22,7 @@ const gw = http.createServer((q, r) => {
     const send = (o, s = 200) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
     if (q.url === '/api/auth/session') return revoked ? send({ error: 'Token revoked.', code: 'TOKEN_REVOKED' }, 401) : send({ sub: 'x' });
     if (q.url === '/api/auth/guest') return send({ token: jwt({ sub: 'guest-1', role: 'guest', tier: 'guest', account_type: 'guest' }), expiresIn: 900000 });
-    if (q.url === '/api/auth/login/finish') { const role = q.headers['x-test-role'] || 'admin'; return send({ token: jwt({ sub: '65f000000000000000000001', role, tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm', tier: 'regular', role, accountType: 'user' }); }
+    if (q.url === '/api/auth/login/finish') { const role = q.headers['x-test-role'] || 'admin', ch = q.headers['x-test-channel'] || 'web'; return send({ token: jwt({ sub: '65f000000000000000000001', role, ch, tier: 'regular', account_type: 'user' }), nickname: 'Biff', sex: 'm', tier: 'regular', role, accountType: 'user' }); }
     send({ ok: true });
   });
 }).listen(GW);
@@ -86,12 +86,12 @@ const gw = http.createServer((q, r) => {
     await p.evaluate(async () => { await window.Auth.logout(); });
     const g = await p.evaluate(() => fetch('/api/session').then(r => r.json()));
     check('Auth.logout ends in a guest session', g.authenticated && g.role === 'guest', JSON.stringify(g));
-    // only an api-user gets its token in the login answer (a script account asks for it); the website's accounts never do
-    const loginBody = role => fetch(base + '/api/auth/login/finish', { method: 'POST', headers: { 'content-type': 'application/json', 'X-Requested-With': 'bbn', 'Sec-Fetch-Site': 'same-origin', 'X-Test-Role': role }, body: '{}' }).then(r => r.json());
-    const lb1 = await loginBody('api-user'), lb2 = await loginBody('user');
-    check('an api-user gets its token in the login answer', typeof lb1.token === 'string' && lb1.token.length > 40 && !!lb1.userId);
-    check('an ordinary account does not (cookie only)', lb2.token === undefined && !!lb2.userId);
-    // the API is closed: only /api/health is open; scripts need an api-user bearer token; everything else must come from the site
+    // only a script (api channel) session gets its token in the login answer, and then no cookie; the website channel never does
+    const loginRaw = channel => fetch(base + '/api/auth/login/finish', { method: 'POST', headers: { 'content-type': 'application/json', 'X-Requested-With': 'bbn', 'Sec-Fetch-Site': 'same-origin', 'X-Test-Role': 'user', 'X-Test-Channel': channel }, body: '{}' });
+    const lr1 = await loginRaw('api'), lb1 = await lr1.json(), lr2 = await loginRaw('web'), lb2 = await lr2.json();
+    check('an api-channel login gets its token in the answer and no cookie', typeof lb1.token === 'string' && lb1.token.length > 40 && !!lb1.userId && !lr1.headers.get('set-cookie'));
+    check('a website-channel login does not get it (cookie only)', lb2.token === undefined && !!lb2.userId && /bbn_tok=/.test(lr2.headers.get('set-cookie') || ''));
+    // the API is closed: only /api/health is open; scripts need an api-channel bearer token; everything else must come from the site
     const raw = (p_, headers = {}, method = 'GET') => fetch(base + p_, { method, headers: { 'content-type': 'application/json', ...headers } });
     const same = { 'Sec-Fetch-Site': 'same-origin' };
     check('/api/health is open to everybody', (await raw('/api/health')).status === 200);
@@ -101,16 +101,27 @@ const gw = http.createServer((q, r) => {
     check('a cross-site request is refused', (await raw('/api/config/client', { 'Sec-Fetch-Site': 'cross-site' })).status === 403);
     const ordinary = jwt({ sub: '65f000000000000000000001', role: 'user', tier: 'unrestricted', account_type: 'user' });
     const admin = jwt({ sub: '65f000000000000000000003', role: 'admin', tier: 'regular', account_type: 'user' });
-    const apiUser = jwt({ sub: '65f000000000000000000002', role: 'api-user', tier: 'regular', account_type: 'user' });
-    const apiUserGuestTier = jwt({ sub: '65f000000000000000000004', role: 'api-user', tier: 'guest', account_type: 'user' });
+    const apiUser = jwt({ sub: '65f000000000000000000002', role: 'user', ch: 'api', tier: 'regular', account_type: 'user' });
+    const apiUserGuestTier = jwt({ sub: '65f000000000000000000004', role: 'user', ch: 'api', tier: 'guest', account_type: 'user' });
     const asBearer = t => raw('/api/users/me', { Authorization: `Bearer ${t}` });
     const r1 = await asBearer(ordinary);
-    check('a bearer token of an ordinary account is refused (API_ACCESS_REQUIRED)', r1.status === 403 && (await r1.json()).code === 'API_ACCESS_REQUIRED');
-    check('an admin\'s bearer token is refused too (admins use the website)', (await asBearer(admin)).status === 403);
-    check('an api-user stays allowed at any tier (even guest tier)', (await asBearer(apiUserGuestTier)).status === 200);
+    check('a website-channel token as a bearer is refused (API_ACCESS_REQUIRED)', r1.status === 403 && (await r1.json()).code === 'API_ACCESS_REQUIRED');
+    check('an admin\'s website token as a bearer is refused too', (await asBearer(admin)).status === 403);
+    check('an api-channel token stays allowed at any tier (even guest tier)', (await asBearer(apiUserGuestTier)).status === 200);
     check('a garbage bearer token is refused', (await asBearer('garbage')).status === 403);
-    check('an api-user bearer token passes without browser headers', (await asBearer(apiUser)).status === 200);
-    check('an api-user may also call a closed entry point with its token', (await raw('/api/config/client', { Authorization: `Bearer ${apiUser}` })).status === 200);
+    check('an api-channel bearer token passes without browser headers', (await asBearer(apiUser)).status === 200);
+    check('an api-channel token may also call a closed entry point', (await raw('/api/config/client', { Authorization: `Bearer ${apiUser}` })).status === 200);
+    // an admin's script session never reaches the admin API; odd paths are not trusted; a script token in a cookie is refused
+    const adminApi = jwt({ sub: '65f000000000000000000003', role: 'admin', ch: 'api', tier: 'regular', account_type: 'user' });
+    const asAdminBearer = path => raw(path, { Authorization: `Bearer ${adminApi}` });
+    const ar = await asAdminBearer('/api/admin/users');
+    check('an admin\'s api session is refused on /api/admin (ADMIN_WEB_ONLY)', ar.status === 403 && (await ar.json()).code === 'ADMIN_WEB_ONLY');
+    check('same with another letter case', (await asAdminBearer('/api/ADMIN/users')).status === 403);
+    check('an escaped path is refused for a bearer', (await asAdminBearer('/api/%61dmin/users')).status === 403);
+    check('a dot-dot path is refused for a bearer', (await asAdminBearer('/api/users/../admin/users')).status === 403);
+    check('an admin\'s api session may use the other routes', (await asAdminBearer('/api/users/me')).status === 200);
+    const ck = await raw('/api/users/me', { ...same, 'X-Requested-With': 'bbn', Cookie: `bbn_tok=${apiUser}` });
+    check('a script token in the cookie is refused', ck.status === 403 && (await ck.json()).code === 'API_ACCESS_REQUIRED');
     // logout clears the cookie
     const out = await p.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'bbn' } }).then(r => r.status));
     const after = (await ctx.cookies()).find(c => c.name === 'bbn_tok');

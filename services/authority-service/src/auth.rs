@@ -524,15 +524,6 @@ async fn auth_login_finish(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": error, "code": code }))).into_response();
     }
 
-    // An api-user must have passed the live human check; the same rule is applied on every request (verify.rs).
-    if bbn_auth::roles::needs_verification(&role) && user.verified_at.is_none() {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "This account is not verified.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED })),
-        )
-            .into_response();
-    }
-
     if let Some(ref guest_id) = body.guest_id {
         if !guest_id.is_empty() {
             let c_locs = state.db.collection::<mongodb::bson::Document>("locations");
@@ -760,19 +751,6 @@ mod register_pass_tests {
         let set = m.lines().position(|l| l.trim() == "true").unwrap();
         let set_at: usize = m.lines().take(set).map(|l| l.len() + 1).sum();
         assert!(arm < matched && matched < set_at, "true only after the setup code matched, inside the SetupOpen arm");
-    }
-
-    /// An api-user gets no token without the live human check: the rule comes before the token is made.
-    #[test]
-    fn an_unverified_api_user_gets_no_token() {
-        let src = include_str!("auth.rs");
-        let body = src.split("#[cfg(test)]").next().unwrap();
-        let start = body.find("async fn auth_login_finish(").expect("login finish");
-        let handler = &body[start..];
-        let rule = handler.find(&["roles::needs_", "verification(&role)"].concat()).expect("the rule");
-        let refuse = rule + handler[rule..].find("verified::ACCOUNT_NOT_VERIFIED").expect("the refusal");
-        let token = handler.find("issue_user_token(").expect("the token");
-        assert!(rule < refuse && refuse < token, "refuse before a token exists");
     }
 
     /// A script (api) session is decided after the password proof and before the token exists, by the one rule in

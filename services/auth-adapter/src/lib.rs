@@ -69,7 +69,7 @@ pub struct BbnExt {
 #[derive(Debug, Clone)]
 pub struct UserClaims {
     pub sub: String,
-    /// `"user" | "admin" | "venue_manager" | "api-user" | "guest"`
+    /// `"user" | "admin" | "venue_manager" | "guest"`
     pub role: String,
     pub tier: Option<String>,
     /// Token version.

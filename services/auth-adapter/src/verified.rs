@@ -6,7 +6,7 @@ use mongodb::{
     bson::{Document, doc, oid::ObjectId},
 };
 
-/// The error code for an account that is not verified (api-user login/use, giving it the api-user role). The camera
+/// The error code for an account that is not verified (a script login/use, giving the API grant). The camera
 /// message at registration is a different case and has its own code.
 pub const ACCOUNT_NOT_VERIFIED: &str = "ACCOUNT_NOT_VERIFIED";
 
