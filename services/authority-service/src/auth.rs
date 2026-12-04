@@ -601,7 +601,9 @@ mod register_pass_tests {
     fn the_first_admin_needs_no_pass_but_everybody_else_does() {
         let src = include_str!("auth.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
-        assert!(body.contains(&["let needs_pass = !admin_", "registration &&"].concat()));
+        // layout-independent: the formatter may break the line anywhere
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        assert!(squash(body).contains(&squash(&["let needs_pass = !admin_", "registration &&"].concat())));
     }
 
     /// Owner decision (2026-12-03): the camera check is waived ONLY for the first admin, i.e. while the app is closed

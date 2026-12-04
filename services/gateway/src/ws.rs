@@ -416,14 +416,16 @@ mod open_socket_tests {
     fn both_sockets_watch_their_session_while_open() {
         let src = include_str!("ws.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
-        assert_eq!(body.matches("spawn_session_watch(state.clone()").count(), 2, "location and messages socket");
-        assert_eq!(body.matches("if ended.load(Ordering::SeqCst) { break; }").count(), 2, "reader loops stop once ended");
+        // layout-independent: the formatter may break lines anywhere, so compare without whitespace
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        assert_eq!(squash(body).matches(&squash("spawn_session_watch(state.clone()")).count(), 2, "location and messages socket");
+        assert_eq!(squash(body).matches(&squash("if ended.load(Ordering::SeqCst) { break; }")).count(), 2, "reader loops stop once ended");
         let w = body.find("fn spawn_session_watch(").expect("watcher");
-        let watcher = &body[w..w + body[w..].find("\n}\n").unwrap()];
-        assert!(watcher.contains("crate::guards::token_check("));
-        assert!(watcher.contains(&["ws_close(4003, \"Session ", "locked\")"].concat()));
-        assert!(watcher.contains(&["ws_close(4001, \"Session ", "ended\")"].concat()));
-        assert!(watcher.contains("h.abort()"), "the polling tasks are stopped");
-        assert!(watcher.contains(&["TokenCheck::Valid | crate::guards::TokenCheck::", "Unavailable => continue"].concat()), "a transient failure cuts nobody off");
+        let watcher = squash(&body[w..w + body[w..].find("\n}\n").unwrap()]);
+        assert!(watcher.contains(&squash("crate::guards::token_check(")));
+        assert!(watcher.contains(&squash(&["ws_close(4003, \"Session ", "locked\")"].concat())));
+        assert!(watcher.contains(&squash(&["ws_close(4001, \"Session ", "ended\")"].concat())));
+        assert!(watcher.contains(&squash("h.abort()")), "the polling tasks are stopped");
+        assert!(watcher.contains(&squash(&["TokenCheck::Valid | crate::guards::TokenCheck::", "Unavailable => continue"].concat())), "a transient failure cuts nobody off");
     }
 }

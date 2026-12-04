@@ -396,16 +396,18 @@ mod verify_limit_tests {
     // pieces so that this test's own text cannot satisfy them.
     #[test]
     fn the_real_router_wires_the_verification_routes_with_their_own_limit() {
-        let src = include_str!("main.rs");
+        // layout-independent: the formatter may break lines anywhere, so compare without whitespace
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let src = squash(include_str!("main.rs"));
         let frames = [".route(\"/api/verify/frames\",  ", "post(verify_frames)", ".layer(DefaultBodyLimit::max(VERIFY_FRAMES_BODY_LIMIT))"].concat();
         let session = [".route(\"/api/verify/session\", ", "post(verify_session))"].concat();
-        assert!(src.contains(&frames), "the frames route lost its own body limit");
-        assert!(src.contains(&session), "the session route is not wired");
+        assert!(src.contains(&squash(&frames)), "the frames route lost its own body limit");
+        assert!(src.contains(&squash(&session)), "the session route is not wired");
         let headshot = [".route(\"/api/verify/headshot\", ", "get(verify_headshot_get).put(verify_headshot_put).delete(verify_headshot_delete)", ".layer(DefaultBodyLimit::max(VERIFY_HEADSHOT_BODY_LIMIT))"].concat();
-        assert!(src.contains(&headshot), "the headshot route lost its own body limit");
+        assert!(src.contains(&squash(&headshot)), "the headshot route lost its own body limit");
         // and no other route may carry that larger limit
         let larger = [".layer(DefaultBodyLimit::max(", "VERIFY_FRAMES_BODY_LIMIT"].concat();
-        assert_eq!(src.matches(&larger).count(), 3, "the limit belongs to the real frames route only (the other two are this test: its model router and its pattern)");
+        assert_eq!(src.matches(&squash(&larger)).count(), 3, "the limit belongs to the real frames route only (the other two are this test: its model router and its pattern)");
     }
 
     // Guard: deleting an account asks the verification service to delete the sealed headshot BEFORE the account itself
