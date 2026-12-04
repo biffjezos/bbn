@@ -2,6 +2,7 @@
 name    = "location-service"
 version = "0.1.0"
 edition = "2024"
+publish = false
 
 [dependencies]
 bbn-auth = { path = "../auth-adapter" }
