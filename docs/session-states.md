@@ -128,6 +128,9 @@ Rules:
 - A socket **with** an Origin is a website socket: the Origin must be ours, the token comes from the session cookie
   (put into the first frame by the public server) and a `ticket` frame is refused. A socket **without** an Origin
   takes the ticket way only: a `token` frame is refused and the public server reads no cookie for it.
+  Sockets without an Origin now reach the gateway and wait for their first frame under the same 3 s first-frame
+  timeout as every socket (no new exposure: a non-browser client could always forge an Origin; a browser always sends
+  one, so a cross-site page cannot reach the ticket way).
 - The socket token is minted by the authority only, carries identical claims to the session's token, expires no later
   than the ticket's session slot, stays inside the gateway's socket task and is never sent to the client or logged.
   Revocation by token id, token version or grant applies to it, and the 10 s watcher re-check covers it like any socket.
