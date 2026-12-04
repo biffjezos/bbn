@@ -408,7 +408,6 @@ async fn auth_register_finish(
             account_type: "user",
             channel: bbn_auth::roles::Channel::Web,
             grant_secs: None,
-            end_old: false,
         },
     )
     .await
@@ -471,10 +470,6 @@ struct LoginFinishBody {
     /// Where the session will live: the website (default) or a script. A strict enum: any other word is refused.
     #[serde(default)]
     channel: Option<bbn_auth::roles::Channel>,
-    /// End this channel's old sessions if the account is at its limit. Read only after the password proof, and only
-    /// a real boolean counts (anything else is refused).
-    #[serde(default, rename = "endOldSessions")]
-    end_old_sessions: Option<serde_json::Value>,
 }
 
 async fn auth_login_finish(
@@ -534,19 +529,12 @@ async fn auth_login_finish(
         return (StatusCode::FORBIDDEN, Json(json!({ "error": error, "code": code }))).into_response();
     }
 
-    // Read after the proof (and after the channel decision), so a wrong password learns nothing about this field.
-    let end_old = match &body.end_old_sessions {
-        None => false,
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "endOldSessions must be true or false.", "code": "INVALID_END_OLD_SESSIONS" })),
-            )
-                .into_response();
-        }
+    // The grant moment counts only while the grant stands: without `apiAccess` the account's script sessions are dead.
+    let grant_secs = if user.api_access == Some(true) {
+        user.api_granted_at.and_then(|d| u64::try_from(d.timestamp_millis() / 1000).ok())
+    } else {
+        None
     };
-    let grant_secs = user.api_granted_at.and_then(|d| u64::try_from(d.timestamp_millis() / 1000).ok());
     let token = match crate::session_open::open(
         &state,
         &crate::session_open::Who {
@@ -557,7 +545,6 @@ async fn auth_login_finish(
             account_type: &user.account_type,
             channel,
             grant_secs,
-            end_old,
         },
     )
     .await
@@ -812,6 +799,23 @@ mod register_pass_tests {
         assert!(!h[token..].contains(&piece("Channel::", "Web,grant_secs")), "no hard-coded channel in login/finish");
     }
 
+    /// The grant moment handed to the slots (it decides which script sessions are still alive) exists only while
+    /// `apiAccess` is true: a grant that was taken away must not keep script sessions alive.
+    #[test]
+    fn the_grant_moment_counts_only_while_the_grant_stands() {
+        let src = include_str!("auth.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let start = body.find("async fn auth_login_finish(").expect("login finish");
+        let h = squash(&body[start..start + body[start..].find("\n}\n").unwrap()]);
+        let piece = |a: &str, b: &str| squash(&[a, b].concat());
+        let at = h.find(&piece("let grant_", "secs=")).expect("grant_secs is decided in login/finish");
+        let cond = h[at..].find(&piece("user.api_access", "==Some(true)")).expect("condition on apiAccess");
+        let used = h.find(&piece("session_open::", "open(")).expect("open");
+        assert!(at < at + cond && at + cond < used, "decided from apiAccess before the session is opened");
+        assert!(h[at..used].contains("else{None}"), "no grant means no grant moment");
+    }
+
     /// Every registered account's token is issued through `session_open::open` (which claims a slot first), so no
     /// issuer can bypass the session limit: `issue_user_token(` is called nowhere else in this service, and `open`
     /// claims the slot BEFORE it signs and extends AFTER.
@@ -837,28 +841,22 @@ mod register_pass_tests {
         assert!(open.contains(&piece("release", "().await")), "a failed signing gives the slot back");
     }
 
-    /// `endOldSessions` is a strict boolean, read after the proof and the channel rule, before the session is opened;
-    /// the guest's leftovers are deleted only after the session was opened.
+    /// A login replaces the account's session (owner, 2026-12-04): there is no switch to read, the request carries no
+    /// "end old sessions" field, and the guest's data goes only after the session was opened.
     #[test]
-    fn end_old_sessions_is_a_strict_bool_read_after_the_proof() {
+    fn a_login_has_no_end_old_sessions_switch_and_the_guests_data_goes_after_the_session_opened() {
         let src = include_str!("auth.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
         let squash = |t: &str| t.split_whitespace().collect::<String>();
         let piece = |a: &str, b: &str| squash(&[a, b].concat());
+        assert!(!squash(body).contains(&piece("end_old", "_sessions")), "no such field");
+        assert!(!squash(body).contains(&piece("end", "_old")), "no such switch");
+        assert!(!squash(include_str!("session_open.rs")).contains(&piece("end", "_old")), "no such switch in open");
         let start = body.find("async fn auth_login_finish(").expect("login finish");
         let h = squash(&body[start..start + body[start..].find("\n}\n").unwrap()]);
-        let rule = h.find(&piece("api_access::channel_", "login(")).expect("rule");
-        let read = h.find(&piece("body.end_old_", "sessions")).expect("the read");
-        let strict = h.find(&piece("Some(serde_json::Value::", "Bool(b))=>*b")).expect("bool arm");
-        let refuse = h.find(&piece("INVALID_END_OLD_", "SESSIONS")).expect("any other value is refused");
         let open = h.find(&piece("session_open::", "open(")).expect("open");
         let guest = h.find(&piece("c_locs.delete_", "one(")).expect("guest cleanup");
-        assert!(rule < read && read < strict && strict < refuse && refuse < open, "read after the rule, before open");
         assert!(open < guest, "the guest's data goes only after the login succeeded");
-        assert!(
-            body.contains(&["end_old_sessions: Option<serde_json::", "Value>"].concat()),
-            "raw value, not a lenient bool"
-        );
     }
 
     /// The token lifetime comes from `session_open::ttl_for` (by channel) everywhere; the website's setting is not

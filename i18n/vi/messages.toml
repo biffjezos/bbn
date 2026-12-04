@@ -53,7 +53,6 @@ login.password.label     = "Mật khẩu"
 login.submit.button      = "Đăng nhập"
 login.no_account.text    = "Chưa có tài khoản?"
 login.register_link.text = "Tạo ngay"
-login.end_old_sessions.label = "Kết thúc các phiên khác của tôi và đăng nhập tại đây"
 
 # ── register ────────────────────────────────────────────────────
 register.title.heading        = "Tạo tài khoản"
@@ -533,7 +532,6 @@ errors.api_access_not_allowed.error = "Tài khoản này không thể có quyề
 errors.setup_code_invalid.error            = "Mã thiết lập quản trị sai."
 errors.setup_locked.error                  = "Nhập sai mã quá nhiều lần. Hãy thử lại sau."
 errors.session_expired.error             = "Phiên của bạn đã hết hạn. Vui lòng đăng nhập lại."
-errors.session_limit.error = "Tài khoản này đã đạt số phiên đang mở tối đa. Hãy đánh dấu vào ô bên dưới để kết thúc các phiên khác, rồi đăng nhập lại."
 errors.session_try_again.error = "Hiện không thể mở phiên. Vui lòng thử lại."
 errors.registered_required.error         = "Vui lòng đăng nhập hoặc đăng ký tài khoản để thực hiện việc này."
 errors.email_in_use.error                = "Email này đã được sử dụng."

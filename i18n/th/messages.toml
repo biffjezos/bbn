@@ -53,7 +53,6 @@ login.password.label     = "รหัสผ่าน"
 login.submit.button      = "เข้าสู่ระบบ"
 login.no_account.text    = "ยังไม่มีบัญชี?"
 login.register_link.text = "สร้างเลย"
-login.end_old_sessions.label = "ออกจากเซสชันอื่นของฉันและเข้าสู่ระบบที่นี่"
 
 # ── register ────────────────────────────────────────────────────
 register.title.heading        = "สร้างบัญชี"
@@ -533,7 +532,6 @@ errors.api_access_not_allowed.error = "บัญชีนี้ไม่สา�
 errors.setup_code_invalid.error            = "รหัสตั้งค่าผู้ดูแลไม่ถูกต้อง"
 errors.setup_locked.error                  = "ใส่รหัสผิดบ่อยเกินไป โปรดลองใหม่ภายหลัง"
 errors.session_expired.error             = "เซสชันหมดอายุแล้ว กรุณาเข้าสู่ระบบอีกครั้ง"
-errors.session_limit.error = "บัญชีนี้มีเซสชันที่เปิดอยู่ครบจำนวนสูงสุดแล้ว ทำเครื่องหมายในช่องด้านล่างเพื่อสิ้นสุดเซสชันอื่น แล้วเข้าสู่ระบบอีกครั้ง"
 errors.session_try_again.error = "ไม่สามารถเปิดเซสชันได้ในขณะนี้ กรุณาลองอีกครั้ง"
 errors.registered_required.error         = "กรุณาเข้าสู่ระบบหรือสมัครบัญชีเพื่อทำสิ่งนี้"
 errors.email_in_use.error                = "อีเมลนี้ถูกใช้แล้ว"

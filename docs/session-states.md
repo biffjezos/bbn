@@ -90,24 +90,25 @@ setup code is the proof. Every other registration follows the verification mode.
 
 Tokens issued before the 30-day lifetime clamp are not covered by it (test environment only).
 
-## Session limit (step B)
+## One session per account (step B, owner 2026-12-04)
 
-An account holds at most `roles::max_sessions(role, channel)` sessions per channel at the same time: website user 2,
-venue manager 2, admin 3, any other role 1; script (api) 1 for every role. Guests are exempt. The limit is a table in
-one function, so raising it is one change.
+An account holds ONE session at a time, whatever its role and channel (`roles::max_sessions`): a website session or a
+script (api) session, never both. Two sessions would mean two locations (GPS, HTML5 and IP positions differ). Guests
+are exempt. A new login replaces the old session, on either channel; there is no box to tick and no request field.
 
-- **Where it lives:** collection `session_slots`, written only by the authority. One document per held session,
-  `_id` = `<account>:<web|api>:<k>`, with the token id, token version, issue time and `expiresAt` (TTL index).
-- **Opening a session:** the login claims a slot first (pending for 60 s), signs the token for it, then extends the
-  slot to the token's expiry. Two parallel logins are decided by the database (insert of a free slot, conditional
-  replace of a dead one), not by a read. A store error refuses the login (`503 SESSION_STORE`); losing the race
-  repeatedly gives `503 SESSION_BUSY`.
+- **Where it lives:** collection `account_sessions`, written only by the authority. One document per held session,
+  `_id` = `<account>:<k>`, with the channel (`web`/`api`), token id, token version, issue time and `expiresAt` (TTL
+  index). (The first design used `session_slots`, one pool per channel; its leftovers expire with their tokens.)
+- **Opening a session:** the login claims the slot (pending for 60 s), signs the token for it, then extends the slot
+  to the token's expiry. If the account already holds a live session, that session is revoked first (its token
+  answers `401 TOKEN_REVOKED` from then on); any error while ending it refuses the login. Two parallel logins are
+  decided by the database (insert of a free slot, conditional replace of a dead one), not by a read: the loser gets
+  `403 SESSION_LIMIT` ("try again"), and the one that won is never ended by it. A store error refuses the login
+  (`503 SESSION_STORE`); losing the race repeatedly gives `503 SESSION_BUSY`.
 - **A slot is dead (reusable)** when its token expired, the account's token version moved on, its token id was
-  revoked (logout, ended by the person), or (api) it was issued before the current API grant.
-- **At the limit** the login is refused: `403 SESSION_LIMIT`, with no word about the other sessions. The login form
-  then offers a box "End my other sessions and log in here"; a script sends `endOldSessions: true` (a strict boolean,
-  read only after the password proof). That revokes every session of the channel being logged into, never the other
-  channel, and then opens the new one.
+  revoked (logout, replaced), or (script session) the account has no API grant now or it was issued before the
+  current grant.
+- **Rate limits** on the login are unchanged; a replaced session is not a new kind of request.
 - **Script token lifetime:** admin setting `jwt_api_ttl_secs` (default 3600, minimum 60, cut to the library maximum;
   a bad stored value means the default). The website keeps `jwt_user_ttl_secs`.
 - **Logout** revokes the token and gives the slot back; reauth only moves the slot's expiry forward.
