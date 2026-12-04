@@ -15,7 +15,7 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 
-use crate::{AppState, guards::extract_cookie, session};
+use crate::{AppState, guards, session};
 
 /// Hop-by-hop headers that must not be forwarded.
 const HOP_HEADERS: &[&str] = &[
@@ -59,9 +59,10 @@ pub async fn proxy_api(
     let headers = req.headers().clone();
     let path = original_uri.path().to_owned();
 
-    // The API is closed: only /api/health is open. A request with a bearer token (a script) must come from an
-    // api-user account; every other request must come from the website's own pages (and, if it changes something,
-    // pass the CSRF check, which protects the cookie).
+    // The API is closed: only /api/health is open. A request with a bearer token (a script) needs a token of the
+    // `api` channel and may never reach the admin API (admin work is done on the admin pages, a website session);
+    // every other request must come from the website's own pages (and, if it changes something, pass the CSRF
+    // check, which protects the cookie).
     let bearer = headers.get("authorization").is_some();
     if path != "/api/health" {
         if bearer {
@@ -71,8 +72,12 @@ pub async fn proxy_api(
                 .and_then(|a| a.strip_prefix("Bearer "))
                 .map(str::trim);
             match token.and_then(|t| state.decoder.decode(t).ok()) {
-                Some(c) if session::bearer_allowed(&c.role) => {}
+                Some(c) if session::bearer_allowed(c.channel) => {}
                 _ => return session::api_access_required(),
+            }
+            // A path that is not plain text (escapes, `..`, `//`) is never judged "not admin" by a prefix test.
+            if !bbn_auth::roles::path_is_canonical(&path) || bbn_auth::roles::path_is_admin(&path) {
+                return session::admin_web_only();
             }
         } else if !session::from_website(&headers) {
             return session::website_only();
@@ -81,7 +86,11 @@ pub async fn proxy_api(
     if !bearer && !session::csrf_ok(&method, &headers) {
         return session::forbidden();
     }
-    let cookie_token = extract_cookie(&headers, session::COOKIE_NAME);
+    let cookie_token = match guards::cookie_token(&headers, &state.decoder) {
+        guards::CookieToken::Absent => None,
+        guards::CookieToken::Web(token, _) | guards::CookieToken::Unverified(token) => Some(token),
+        guards::CookieToken::WrongChannel => return session::api_access_required(),
+    };
 
     let body = match axum::body::to_bytes(req.into_body(), 10 * 1024 * 1024).await {
         Ok(b) => b,
@@ -121,9 +130,9 @@ pub async fn proxy_api(
             let mut set_cookie = None;
             if status.is_success() && session::is_token_issuing_path(&path) {
                 match session::strip_token(&body, &state) {
-                    Some((token, stripped)) => {
-                        set_cookie = Some(session::set_cookie_value(&token));
-                        body = stripped.into();
+                    Some(issued) => {
+                        set_cookie = issued.cookie.as_deref().map(session::set_cookie_value);
+                        body = issued.body.into();
                     }
                     None => tracing::error!("token-issuing answer without a token: {path}"),
                 }
@@ -178,7 +187,11 @@ pub async fn proxy_ws(
     if !session::websocket_from_website(&headers) {
         return session::forbidden();
     }
-    let cookie_token = extract_cookie(&headers, session::COOKIE_NAME);
+    let cookie_token = match guards::cookie_token(&headers, &state.decoder) {
+        guards::CookieToken::Absent => None,
+        guards::CookieToken::Web(token, _) | guards::CookieToken::Unverified(token) => Some(token),
+        guards::CookieToken::WrongChannel => return session::api_access_required(),
+    };
 
     // Forward the browser's Origin header so the gateway origin check passes
     let origin = headers.get("origin").and_then(|v| v.to_str().ok()).map(|s| s.to_owned());
@@ -305,5 +318,23 @@ mod tests_ws_auth {
         let site = cookie_fn.find(&piece("!from_", "website(&headers)")).expect("website check");
         let csrf = cookie_fn.find(&piece("!csrf_", "ok(&method,&headers)")).expect("csrf check");
         assert!(site < csrf, "website check before the CSRF check");
+    }
+
+    /// A bearer request needs an api-channel token, may not name the admin API or an odd path, and all of that is
+    /// settled before anything is forwarded; a cookie token of another channel is refused before the body is read.
+    #[test]
+    fn the_bearer_path_checks_channel_then_admin_before_forwarding() {
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let src = squash(include_str!("proxy.rs").split("#[cfg(test)]").next().unwrap());
+        let piece = |a: &str, b: &str| squash(&[a, b].concat());
+        let start = src.find(&piece("pub async fn ", "proxy_api(")).expect("proxy_api");
+        let h = &src[start..];
+        let channel = h.find(&piece("session::bearer_", "allowed(c.channel)")).expect("channel rule");
+        let canon = h.find(&piece("roles::path_is_", "canonical(&path)")).expect("canonical rule");
+        let admin = h.find(&piece("roles::path_is_", "admin(&path)")).expect("admin rule");
+        let wrong = h.find(&piece("CookieToken::", "WrongChannel=>")).expect("cookie channel rule");
+        let send = h.find(&piece("proxy_req.", "send()")).expect("the forward");
+        assert!(channel < canon && canon < admin && admin < wrong && wrong < send);
+        assert!(!h[..send].contains(&piece("bearer_allowed(&c.", "role)")), "no role-based bearer rule");
     }
 }

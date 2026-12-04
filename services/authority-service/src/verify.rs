@@ -41,6 +41,8 @@ pub struct VerifyResponse {
     pub account_type: String,
     pub tier: String,
     pub tv: u32,
+    /// Where the session lives (`web` or `api`): the gateway's admin rule reads it.
+    pub channel: bbn_auth::roles::Channel,
     pub features: Vec<String>,
     pub radii: Radii,
 }
@@ -142,6 +144,31 @@ pub async fn authority_verify(
         }
     }
 
+    // ── 2b. a script (api) session holds only while the account has the API grant AND is verified; asked on every
+    // request, so clearing the grant (or the verification) ends the account's script sessions at once and leaves its
+    // website sessions alone. Fail closed: an unparsable sub or a database error is a refusal. ───────────────────────
+    if claims.channel == bbn_auth::roles::Channel::Api {
+        let usable = match mongodb::bson::oid::ObjectId::parse_str(&claims.sub) {
+            Ok(oid) => bbn_auth::api_access::is_usable(&state.db, oid).await,
+            Err(_) => Ok(false),
+        };
+        match usable {
+            Ok(true) => {}
+            Ok(false) => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "error": "This account has no API access.", "code": bbn_auth::api_access::API_ACCESS_REQUIRED })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                eprintln!("[authority/verify] api access: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
+                    .into_response();
+            }
+        }
+    }
+
     let tier = claims.tier.as_deref().unwrap_or("guest").to_string();
     let tv = claims.tv.unwrap_or(0);
 
@@ -182,6 +209,7 @@ pub async fn authority_verify(
         account_type: claims.account_type,
         tier,
         tv,
+        channel: claims.channel,
         features: features_for_tier(claims.tier.as_deref().unwrap_or("guest"), &features),
         radii: Radii { nearby_m, message_m },
     })
@@ -225,5 +253,26 @@ mod api_user_verified_tests {
         assert!(check < refused && refused < tiers && refused < features);
         assert!(body.contains("bbn_auth::verified::is_verified("));
         assert!(!body.contains(&["\"verified", "At\""].concat()), "the rule lives in bbn_auth::verified only");
+    }
+}
+
+#[cfg(test)]
+mod api_channel_tests {
+    /// A script (api) session is checked against the grant and the verified date on EVERY request, before the tier
+    /// and features are resolved, and the answer carries the channel on to the gateway.
+    #[test]
+    fn the_api_channel_is_checked_on_every_request_before_the_answer() {
+        let src = include_str!("verify.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let b = squash(body);
+        let piece = |a: &str, c: &str| squash(&[a, c].concat());
+        let gate = b.find(&piece("claims.channel==bbn_auth::roles::", "Channel::Api")).expect("the channel test");
+        let usable = b.find(&piece("api_access::is_", "usable(")).expect("the grant lookup");
+        let refuse = b.find(&piece("API_ACCESS_", "REQUIRED")).expect("the refusal");
+        let tiers = b.find(&piece("load_", "tiers(")).expect("tiers");
+        let answer = b.find(&piece("Json(Verify", "Response{")).expect("the answer");
+        assert!(gate < usable && usable < refuse && refuse < tiers && tiers < answer);
+        assert!(b[answer..].contains(&piece("channel:claims.", "channel,")), "the channel goes to the gateway");
     }
 }

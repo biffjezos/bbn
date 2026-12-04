@@ -770,7 +770,7 @@ mod register_pass_tests {
         let start = body.find("async fn auth_login_finish(").expect("login finish");
         let handler = &body[start..];
         let rule = handler.find(&["roles::needs_", "verification(&role)"].concat()).expect("the rule");
-        let refuse = handler.find("verified::ACCOUNT_NOT_VERIFIED").expect("the refusal");
+        let refuse = rule + handler[rule..].find("verified::ACCOUNT_NOT_VERIFIED").expect("the refusal");
         let token = handler.find("issue_user_token(").expect("the token");
         assert!(rule < refuse && refuse < token, "refuse before a token exists");
     }

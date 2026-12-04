@@ -20,7 +20,7 @@ use axum::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::{AppState, guards::extract_cookie};
+use crate::AppState;
 
 pub const COOKIE_NAME: &str = "bbn_tok";
 /// Required value of the `X-Requested-With` header on every request that is not GET/HEAD/OPTIONS.
@@ -76,10 +76,10 @@ pub fn origin_matches_host(headers: &HeaderMap) -> bool {
     }
 }
 
-/// May a request that carries its token as an `Authorization` header (the way a script does) go on? Only for the
-/// api-user role (bbn_auth::roles); the website itself never sends that header, it uses the HttpOnly cookie.
-pub fn bearer_allowed(role: &str) -> bool {
-    bbn_auth::roles::may_use_script_api(role)
+/// May a request that carries its token as an `Authorization` header (the way a script does) go on? Only with a token
+/// of the `api` channel (bbn_auth::roles); the website itself never sends that header, it uses the HttpOnly cookie.
+pub fn bearer_allowed(channel: bbn_auth::roles::Channel) -> bool {
+    bbn_auth::roles::bearer_channel_ok(channel)
 }
 
 /// Does the request look like it comes from this website's own pages? Browsers set these headers themselves and a
@@ -116,7 +116,16 @@ pub fn website_only() -> Response {
 pub fn api_access_required() -> Response {
     (
         StatusCode::FORBIDDEN,
-        Json(json!({ "error": "API access with a token needs an API-user account.", "code": "API_ACCESS_REQUIRED" })),
+        Json(json!({ "error": "API access with a token needs an account with API access.", "code": "API_ACCESS_REQUIRED" })),
+    )
+        .into_response()
+}
+
+/// A script (bearer) request for the admin API, or for a path that cannot be judged by its text.
+pub fn admin_web_only() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": "The admin API can only be used on the admin pages.", "code": "ADMIN_WEB_ONLY" })),
     )
         .into_response()
 }
@@ -129,22 +138,36 @@ pub fn clear_cookie_value() -> String {
     format!("{COOKIE_NAME}=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/")
 }
 
-/// The body the browser gets after login/register/guest: the token removed, the user id added. `None` when the
-/// answer is not a JSON object with a string `token`.
-pub fn strip_token(body: &[u8], state: &AppState) -> Option<(String, Vec<u8>)> {
-    let mut v: Value = serde_json::from_slice(body).ok()?;
+/// What to do with a token the authority just issued: for a WEBSITE-channel token the cookie value and the body with
+/// the token removed (the page never holds it); for an API-channel token no cookie and the body unchanged (the script
+/// keeps the token itself, it never rides a cookie).
+pub struct Issued {
+    /// The token to put in the HttpOnly cookie: `Some` only for the website channel.
+    pub cookie: Option<String>,
+    pub body: Vec<u8>,
+}
+
+/// The body the caller gets after login/register/guest. `None` when the answer is not a JSON object with a string
+/// `token` that verifies (nothing is handed out then).
+pub fn strip_token(body: &[u8], state: &AppState) -> Option<Issued> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let token = v.as_object()?.get("token")?.as_str()?.to_owned();
+    let claims = state.decoder.decode(&token).ok()?;
+    shape_issued(v, &token, &claims.sub, claims.channel)
+}
+
+/// The pure part of [`strip_token`]: website channel = cookie and no token in the body; api channel = no cookie and
+/// the token stays in the body.
+pub fn shape_issued(mut v: Value, token: &str, sub: &str, channel: bbn_auth::roles::Channel) -> Option<Issued> {
     let obj = v.as_object_mut()?;
-    let token = obj.get("token")?.as_str()?.to_owned();
-    let claims = state.decoder.decode(&token);
-    if let Ok(c) = &claims {
-        obj.insert("userId".into(), json!(c.sub));
-    }
-    // An api-user is a script account and asks for its token: it stays in the answer (besides the cookie). The
-    // website's accounts get theirs only as the HttpOnly cookie.
-    if !claims.as_ref().is_ok_and(|c| bearer_allowed(&c.role)) {
+    obj.insert("userId".into(), json!(sub));
+    let cookie = if bbn_auth::roles::cookie_channel_ok(channel) {
         obj.remove("token");
-    }
-    Some((token, serde_json::to_vec(&v).ok()?))
+        Some(token.to_owned())
+    } else {
+        None
+    };
+    Some(Issued { cookie, body: serde_json::to_vec(&v).ok()? })
 }
 
 fn with_cookie(mut r: Response, cookie: &str) -> Response {
@@ -171,8 +194,13 @@ pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
         let r = no_store(Json(json!({ "authenticated": false })).into_response());
         if clear { with_cookie(r, &clear_cookie_value()) } else { r }
     };
-    let Some(token) = extract_cookie(&headers, COOKIE_NAME) else { return unauthenticated(false) };
-    let Ok(c) = state.decoder.decode(&token) else { return unauthenticated(true) };
+    let (token, c) = match crate::guards::cookie_token(&headers, &state.decoder) {
+        crate::guards::CookieToken::Absent => return unauthenticated(false),
+        crate::guards::CookieToken::Web(token, c) => (token, c),
+        crate::guards::CookieToken::Unverified(_) | crate::guards::CookieToken::WrongChannel => {
+            return unauthenticated(true);
+        }
+    };
 
     let verified = state
         .http_client
@@ -213,7 +241,11 @@ pub async fn logout(State(state): State<Arc<AppState>>, method: Method, headers:
     if !csrf_ok(&method, &headers) {
         return forbidden();
     }
-    if let Some(token) = extract_cookie(&headers, COOKIE_NAME) {
+    // Only a website-channel cookie is revoked here; a script's token has no business in a cookie (it logs out with
+    // its bearer, see proxy::logout).
+    if let crate::guards::CookieToken::Web(token, _) | crate::guards::CookieToken::Unverified(token) =
+        crate::guards::cookie_token(&headers, &state.decoder)
+    {
         let sent = state
             .http_client
             .post(format!("{}/api/auth/logout", state.gateway_url))
@@ -325,10 +357,41 @@ mod tests {
     }
 
     #[test]
-    fn a_bearer_token_is_for_api_users_only() {
-        assert!(bearer_allowed("api-user"));
-        for r in ["user", "admin", "venue_manager", "guest", "API-USER", "api_user", ""] {
-            assert!(!bearer_allowed(r), "{r:?}");
+    fn a_bearer_token_is_for_the_api_channel_only() {
+        assert!(bearer_allowed(bbn_auth::roles::Channel::Api));
+        assert!(!bearer_allowed(bbn_auth::roles::Channel::Web));
+    }
+
+    #[test]
+    fn a_website_token_goes_to_the_cookie_only_and_a_script_token_to_the_body_only() {
+        let answer = || json!({ "token": "T", "nickname": "n" });
+        let web = shape_issued(answer(), "T", "u1", bbn_auth::roles::Channel::Web).unwrap();
+        assert_eq!(web.cookie.as_deref(), Some("T"));
+        let body: Value = serde_json::from_slice(&web.body).unwrap();
+        assert!(body.get("token").is_none(), "the page never holds a website token");
+        assert_eq!(body["userId"], "u1");
+        let api = shape_issued(answer(), "T", "u1", bbn_auth::roles::Channel::Api).unwrap();
+        assert!(api.cookie.is_none(), "a script token never becomes a cookie");
+        let body: Value = serde_json::from_slice(&api.body).unwrap();
+        assert_eq!(body["token"], "T");
+    }
+
+    /// The website's cookie is read in ONE place (`guards::cookie_token`), which refuses a token of the api channel,
+    /// so no route can take a script's token from a cookie. Every other server source file must not read it.
+    #[test]
+    fn the_cookie_is_read_in_one_place_only() {
+        let files = [
+            ("main.rs", include_str!("main.rs")),
+            ("proxy.rs", include_str!("proxy.rs")),
+            ("session.rs", include_str!("session.rs")),
+        ];
+        for (name, src) in files {
+            let prod = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+            assert!(!prod.contains(&["extract_", "cookie("].concat()), "{name} reads the cookie itself");
         }
+        let guards = include_str!("guards.rs");
+        let prod = &guards[..guards.find("#[cfg(test)]").unwrap_or(guards.len())];
+        assert_eq!(prod.matches(&["extract_", "cookie("].concat()).count(), 2, "the definition and the one use");
+        assert!(prod.contains(&["cookie_channel_", "ok(c.channel)"].concat()));
     }
 }

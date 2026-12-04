@@ -606,7 +606,7 @@ async fn get_profile(
 
     // Block check — registered viewers only (guests cannot block or be blocked)
     // registered viewers except admins (as before: an admin sees profiles regardless of blocks)
-    if bbn_auth::roles::is_registered(&claims.role) && !bbn_auth::roles::is_admin(&claims.role) {
+    if bbn_auth::roles::is_registered(&claims.role) && !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         let viewer_id = &claims.sub;
         let target_id = &user_id;
         let block = match state
@@ -879,7 +879,7 @@ async fn admin_get_users(
     State(state): State<AppState>,
     Query(q): Query<AdminSearchQuery>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -980,7 +980,7 @@ async fn admin_get_config(
     AuthToken(claims): AuthToken,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1249,7 +1249,7 @@ async fn admin_get_settings(
     AuthToken(claims): AuthToken,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1282,7 +1282,7 @@ async fn admin_put_setting(
     Path(key): Path<String>,
     Json(body): Json<SettingValueBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1365,7 +1365,7 @@ async fn admin_patch_tier(
     Path(id): Path<String>,
     Json(body): Json<TierBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1450,7 +1450,7 @@ async fn admin_patch_role(
     Path(id): Path<String>,
     Json(body): Json<RoleBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1524,7 +1524,7 @@ async fn admin_patch_api_access(
     Path(id): Path<String>,
     Json(body): Json<ApiAccessBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1599,7 +1599,7 @@ async fn admin_signout_user(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1626,7 +1626,7 @@ async fn admin_patch_user(
     Path(id): Path<String>,
     Json(body): Json<AdminPatchBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -1726,7 +1726,7 @@ async fn admin_patch_venue_manager(
     Path(venue_id): Path<String>,
     Json(body): Json<ReassignManagerBody>,
 ) -> impl IntoResponse {
-    if !bbn_auth::roles::is_admin(&claims.role) {
+    if !bbn_auth::roles::admin_may_act(&claims.role, claims.channel) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
             .into_response();
     }
@@ -2507,12 +2507,35 @@ mod api_access_grant_tests {
         let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
         let at = prod.find("async fn admin_patch_api_access(").expect("handler");
         let h = &prod[at..at + prod[at..].find("\n}\n").unwrap()];
-        let admin = h.find(&["roles::is_", "admin(&claims.role)"].concat()).expect("admin check");
+        let admin = h.find(&["roles::admin_may_", "act(&claims.role, claims.channel)"].concat()).expect("admin check");
         let write = h.find("update_one(").expect("the write");
         assert!(admin < write, "admin check before the write");
         assert!(h.contains(&["verified::verified_", "filter(oid)"].concat()), "set needs the verified filter");
         assert!(h.contains(&["roles::ASSIGN", "ABLE"].concat()), "set needs a registered role");
         assert!(!h.contains(&["self_change_", "forbidden"].concat()), "an admin may flag their own account");
         assert_eq!(prod.matches(&["api_access::", "FIELD"].concat()).count(), 1, "one writer of the field");
+    }
+
+    /// Every admin route of this service checks `roles::admin_may_act` (role AND website channel) in its own handler,
+    /// so an admin's script session is refused even if a request reached this service some other way. The routes are
+    /// read from the router below, so a new `/admin/...` route without the check fails this test.
+    #[test]
+    fn every_admin_route_of_the_users_service_checks_the_channel_rule() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let mut handlers = Vec::new();
+        for line in prod.lines().filter(|l| l.trim_start().starts_with(".route(\"/admin")) {
+            let after = line.split_once(',').expect("route line").1;
+            for word in after.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| w.starts_with("admin_")) {
+                handlers.push(word.to_owned());
+            }
+        }
+        assert!(handlers.len() >= 10, "found the admin routes: {handlers:?}");
+        for name in handlers {
+            let at = prod.find(&format!("async fn {name}(")).unwrap_or_else(|| panic!("handler {name}"));
+            let body = &prod[at..at + prod[at..].find("\n}\n").unwrap()];
+            let check = body.find(&["roles::admin_may_", "act("].concat());
+            assert!(check.is_some(), "{name} must call roles::admin_may_act");
+        }
     }
 }

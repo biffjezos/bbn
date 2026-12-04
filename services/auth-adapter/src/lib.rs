@@ -323,7 +323,7 @@ pub struct Admin;
 
 impl Policy<Bbn> for Admin {
     fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
-        if roles::is_admin(&claims.role) { Ok(()) } else { Err(Denied("ADMIN_REQUIRED")) }
+        if roles::admin_may_act(&claims.role, claims.ext.channel) { Ok(()) } else { Err(Denied("ADMIN_REQUIRED")) }
     }
 }
 
