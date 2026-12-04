@@ -43,10 +43,10 @@ pub fn admin_may_act(role: &str, ch: Channel) -> bool {
 }
 
 /// Is this request path plain enough to judge by its text? No empty segment (`//`), no `.` or `..` segment, no percent
-/// escape, backslash or `;`: a path that is not is never trusted to be "not admin" by a prefix test.
+/// escape, backslash, `;` or NUL: a path that is not is never trusted to be "not admin" by a prefix test.
 pub fn path_is_canonical(path: &str) -> bool {
     path.starts_with('/')
-        && !path.contains(['%', '\\', ';'])
+        && !path.contains(['%', '\\', ';', '\0'])
         && !path.contains("//")
         && path.split('/').all(|seg| seg != "." && seg != "..")
 }
