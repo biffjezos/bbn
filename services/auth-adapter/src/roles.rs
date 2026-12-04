@@ -44,8 +44,9 @@ pub fn admin_may_act(role: &str, ch: Channel) -> bool {
 
 /// How many sessions may one account hold at the same time on this channel? The ONE table (owner, 2026-12-04):
 /// website: user 2, venue manager 2, admin 3, any other role 1; script (api): 1 for every role (the account's one
-/// script session is the guard against sharing a password). Guests have no account and no limit (0 = not applicable,
-/// callers skip guests before asking). Raising a limit here is the whole change.
+/// script session is the guard against sharing a password). Guests have no account and never reach this (only a
+/// registered account's token is issued through the slots); a role not known here gets the strictest limit, 1.
+/// Raising a limit here is the whole change.
 pub fn max_sessions(role: &str, ch: Channel) -> usize {
     match (ch, role) {
         (Channel::Api, _) => 1,

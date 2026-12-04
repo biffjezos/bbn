@@ -60,8 +60,10 @@ pub fn slot_doc(account: &str, ch: Channel, k: usize, jti: &str, tv: u32, iat: u
     }
 }
 
-/// Read a stored slot back. A document that does not parse is not a slot (it is treated as absent by the caller's
-/// `filter_map`, so a damaged document can only free its own place, never grant one).
+/// Read a stored slot back. A document that does not parse is not a slot: `load` leaves it out, so the planner sees
+/// its place as free, the INSERT then hits the still-existing `_id` (duplicate key = lost race), and after the retries
+/// the login is refused as BUSY, until the damaged document expires (its TTL) or is deleted. It can never grant a
+/// place; it can only block its own (fail closed). Only the authority writes these documents.
 pub fn parse_slot(d: &Document) -> Option<Slot> {
     Some(Slot {
         k: usize::try_from(d.get_i64("k").ok()?).ok()?,
@@ -93,6 +95,19 @@ pub fn api_ttl_secs(stored: Option<i64>) -> u64 {
 /// written).
 pub fn setting_value(d: &Document) -> Option<i64> {
     d.get_i64("value").ok().or_else(|| d.get_i32("value").ok().map(i64::from))
+}
+
+/// The api token lifetime after one refresh of the cached setting. `read` is the answer of the database lookup:
+/// - the document is there: its value under the usual rule ([`api_ttl_secs`]; an unusable value is the default);
+/// - the document is truly absent: the default;
+/// - the READ FAILED: the value that was in force before (the default only when there was none, i.e. at start).
+///
+/// So a database hiccup never silently changes a lifetime an admin set (in particular never to a longer one).
+pub fn api_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
+    match read {
+        Ok(found) => api_ttl_secs(found.as_ref().and_then(setting_value)),
+        Err(_) => previous.unwrap_or(API_TTL_DEFAULT_SECS),
+    }
 }
 
 /// What came of one attempt to take a slot.
@@ -270,6 +285,23 @@ mod tests {
             assert_eq!(api_ttl_secs(Some(bad)), 3600, "{bad} is not accepted");
         }
         assert_eq!(api_ttl_secs(Some(i64::MAX)), crate::MAX_USER_TOKEN_TTL_SECS, "too long is cut to the maximum");
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_lifetime_in_force_and_never_falls_to_the_default() {
+        let doc300 = || Ok::<_, ()>(Some(doc! { "key": API_TTL_KEY, "value": 300_i64 }));
+        assert_eq!(api_ttl_after_read(None, doc300()), 300, "a stored value is used");
+        // The error path keeps what was in force (an admin set 300; a hiccup must not give 3600).
+        assert_eq!(api_ttl_after_read(Some(300), Err::<Option<Document>, _>("db down")), 300);
+        assert_eq!(api_ttl_after_read(Some(60), Err::<Option<Document>, _>("db down")), 60);
+        // A successful read always wins over the value in force: an admin who lowers the lifetime gets the lower one.
+        assert_eq!(api_ttl_after_read(Some(3600), Ok::<_, ()>(Some(doc! { "value": 120_i64 }))), 120);
+        // At start there is nothing before: the default.
+        assert_eq!(api_ttl_after_read(None, Err::<Option<Document>, _>("db down")), API_TTL_DEFAULT_SECS);
+        // A truly absent document is the default, whatever was in force (the admin removed the setting).
+        assert_eq!(api_ttl_after_read(Some(300), Ok::<_, ()>(None)), API_TTL_DEFAULT_SECS);
+        // An unusable stored value is the default (the bounds rule).
+        assert_eq!(api_ttl_after_read(Some(300), Ok::<_, ()>(Some(doc! { "value": 5_i64 }))), API_TTL_DEFAULT_SECS);
     }
 
     #[test]

@@ -87,16 +87,17 @@ impl Config {
 
 // ── App state ─────────────────────────────────────────────────────────────────
 
-/// The script token lifetime from the stored setting (bbn_auth::session_slots::api_ttl_secs: default 3600, bounds).
-async fn read_api_ttl(db: &Database) -> u64 {
-    let stored = db
+/// The script token lifetime from the stored setting, given the value in force (`None` at start). A failed read keeps
+/// the value in force (bbn_auth::session_slots::api_ttl_after_read), it never falls back to the default.
+async fn read_api_ttl(db: &Database, previous: Option<u64>) -> u64 {
+    let read = db
         .collection::<mongodb::bson::Document>("meta_settings")
         .find_one(doc! { "key": bbn_auth::session_slots::API_TTL_KEY })
-        .await
-        .ok()
-        .flatten()
-        .and_then(|d| bbn_auth::session_slots::setting_value(&d));
-    bbn_auth::session_slots::api_ttl_secs(stored)
+        .await;
+    if let Err(e) = &read {
+        eprintln!("[authority] api ttl setting not read, keeping the value in force: {e}");
+    }
+    bbn_auth::session_slots::api_ttl_after_read(previous, read)
 }
 
 #[derive(Clone)]
@@ -206,7 +207,7 @@ async fn main() {
         .and_then(|d| d.get_i64("value").ok())
         .unwrap_or(86_400) as u64;
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
-    let api_jwt_ttl_secs = Arc::new(RwLock::new(read_api_ttl(&db).await));
+    let api_jwt_ttl_secs = Arc::new(RwLock::new(read_api_ttl(&db, None).await));
 
     // The live human check's pass is accepted once; without ATTESTATION_PUBLIC_KEYS the feature is off, the authority starts.
     let attestations = bbn_auth::AttestationConsumer::from_env(bbn_auth::Role::AUTHORITY, db.clone())
@@ -266,7 +267,9 @@ async fn main() {
                         .and_then(|d| d.get_i64("value").ok())
                         .unwrap_or(86_400) as u64;
                 *s.user_jwt_ttl_secs.write().unwrap() = v;
-                *s.api_jwt_ttl_secs.write().unwrap() = read_api_ttl(&s.db).await;
+                let in_force = *s.api_jwt_ttl_secs.read().unwrap();
+                let api_ttl = read_api_ttl(&s.db, Some(in_force)).await;
+                *s.api_jwt_ttl_secs.write().unwrap() = api_ttl;
             }
         });
     }
@@ -283,4 +286,24 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[authority] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod api_ttl_refresh_tests {
+    /// The script token lifetime is refreshed with the value in force, so a failed read keeps it: the start passes
+    /// `None`, the 60 s refresh passes `Some(in_force)`, and nothing reads the setting with `.ok().flatten()`.
+    #[test]
+    fn the_refresh_keeps_the_value_in_force_when_the_read_fails() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let b = squash(prod);
+        let piece = |a: &str, c: &str| squash(&[a, c].concat());
+        assert!(b.contains(&piece("read_api_ttl(&s.db,", "Some(in_force))")), "the refresh passes the value in force");
+        assert!(b.contains(&piece("read_api_ttl(&db,", "None)")), "only the start passes None");
+        let at = b.find(&piece("asyncfnread_api_", "ttl(")).expect("the reader");
+        let body = &b[at..at + b[at..].find("\n").unwrap_or(600).min(900)];
+        assert!(!body.contains(".ok().flatten()"), "the reader must not turn an error into 'absent'");
+        assert!(b[at..].contains(&piece("api_ttl_after_", "read(previous,read)")), "the one shared rule decides");
+    }
 }

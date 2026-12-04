@@ -145,6 +145,8 @@ mod tests {
         races: Mutex<usize>,
         always_lose: bool,
         revoke_calls: Mutex<usize>,
+        /// Slots that exist in the store but that `load` does not return (a document that fails to parse).
+        hidden_k: Mutex<Vec<usize>>,
     }
 
     impl Fake {
@@ -167,7 +169,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|(a, c, _)| a == account && *c == ch)
+                .filter(|(a, c, s)| a == account && *c == ch && !self.hidden_k.lock().unwrap().contains(&s.k))
                 .map(|(_, _, s)| s.clone())
                 .collect())
         }
@@ -344,6 +346,23 @@ mod tests {
         let r = f.revoked.lock().unwrap().clone();
         assert!(r.contains("old") && !r.contains("racer0"), "the winner of the race keeps its session");
         assert_eq!(*f.revoke_calls.lock().unwrap(), 1, "one ending, not one per attempt");
+    }
+
+    #[tokio::test]
+    async fn a_damaged_slot_document_blocks_its_place_as_busy_until_it_is_gone() {
+        // Slot 0's document exists but does not parse, so `load` leaves it out and the plan sees the place free; the
+        // insert then hits the existing `_id`. The planner keeps choosing the lowest place, so the account is refused
+        // as busy (fail closed) even though slot 1 is free, until the document expires or is deleted. It never lets
+        // a login through, and it never ends anyone's session.
+        let f = Fake::default();
+        f.put("acct", Channel::Web, 0, "damaged");
+        f.hidden_k.lock().unwrap().push(0);
+        assert_eq!(acquire(&f, &req(USER, Channel::Web, "n", false)).await, Err(Refused::Busy));
+        assert_eq!(acquire(&f, &req(USER, Channel::Web, "n", true)).await, Err(Refused::Busy), "end_old does not help");
+        assert!(f.revoked.lock().unwrap().is_empty(), "nobody was ended");
+        // Once the document is gone (TTL or deletion) the account can log in again.
+        f.slots.lock().unwrap().clear();
+        assert_eq!(acquire(&f, &req(USER, Channel::Web, "n", false)).await, Ok(()));
     }
 
     #[tokio::test]
