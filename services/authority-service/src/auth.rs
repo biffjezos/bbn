@@ -521,7 +521,7 @@ async fn auth_login_finish(
         channel,
         &role,
         user.api_access == Some(true) && user.api_granted_at.is_some(),
-        user.verified_at.is_some(),
+        bbn_auth::verified::is_set(&user.verified_at),
     ) {
         let (error, code) = match why {
             bbn_auth::api_access::Refusal::NoGrant => {

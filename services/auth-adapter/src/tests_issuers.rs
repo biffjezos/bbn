@@ -128,3 +128,44 @@ fn no_service_spells_a_role_name_outside_roles_rs() {
     assert!(checked >= 8, "found only {checked} source files: this check would pass without checking anything");
     assert!(offenders.is_empty(), "spell roles through bbn_auth::roles, not as strings:\n  {}", offenders.join("\n  "));
 }
+
+/// "Is this account verified?" has one reading of the stored field (`verified.rs`: a DATE, not just a present
+/// field). No service tests `verifiedAt` itself: no `.verified_at.is_some()`, no `contains_key("verifiedAt")`, no
+/// `$exists` on it.
+#[test]
+fn no_service_reads_verified_at_except_through_verified_rs() {
+    let needles = [
+        [".verified_at.is_", "some()"].concat(),
+        ["contains_key(\"verified", "At\")"].concat(),
+        ["\"verified", "At\": { \"$exists"].concat(),
+    ];
+    let services = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut checked = 0;
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&services).unwrap().flatten() {
+        if !entry.path().join("src").is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        rust_files(&entry.path().join("src"), &mut files);
+        for f in files {
+            let fname = f.file_name().unwrap().to_string_lossy().to_string();
+            if fname == "verified.rs" || (fname.starts_with("tests") && fname.ends_with(".rs")) {
+                continue;
+            }
+            checked += 1;
+            let text = std::fs::read_to_string(&f).unwrap();
+            let code = text.split("#[cfg(test)]").next().unwrap_or("");
+            for (i, line) in code.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if needles.iter().any(|n| line.contains(n.as_str())) {
+                    offenders.push(format!("{}:{}: {}", f.display(), i + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(checked >= 8, "found only {checked} source files: this check would pass without checking anything");
+    assert!(offenders.is_empty(), "read verifiedAt through bbn_auth::verified:\n{}", offenders.join("\n"));
+}

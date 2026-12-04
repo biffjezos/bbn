@@ -229,7 +229,7 @@ async fn get_me(
 /// The own account as the page gets it: the whole document, except that the live human check shows as a yes/no
 /// (`verified`), never when it happened or by which challenge.
 fn me_view(d: &Document) -> serde_json::Value {
-    let verified = d.contains_key("verifiedAt");
+    let verified = bbn_auth::verified::is_set_in(d);
     let mut v: serde_json::Value = mongodb::bson::to_document(d)
         .ok()
         .and_then(|doc| serde_json::to_value(&doc).ok())
@@ -656,7 +656,7 @@ async fn get_profile(
                 "locationType":        user.location_type.as_deref(),
                 "address":             user.address.as_deref(),
                 "canReceiveMessages":  user.can_receive_messages.unwrap_or(true),
-                "verified":            user.verified_at.is_some(),
+                "verified":            bbn_auth::verified::is_set(&user.verified_at),
                 "blockedByViewer":     true,
             }))
             .into_response();
@@ -686,7 +686,7 @@ async fn get_profile(
         "locationType":       user.location_type.as_deref(),
         "address":            user.address.as_deref(),
         "canReceiveMessages": user.can_receive_messages.unwrap_or(true),
-        "verified":           user.verified_at.is_some(),
+        "verified":           bbn_auth::verified::is_set(&user.verified_at),
     }))
     .into_response()
 }
