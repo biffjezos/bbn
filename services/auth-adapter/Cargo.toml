@@ -2,6 +2,7 @@
 name    = "bbn-auth"
 version = "0.1.0"
 edition = "2024"
+publish = false
 description = "bbn's adapter around hmmly-auth: the ONLY crate that depends on the auth library."
 
 [dependencies]

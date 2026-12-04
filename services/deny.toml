@@ -1,0 +1,61 @@
+# Dependency policy, checked by `cargo deny check` (CI and before every release).
+
+[graph]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[advisories]
+# Known vulnerabilities and unmaintained crates fail the check. An advisory may be ignored only with a written reason
+# AND a removal condition; none is ignored silently. This list may only shrink: never add an ignore to make the check pass.
+ignore = [
+    # removal: when hmmly-auth ships a release on opaque-ke with crypto-bigint >= 0.7.11 (request sent to its agent)
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via opaque-ke -> hmmly-auth-opaque v0.5.0 (library-owned); arrives via elliptic-curve, only hash-based message expansion is touched; judged from reading the code, not proven (reason text as in hmmly-auth deny.toml)" },
+    # removal: same release (opaque-ke with curve25519-dalek >= the fixed version)
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via opaque-ke -> hmmly-auth-opaque v0.5.0 (library-owned); only the AVX-512 backend is affected and for 4.x that needs a nightly compiler (reason text as in hmmly-auth deny.toml)" },
+    # removal: update the mongodb driver (3.5.1 -> >= 3.6 pulls hickory 0.26 and url >= 2.5.9) together with a run
+    # against a real MongoDB in staging; all lines below go then.
+    { id = "RUSTSEC-2026-0118", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0119", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0487", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0489", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0490", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0491", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0504", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0505", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0511", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0512", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0514", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0530", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0531", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0532", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0549", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0550", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0551", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+    { id = "RUSTSEC-2026-0592", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
+]
+
+[licenses]
+# Only permissive licenses may enter the tree.
+# Zlib: foldhash (tract-data -> string-interner -> hashbrown); permissive, OSI approved.
+# CC0-1.0: tiny-keccak (public-domain dedication). CDLA-Permissive-2.0: webpki-roots (the CA list, data only).
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CC0-1.0", "CDLA-Permissive-2.0"]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Our own crates are not published and carry no license field yet (pre-release).
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Exact git sources, pinned by tag in Cargo.toml and by commit in Cargo.lock.
+allow-git = [
+    "https://github.com/biffjezos/hmmly-keys",
+    "https://github.com/biffjezos/hmmly-auth",
+    "https://github.com/biffjezos/hmmly-verification",
+]

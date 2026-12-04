@@ -32,6 +32,21 @@ const HOP_HEADERS: &[&str] = &[
 
 // ── HTTP proxy ───────────────────────────────────────────
 
+/// `POST /api/auth/logout`: a request with a bearer token (a script) takes the proxy's path, which only lets an
+/// api-user token through and revokes it at the authority; everything else (the website's cookie) goes to
+/// `session::logout` with its website and CSRF checks.
+pub async fn logout(
+    State(state): State<Arc<AppState>>,
+    original_uri: OriginalUri,
+    req: axum::extract::Request,
+) -> Response {
+    if req.headers().contains_key("authorization") {
+        return proxy_api(State(state), original_uri, req).await;
+    }
+    let (method, headers) = (req.method().clone(), req.headers().clone());
+    session::logout(State(state), method, headers).await
+}
+
 pub async fn proxy_api(
     State(state): State<Arc<AppState>>,
     original_uri: OriginalUri,
@@ -262,5 +277,33 @@ mod tests_ws_auth {
         for m in [r#"{"type":"send","to":"x"}"#, "not json", "[1,2]"] {
             assert_eq!(with_cookie_token(m, Some("t")), m);
         }
+    }
+
+    /// Source tripwire: a bearer on logout must go through the proxy's api-user check, never around it, and the
+    /// cookie path must keep its website and CSRF checks.
+    #[test]
+    fn a_bearer_logout_takes_the_api_user_path_and_the_cookie_logout_keeps_its_checks() {
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let proxy = squash(include_str!("proxy.rs"));
+        let main = squash(include_str!("main.rs"));
+        let session = squash(include_str!("session.rs"));
+        let piece = |a: &str, b: &str| squash(&format!("{a}{b}"));
+
+        let start = proxy.find(&piece("pub async fn ", "logout(")).expect("logout handler");
+        let body =
+            &proxy[start..start + proxy[start..].find(&piece("pub async fn ", "proxy_api(")).unwrap_or(600).min(900)];
+        let bearer = body.find(&piece("contains_key(\"autho", "rization\")")).expect("bearer test");
+        let delegate = body.find(&piece("proxy_api(State(", "state)")).expect("delegates to the proxy");
+        let cookie = body.find(&piece("session::log", "out(State(")).expect("cookie path");
+        assert!(bearer < delegate && delegate < cookie, "bearer first, then the proxy, then the cookie path");
+
+        assert!(main.contains(&piece("\"/api/auth/logout\",post(", "proxy::logout)")));
+        assert!(!main.contains(&piece("post(session::", "logout)")), "the route must not skip the bearer check");
+
+        let at = session.find(&piece("pub async fn ", "logout(")).expect("session::logout");
+        let cookie_fn = &session[at..at + 400];
+        let site = cookie_fn.find(&piece("!from_", "website(&headers)")).expect("website check");
+        let csrf = cookie_fn.find(&piece("!csrf_", "ok(&method,&headers)")).expect("csrf check");
+        assert!(site < csrf, "website check before the CSRF check");
     }
 }

@@ -408,7 +408,7 @@ async fn main() {
         .route("/i18n/{file}", get(i18n_json))
         // API proxy — all methods
         .route("/api/session", get(session::session))
-        .route("/api/auth/logout", post(session::logout))
+        .route("/api/auth/logout", post(proxy::logout))
         .route("/api/{*rest}", any(proxy::proxy_api))
         // WebSocket proxy
         .route("/ws/{*rest}", get(proxy::proxy_ws))
