@@ -183,27 +183,41 @@ pub async fn proxy_ws(
     let upstream_url =
         format!("{}{}", state.gateway_url.replace("http://", "ws://").replace("https://", "wss://"), path_and_query,);
 
-    // A WebSocket handshake is not covered by the CSRF header: the Origin must be this site.
-    if !session::websocket_from_website(&headers) {
-        return session::forbidden();
-    }
-    let cookie_token = match guards::cookie_token(&headers, &state.decoder) {
-        guards::CookieToken::Absent => None,
-        guards::CookieToken::Web(token, _) | guards::CookieToken::Unverified(token) => Some(token),
-        guards::CookieToken::WrongChannel => return session::api_access_required(),
+    // Two ways in, by the Origin header. A browser always sends one: it must be this site, and the website cookie's
+    // token is put into its first frame. A script has none: it opens with a one-time ticket in its first frame,
+    // this server never reads a cookie for it and never touches the frame (the gateway redeems the ticket).
+    let (origin, first_frame) = if headers.contains_key("origin") {
+        // A WebSocket handshake is not covered by the CSRF header: the Origin must be this site.
+        if !session::websocket_from_website(&headers) {
+            return session::forbidden();
+        }
+        let cookie_token = match guards::cookie_token(&headers, &state.decoder) {
+            guards::CookieToken::Absent => None,
+            guards::CookieToken::Web(token, _) | guards::CookieToken::Unverified(token) => Some(token),
+            guards::CookieToken::WrongChannel => return session::api_access_required(),
+        };
+        // Forward the browser's Origin header so the gateway origin check passes
+        (headers.get("origin").and_then(|v| v.to_str().ok()).map(|s| s.to_owned()), WsFirstFrame::Cookie(cookie_token))
+    } else {
+        (None, WsFirstFrame::Ticket)
     };
 
-    // Forward the browser's Origin header so the gateway origin check passes
-    let origin = headers.get("origin").and_then(|v| v.to_str().ok()).map(|s| s.to_owned());
+    ws.on_upgrade(move |socket| tunnel_ws(socket, upstream_url, origin, first_frame))
+}
 
-    ws.on_upgrade(move |socket| tunnel_ws(socket, upstream_url, origin, cookie_token))
+/// What this server does with the first client frame.
+enum WsFirstFrame {
+    /// A browser: the cookie's token (or none) overwrites the token of an `auth` frame.
+    Cookie(Option<String>),
+    /// A script: the frame goes through unchanged (it carries a ticket, no token is ever added).
+    Ticket,
 }
 
 async fn tunnel_ws(
     client: axum::extract::ws::WebSocket,
     upstream_url: String,
     origin: Option<String>,
-    cookie_token: Option<String>,
+    first_frame: WsFirstFrame,
 ) {
     use axum::extract::ws::Message as AMsg;
     use tokio_tungstenite::tungstenite::Message as TMsg;
@@ -236,7 +250,10 @@ async fn tunnel_ws(
             let t = match msg {
                 AMsg::Text(s) if first => {
                     first = false;
-                    TMsg::Text(with_cookie_token(s.as_str(), cookie_token.as_deref()).into())
+                    match &first_frame {
+                        WsFirstFrame::Cookie(token) => TMsg::Text(with_cookie_token(s.as_str(), token.as_deref()).into()),
+                        WsFirstFrame::Ticket => TMsg::Text(s.to_string().into()),
+                    }
                 }
                 AMsg::Text(s) => TMsg::Text(s.to_string().into()),
                 AMsg::Binary(b) => TMsg::Binary(b.to_vec().into()),
@@ -275,6 +292,24 @@ async fn tunnel_ws(
 #[cfg(test)]
 mod tests_ws_auth {
     use super::with_cookie_token;
+
+    /// Source tripwire: a handshake without an Origin (a script) never has a cookie read and its first frame is
+    /// never rewritten; a handshake with one must be this site and keeps the cookie path.
+    #[test]
+    fn a_socket_without_an_origin_is_a_ticket_socket_and_never_reads_a_cookie() {
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let src = include_str!("proxy.rs");
+        let p = squash(src.split("#[cfg(test)]").next().unwrap());
+        let a = p.find("asyncfnproxy_ws(").expect("proxy_ws");
+        let ws = &p[a..p[a..].find("asyncfntunnel_ws(").map(|i| a + i).unwrap()];
+        let (with_origin, without) = ws.split_once("}else{(None,WsFirstFrame::Ticket)").expect("the two ways in");
+        assert!(with_origin.contains("headers.contains_key(\"origin\")"));
+        assert!(with_origin.contains("session::websocket_from_website(&headers)"));
+        assert!(with_origin.contains("guards::cookie_token("));
+        assert!(!without.contains("cookie_token"), "the ticket way reads no cookie");
+        assert_eq!(ws.matches("guards::cookie_token(").count(), 1);
+        assert!(p.contains(&squash("WsFirstFrame::Ticket => TMsg::Text(s.to_string().into())")), "frame untouched");
+    }
 
     #[test]
     fn the_auth_message_gets_the_cookie_token_and_the_pages_own_is_ignored() {

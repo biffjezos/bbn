@@ -112,3 +112,27 @@ are exempt. A new login replaces the old session, on either channel; there is no
 - **Script token lifetime:** admin setting `jwt_api_ttl_secs` (default 3600, minimum 60, cut to the library maximum;
   a bad stored value means the default). The website keeps `jwt_user_ttl_secs`.
 - **Logout** revokes the token and gives the slot back; reauth only moves the slot's expiry forward.
+
+## WebSocket for a script session (step C, owner 2026-12-04)
+A script has no browser cookie and no Origin, so it opens a socket with a one-time ticket:
+1. `POST /api/auth/ws-ticket` with the bearer token (api channel only; a website token gets `403 API_CHANNEL_REQUIRED`).
+   Answer `{ticket, expiresIn: 30}`. At most 3 live tickets per account (`429 TICKET_LIMIT`).
+2. Open `wss://…/ws/location` or `/ws/messages` **without an Origin header** and send `{type:'auth', ticket}` as the
+   first frame (3 s timeout as before). The ticket is never put in a URL.
+3. The gateway redeems the ticket at the authority: one atomic delete by hash (the ticket is stored only as a SHA-256
+   hash, TTL 30 s, expiry also in the delete's filter), then the same live-session verification as every request
+   (revoked token id, token version, API grant, verified) and the slot must still exist. Every failure answers the
+   same `4001`. A ticket has no slot of its own: the account's one session covers the socket.
+
+Rules:
+- A socket **with** an Origin is a website socket: the Origin must be ours, the token comes from the session cookie
+  (put into the first frame by the public server) and a `ticket` frame is refused. A socket **without** an Origin
+  takes the ticket way only: a `token` frame is refused and the public server reads no cookie for it.
+- The socket token is minted by the authority only, carries identical claims to the session's token, expires no later
+  than the ticket's session slot, stays inside the gateway's socket task and is never sent to the client or logged.
+  Revocation by token id, token version or grant applies to it, and the 10 s watcher re-check covers it like any socket.
+- A script login ends the website session of the account and a website login ends the script session (one session
+  per account); the open socket closes with `4001` at the next re-check.
+- Paths only a real MongoDB proves (never run in tests, pinned by source tripwires): two parallel redeems of one ticket
+  (exactly one wins), an expired ticket after 30 s, a new login after ticket creation makes the redeem fail, the
+  `ws_tickets` collection and its TTL index exist after start.
