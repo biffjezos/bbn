@@ -398,6 +398,7 @@ async fn auth_register_finish(
         tier: "regular",
         tv: 0,
         account_type: "user",
+        channel: bbn_auth::roles::Channel::Web,
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
         Ok(t) => t,
@@ -523,6 +524,7 @@ async fn auth_login_finish(
         tier: &tier,
         tv,
         account_type: &user.account_type,
+        channel: bbn_auth::roles::Channel::Web,
         ttl_secs: *state.user_jwt_ttl_secs.read().unwrap(),
     }) {
         Ok(t) => t,

@@ -15,6 +15,16 @@ pub const VENUE_MANAGER: &str = "venue_manager";
 /// A registered account that may also use the API from scripts with a bearer token.
 pub const API_USER: &str = "api-user";
 
+/// Where a session lives: `Web` (the website's HttpOnly cookie) or `Api` (a script with a bearer token). Set when the
+/// token is issued and never changed; a token whose `ch` is missing or not one of these two words is not a token (the
+/// claim is a strict enum). The two words are spelled here and nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Web,
+    Api,
+}
+
 /// The roles an account can have in the database (a guest has no account).
 pub const ASSIGNABLE: [&str; 4] = [USER, ADMIN, VENUE_MANAGER, API_USER];
 
@@ -61,6 +71,18 @@ pub fn may_use_script_api(role: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_channel_is_a_strict_two_word_enum() {
+        assert_eq!(serde_json::to_string(&Channel::Web).unwrap(), "\"web\"");
+        assert_eq!(serde_json::to_string(&Channel::Api).unwrap(), "\"api\"");
+        for ok in ["web", "api"] {
+            assert!(serde_json::from_str::<Channel>(&format!("\"{ok}\"")).is_ok());
+        }
+        for bad in ["\"API\"", "\"Web\"", "\"\"", "\"script\"", "\"web \"", "null", "1", "true"] {
+            assert!(serde_json::from_str::<Channel>(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn only_the_api_user_role_must_be_verified() {

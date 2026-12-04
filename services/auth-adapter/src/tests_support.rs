@@ -134,6 +134,7 @@ impl Keys {
                 tier: "regular",
                 tv: 3,
                 account_type: "user",
+                channel: crate::roles::Channel::Web,
                 ttl_secs: 600,
             })
             .unwrap()
