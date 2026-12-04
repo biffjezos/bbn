@@ -202,6 +202,20 @@ impl SessionSlots {
         Ok(docs.iter().filter_map(parse_slot).collect())
     }
 
+    /// When the session with this token id stops counting (its slot's expiry, moved forward by reauth), or `None`
+    /// when no live slot holds it (never opened, released, expired).
+    pub async fn expiry_of(&self, jti: &str, now: u64) -> Result<Option<u64>, AuthError> {
+        let found = self
+            .col()
+            .find_one(doc! { "jti": jti, "expiresAt": { "$gt": at(now) } })
+            .projection(doc! { "expiresAt": 1 })
+            .await
+            .map_err(AuthError::internal)?;
+        Ok(found
+            .and_then(|d| d.get_datetime("expiresAt").ok().copied())
+            .and_then(|d| u64::try_from(d.timestamp_millis() / 1000).ok()))
+    }
+
     /// Which of these token ids are marked revoked (anything but `locked` counts as revoked, as everywhere else).
     pub async fn revoked_among(&self, jtis: &[String]) -> Result<HashSet<String>, AuthError> {
         use futures_util::TryStreamExt;

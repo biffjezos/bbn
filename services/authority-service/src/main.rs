@@ -24,6 +24,7 @@ mod session_open;
 mod tiers;
 mod verification;
 mod verify;
+mod ws_ticket;
 
 use std::{
     env,
@@ -253,6 +254,12 @@ async fn main() {
         std::process::exit(1);
     }
 
+    // The one-time WebSocket tickets expire by themselves (TTL index).
+    if let Err(e) = bbn_auth::ws_ticket::WsTickets::new(state.db.clone()).ensure_indexes().await {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    }
+
     // Background: refresh JWT TTL every 60 s
     {
         let s = state.clone();
@@ -277,6 +284,7 @@ async fn main() {
         .merge(tiers::router())
         .merge(verify::router())
         .merge(verification::router())
+        .merge(ws_ticket::router())
         .fallback(not_found)
         .with_state(state);
 

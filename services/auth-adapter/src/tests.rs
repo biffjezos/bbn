@@ -452,3 +452,14 @@ fn a_token_extension_without_a_valid_channel_does_not_decode() {
         assert!(serde_json::from_str::<BbnExt>(bad).is_err(), "{bad}");
     }
 }
+
+/// A token that must not be printed cannot be: `Debug` and `Display` show a placeholder, and `serde` still carries it.
+#[test]
+fn a_secret_token_prints_as_a_placeholder_and_is_a_plain_string_on_the_wire() {
+    let t: crate::SecretToken = serde_json::from_str("\"abc.def.ghi\"").unwrap();
+    assert_eq!(t.expose(), "abc.def.ghi");
+    for shown in [format!("{t:?}"), format!("{t}"), format!("{:?}", Some(&t))] {
+        assert!(!shown.contains("abc") && !shown.contains("def"), "{shown}");
+    }
+    assert_eq!(serde_json::to_string(&t).unwrap(), "\"abc.def.ghi\"");
+}

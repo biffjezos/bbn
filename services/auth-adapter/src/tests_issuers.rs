@@ -16,7 +16,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn only_the_authority_service_issues_user_and_guest_tokens() {
+fn only_the_authority_service_issues_user_guest_and_socket_tokens() {
     let services = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut checked = 0;
     let mut offenders = Vec::new();
@@ -31,7 +31,7 @@ fn only_the_authority_service_issues_user_and_guest_tokens() {
         for f in files {
             checked += 1;
             let text = std::fs::read_to_string(&f).unwrap();
-            for needle in ["issue_user_token(", "issue_guest_token("] {
+            for needle in ["issue_user_token(", "issue_guest_token(", "issue_ws_session_token("] {
                 if text.contains(needle) {
                     offenders.push(format!("{}: {needle}", f.display()));
                 }
