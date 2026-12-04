@@ -713,6 +713,27 @@ pub async fn admin_patch_role(
     })
     .await
 }
+pub async fn admin_patch_api_access(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    OidPath(uid): OidPath,
+    body: Bytes,
+) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await {
+        return rate_limited(wait);
+    }
+    admin_guard_then(&s, &headers, |id| {
+        proxy(
+            &s,
+            Method::PATCH,
+            format!("{}/admin/users/{}/api-access", s.user_url, uid),
+            auth_hdr(&headers),
+            Some(body),
+            Some(id),
+        )
+    })
+    .await
+}
 pub async fn admin_patch_venue_manager(
     State(s): State<AppState>,
     headers: HeaderMap,

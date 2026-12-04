@@ -30,6 +30,7 @@ use tokio::sync::Mutex;
 pub use hmmly_auth_core::TokenStatus as SessionStatus;
 pub use hmmly_auth_core::{Error as AuthError, ServiceClaims};
 
+pub mod api_access;
 mod attest;
 mod callee;
 mod config;

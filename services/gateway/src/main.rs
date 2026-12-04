@@ -402,6 +402,7 @@ async fn main() {
         .route("/api/admin/users/{id}", patch(admin_patch_user))
         .route("/api/admin/users/{id}/tier", patch(admin_patch_tier))
         .route("/api/admin/users/{id}/role", patch(admin_patch_role))
+        .route("/api/admin/users/{id}/api-access", patch(admin_patch_api_access))
         .route("/api/admin/users/{id}/signout", post(admin_signout_user))
         .route("/api/admin/venues/{id}/manager", patch(admin_patch_venue_manager))
         .route("/api/admin/tiers", get(admin_tiers_list).post(admin_tiers_post))

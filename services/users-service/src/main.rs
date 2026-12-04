@@ -1502,6 +1502,59 @@ async fn admin_patch_role(
     Json(json!({ "ok": true, "tokenVersion": result.token_version.unwrap_or(0) })).into_response()
 }
 
+// ── PATCH /admin/users/:id/api-access ─────────────────────────────────────────
+//
+// The API grant (`users.apiAccess`) lets an account use the API from scripts (the `api` channel), whatever its role.
+// Only an admin sets it, through the website. It may be set only on a registered AND verified account; clearing is
+// always allowed and needs no session clean-up: every api-channel request checks the grant again (authority), so a
+// cleared grant ends the account's script sessions at their next request and leaves its website sessions alone. An
+// admin may flag their own account: that promotes nobody, so the self-modification guard does not apply here.
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApiAccessBody {
+    #[serde(rename = "apiAccess")]
+    api_access: bool,
+}
+
+async fn admin_patch_api_access(
+    _svc: ServiceToken,
+    AuthToken(claims): AuthToken,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ApiAccessBody>,
+) -> impl IntoResponse {
+    if !bbn_auth::roles::is_admin(&claims.role) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Admin access required.", "code": "ADMIN_REQUIRED" })))
+            .into_response();
+    }
+    let Some(oid) = safe_object_id(&id) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid userId." }))).into_response();
+    };
+    let filter = if body.api_access {
+        // Set: the account must exist, be registered and be verified, all in the one write (no gap between check and set).
+        let mut f = bbn_auth::verified::verified_filter(oid);
+        f.insert("role", doc! { "$in": bbn_auth::roles::ASSIGNABLE.to_vec() });
+        f
+    } else {
+        doc! { "_id": oid }
+    };
+    let update = doc! { "$set": { bbn_auth::api_access::FIELD: body.api_access } };
+    match state.db.collection::<mongodb::bson::Document>("users").update_one(filter, update).await {
+        Ok(r) if r.matched_count == 1 => Json(json!({ "ok": true, "apiAccess": body.api_access })).into_response(),
+        Ok(_) if body.api_access => match bbn_auth::verified::is_verified(&state.db, oid).await {
+            Ok(false) => (StatusCode::CONFLICT, Json(json!({ "error": "This account is not verified. It must pass the camera check before it can have API access.", "code": bbn_auth::verified::ACCOUNT_NOT_VERIFIED }))).into_response(),
+            Ok(true) => (StatusCode::CONFLICT, Json(json!({ "error": "This account cannot have API access.", "code": "API_ACCESS_NOT_ALLOWED" }))).into_response(),
+            Err(e) => { eprintln!("[admin/api-access] verified lookup: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response() }
+        },
+        Ok(_) => (StatusCode::NOT_FOUND, Json(json!({ "error": "User not found." }))).into_response(),
+        Err(e) => {
+            eprintln!("[admin/api-access PATCH] {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+        }
+    }
+}
+
 // ── POST /users/me/signout-all and POST /admin/users/:id/signout ──────────────
 //
 // Bumping the token version invalidates every token of the account at once (every device, every browser). The
@@ -2229,6 +2282,7 @@ async fn main() {
         .route("/admin/users/{id}", patch(admin_patch_user))
         .route("/admin/users/{id}/tier", patch(admin_patch_tier))
         .route("/admin/users/{id}/role", patch(admin_patch_role))
+        .route("/admin/users/{id}/api-access", patch(admin_patch_api_access))
         .route("/admin/users/{id}/signout", post(admin_signout_user))
         .route("/admin/venues/{id}/manager", patch(admin_patch_venue_manager))
         .route("/manager/venues", get(get_manager_venues).post(post_manager_venues))
@@ -2422,5 +2476,43 @@ mod role_needs_verified_account_tests {
             let w = h.find(write).expect("write");
             assert!(check < w, "{name}: the check comes before the write");
         }
+    }
+}
+
+#[cfg(test)]
+mod api_access_grant_tests {
+    use super::ApiAccessBody;
+
+    #[test]
+    fn the_body_is_one_real_boolean_and_nothing_else() {
+        assert!(serde_json::from_str::<ApiAccessBody>(r#"{"apiAccess":true}"#).is_ok());
+        assert!(serde_json::from_str::<ApiAccessBody>(r#"{"apiAccess":false}"#).is_ok());
+        for bad in [
+            r#"{"apiAccess":"true"}"#,
+            r#"{"apiAccess":1}"#,
+            r#"{"apiAccess":null}"#,
+            r#"{}"#,
+            r#"{"apiAccess":true,"role":"admin"}"#,
+        ] {
+            assert!(serde_json::from_str::<ApiAccessBody>(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Source tripwire: the grant is written only here, after the admin check, setting it needs the verified filter
+    /// and a registered role in the same write, and the self-modification guard is deliberately not used (owner
+    /// 2026-12-04: an admin may flag themselves). NOT executed against MongoDB in the sandbox.
+    #[test]
+    fn the_grant_route_is_admin_only_and_sets_only_verified_registered_accounts() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let at = prod.find("async fn admin_patch_api_access(").expect("handler");
+        let h = &prod[at..at + prod[at..].find("\n}\n").unwrap()];
+        let admin = h.find(&["roles::is_", "admin(&claims.role)"].concat()).expect("admin check");
+        let write = h.find("update_one(").expect("the write");
+        assert!(admin < write, "admin check before the write");
+        assert!(h.contains(&["verified::verified_", "filter(oid)"].concat()), "set needs the verified filter");
+        assert!(h.contains(&["roles::ASSIGN", "ABLE"].concat()), "set needs a registered role");
+        assert!(!h.contains(&["self_change_", "forbidden"].concat()), "an admin may flag their own account");
+        assert_eq!(prod.matches(&["api_access::", "FIELD"].concat()).count(), 1, "one writer of the field");
     }
 }
