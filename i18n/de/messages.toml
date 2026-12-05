@@ -87,16 +87,6 @@ lock.password.label         = "Passwort"
 lock.unlock.button          = "Entsperren"
 lock.logout.button          = "Stattdessen abmelden"
 
-# ── pin ─────────────────────────────────────────────────────────
-pin.close.aria            = "Schließen"
-pin.approximate.label     = "ungefährer Standort"
-pin.message.button        = "Nachricht senden"
-pin.favourite_add.button  = "Zu Favoriten hinzufügen"
-pin.profile.button        = "Profil ansehen"
-pin.report_block.button   = "Melden / Blockieren"
-pin.guest.text            = "Registriere dich, um Leuten in deiner Nähe zu schreiben."
-pin.create_account.button = "Konto erstellen"
-
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "Die Person konnte nicht blockiert werden. Versuche es noch einmal."
 block.modal.heading               = "Person blockieren"

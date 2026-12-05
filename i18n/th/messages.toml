@@ -87,16 +87,6 @@ lock.password.label         = "รหัสผ่าน"
 lock.unlock.button          = "ปลดล็อก"
 lock.logout.button          = "ออกจากระบบแทน"
 
-# ── pin ─────────────────────────────────────────────────────────
-pin.close.aria            = "ปิด"
-pin.approximate.label     = "ตำแหน่งโดยประมาณ"
-pin.message.button        = "ส่งข้อความ"
-pin.favourite_add.button  = "เพิ่มในรายการโปรด"
-pin.profile.button        = "ดูโปรไฟล์"
-pin.report_block.button   = "รายงาน / บล็อก"
-pin.guest.text            = "สมัครสมาชิกเพื่อส่งข้อความหาคนใกล้ตัว"
-pin.create_account.button = "สร้างบัญชี"
-
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "บล็อกผู้ใช้ไม่สำเร็จ ลองอีกครั้งนะ"
 block.modal.heading               = "บล็อกผู้ใช้"

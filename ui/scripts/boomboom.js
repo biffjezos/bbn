@@ -289,29 +289,6 @@ function wireUI(mapModule) {
       Auth.logout();
     };
   }
-
-  // Handle message links
-  const msgLink = $('pinMessageLink');
-  if (msgLink) {
-    const userId = msgLink.dataset.userId;
-    const nickname = msgLink.dataset.nickname;
-    if (userId) {
-      msgLink.href = '/messages/thread/?uid=' + encodeURIComponent(userId) + '&name=' + encodeURIComponent(nickname || '');
-      msgLink.classList.add('d-none');
-
-      // Check if the user can receive messages
-      Api.getProfile(userId).then(function(profile) {
-        if (profile.canReceiveMessages === false) return;
-
-        // Check for mutual favourites
-        Api.isMutualFavourite(userId).then(function(data) {
-          if (data.mutual) {
-            msgLink.classList.remove('d-none');
-          }
-        }).catch(function() {});
-      }).catch(function() {});
-    }
-  }
 }
 
 // ------------------ Init App ------------------

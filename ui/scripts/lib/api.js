@@ -245,7 +245,6 @@ export const Api = {
     getFavourites: () => apiFetch('/favourites'),
     addFavourite: (userId) => apiFetch(`/favourites/${encodeURIComponent(userId)}`, { method: 'POST' }),
     removeFavourite: (userId) => apiFetch(`/favourites/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
-    isMutualFavourite: (userId) => apiFetch(`/favourites/is-mutual/${encodeURIComponent(userId)}`),
 
     blockUser: (userId, reason) => apiFetch(`/blocks/${encodeURIComponent(userId)}`, { method: 'POST', body: JSON.stringify({ reason }) }),
     unblockUser: (userId) => apiFetch(`/blocks/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
