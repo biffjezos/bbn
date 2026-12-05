@@ -166,6 +166,7 @@ favourites.filters_age.text              = "อายุ: ตรงกัน, �
 favourites.filters_sex.text              = "เพศ: ชาย, หญิง"
 favourites.filters_online.text           = "ออนไลน์หรือออฟไลน์"
 favourites.filters_type.text             = "เฉพาะสถานที่ หรือเฉพาะคน"
+favourites.filters_close.button          = "ปิด"
 favourites.search_clear.tooltip       = "ล้างการค้นหา"
 
 # ── meet ────────────────────────────────────────────────────────

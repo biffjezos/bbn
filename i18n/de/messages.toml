@@ -166,6 +166,7 @@ favourites.filters_age.text              = "Alter: genau, unter, über, Bereich"
 favourites.filters_sex.text              = "Geschlecht: männlich, weiblich"
 favourites.filters_online.text           = "Online oder offline"
 favourites.filters_type.text             = "Nur Orte oder nur Personen"
+favourites.filters_close.button          = "Schließen"
 favourites.search_clear.tooltip       = "Suche löschen"
 
 # ── meet ────────────────────────────────────────────────────────

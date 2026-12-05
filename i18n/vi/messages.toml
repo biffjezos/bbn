@@ -166,6 +166,7 @@ favourites.filters_age.text              = "Tuổi: chính xác, dưới, trên,
 favourites.filters_sex.text              = "Giới tính: nam, nữ"
 favourites.filters_online.text           = "Trực tuyến hoặc ngoại tuyến"
 favourites.filters_type.text             = "Chỉ địa điểm hoặc chỉ người"
+favourites.filters_close.button          = "Đóng"
 favourites.search_clear.tooltip       = "Xóa tìm kiếm"
 
 # ── meet ────────────────────────────────────────────────────────

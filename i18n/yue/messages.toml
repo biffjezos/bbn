@@ -167,6 +167,7 @@ favourites.filters_age.text              = "年齡：剛好、低於、高於、
 favourites.filters_sex.text              = "性別：男、女"
 favourites.filters_online.text           = "在線或離線"
 favourites.filters_type.text             = "淨係場所，或者淨係人"
+favourites.filters_close.button          = "關閉"
 favourites.search_clear.tooltip       = "清除搜尋"
 
 # ── meet ────────────────────────────────────────────────────────
