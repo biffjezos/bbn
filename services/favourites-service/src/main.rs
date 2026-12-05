@@ -347,7 +347,7 @@ async fn get_favourites(
                     "withinRange":         e.within_range,
                     "withinRangeAt":       e.within_range_at.and_then(|d| d.try_to_rfc3339_string().ok()),
                     // Venues with canReceiveMessages:false are not messageable by anyone.
-                    "canReceiveMessages":  if is_venue { Some(u.can_receive_messages.unwrap_or(true)) } else { None },
+                    "canReceiveMessages":  if is_venue { Some(accepts_messages(Some(&u.account_type), u.can_receive_messages)) } else { None },
                 })
             }
         })
@@ -444,6 +444,12 @@ async fn post_favourite(
     (StatusCode::CREATED, Json(json!({ "ok": true }))).into_response()
 }
 
+/// The ONE rule for who takes messages: a venue that switched them off takes none from anyone; everything else does.
+/// Used by the favourites list (the UI hint) and by pair-status (what messages-service enforces).
+fn accepts_messages(account_type: Option<&str>, can_receive: Option<bool>) -> bool {
+    !(account_type == Some("venue") && can_receive == Some(false))
+}
+
 // ── GET /favourites/pair-status ───────────────────────────────────────────────
 // Internal: service-token only. Called by messages-service.
 
@@ -480,7 +486,28 @@ async fn get_pair_status(
     let mutual = sender_doc.is_some() && recip_doc.is_some();
     let within_range = sender_doc.and_then(|d| d.get_bool("withinRange").ok());
 
-    Json(json!({ "mutual": mutual, "withinRange": within_range })).into_response()
+    // A venue that switched messages off takes none from anyone (the one place this is decided).
+    let Some(recipient_oid) = safe_object_id(&recipient) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid recipient." }))).into_response();
+    };
+    let recipient_user = match state
+        .db
+        .collection::<Document>("users")
+        .find_one(doc! { "_id": recipient_oid })
+        .projection(doc! { "accountType": 1, "canReceiveMessages": 1 })
+        .await
+    {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("[pair-status] recipient lookup: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
+        }
+    };
+    let accepts = recipient_user.is_none_or(|u| {
+        accepts_messages(u.get_str("accountType").ok(), u.get_bool("canReceiveMessages").ok())
+    });
+
+    Json(json!({ "mutual": mutual, "withinRange": within_range, "acceptsMessages": accepts })).into_response()
 }
 
 // ── POST /favourites/internal/range-sync ──────────────────────────────────────
@@ -868,5 +895,38 @@ mod online_source_tests {
             !prod.contains(&["collection::<Document>(\"", "activity\")"].concat()),
             "this service never writes the activity"
         );
+    }
+}
+
+#[cfg(test)]
+mod accepts_messages_tests {
+    /// pair-status answers `acceptsMessages` from the recipient's account (venue flag), the one place it is decided.
+    #[test]
+    fn pair_status_reports_whether_the_recipient_accepts_messages() {
+        let src = include_str!("main.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let start = body.find("async fn get_pair_status").expect("route");
+        let route = &body[start..body[start..].find("// ── POST /favourites/internal/range-sync").map_or(body.len(), |i| start + i)];
+        assert!(route.contains("\"acceptsMessages\""));
+        assert!(route.contains("accepts_messages("));
+    }
+
+    /// The rule exists once: nothing outside `accepts_messages` decides on the flag's value.
+    #[test]
+    fn the_messages_rule_exists_once() {
+        let src = include_str!("main.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        assert_eq!(body.matches("unwrap_or(true)").count(), 0, "a second copy of the default");
+        assert_eq!(body.matches("== Some(false)").count(), 1, "a second copy of the rule");
+        assert_eq!(body.matches("accepts_messages(").count(), 3, "definition + list + pair-status");
+    }
+
+    #[test]
+    fn only_a_venue_that_switched_messages_off_refuses() {
+        assert!(!super::accepts_messages(Some("venue"), Some(false)));
+        assert!(super::accepts_messages(Some("venue"), Some(true)));
+        assert!(super::accepts_messages(Some("venue"), None));
+        assert!(super::accepts_messages(Some("registered"), Some(false)));
+        assert!(super::accepts_messages(None, None));
     }
 }
