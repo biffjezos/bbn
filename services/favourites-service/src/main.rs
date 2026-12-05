@@ -311,6 +311,24 @@ async fn get_favourites(
     let fav_ids: Vec<String> = entries.iter().map(|e| e.favourite_user_id.clone()).collect();
     let online_set = common::activity::active_ids(&state.db, &fav_ids).await;
 
+    // Who has favourited the caller back: messaging needs it (mutual favourites); the map popup asks the list.
+    let mutual_set: HashSet<String> = match state
+        .db
+        .collection::<Document>("favourites")
+        .find(doc! { "ownerUserId": { "$in": &fav_ids }, "favouriteUserId": &identity.sub })
+        .projection(doc! { "ownerUserId": 1 })
+        .await
+    {
+        Ok(c) => c
+            .try_collect::<Vec<Document>>()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|d| d.get_str("ownerUserId").ok().map(String::from))
+            .collect(),
+        Err(_) => HashSet::new(),
+    };
+
     let favourites: Vec<_> = entries
         .iter()
         .filter(|e| user_map.contains_key(&e.favourite_user_id))
@@ -324,6 +342,7 @@ async fn get_favourites(
                     "sex":                 u.sex.as_deref(),
                     "accountType":         u.account_type,
                     "online":              common::activity::is_online(&u.account_type, &e.favourite_user_id, &identity.sub, &online_set),
+                    "mutual":              mutual_set.contains(&e.favourite_user_id),
                     "addedAt":             e.added_at.and_then(|d| d.try_to_rfc3339_string().ok()),
                     "withinRange":         e.within_range,
                     "withinRangeAt":       e.within_range_at.and_then(|d| d.try_to_rfc3339_string().ok()),
@@ -830,6 +849,14 @@ async fn main() {
 #[cfg(test)]
 mod online_source_tests {
     // Online comes from ONE place (common::activity), read here; this service never asks location-service for it.
+    #[test]
+    fn the_list_says_who_favourited_the_caller_back_with_one_query() {
+        let src = include_str!("main.rs");
+        let prod: String = src.split("#[cfg(test)]").next().unwrap().split_whitespace().collect();
+        assert!(prod.contains("find(doc!{\"ownerUserId\":{\"$in\":&fav_ids},\"favouriteUserId\":&identity.sub})"));
+        assert_eq!(prod.matches("\"mutual\":mutual_set.contains(&e.favourite_user_id)").count(), 1);
+    }
+
     #[test]
     fn the_list_reads_the_shared_activity_rule() {
         let src = include_str!("main.rs");
