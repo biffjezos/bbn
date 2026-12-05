@@ -52,6 +52,11 @@
   --bbn-gold-dim:    rgba(255,210,0,0.2);
   --bbn-gold-border: rgba(255,210,0,0.8);
 
+  /* ── Venue / Green (apart from pink, blue and the guest gold; readable on the light map) ── */
+  --bbn-venue:        #17a05d;
+  --bbn-venue-self-bg: rgba(23,160,93,0.28);
+  --shadow-venue-self: 0 0 18px rgba(23,160,93,0.6), 0 0 36px rgba(23,160,93,0.2);
+
   /* ── Self-marker backgrounds ─────────────────────────────── */
   --bbn-blue-self-bg: rgba(14,184,232,0.32);
   --bbn-pink-self-bg: rgba(232,24,109,0.32);

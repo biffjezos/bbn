@@ -92,6 +92,9 @@ function bezierCurve(p1, p2, curvature = 0.22, n = 40) {
   return { pts, mid: pts[Math.floor(n/2)], angle };
 }
 
+/** The venue colour comes from the one palette (colours.css), so the house, its circle and its favourite line agree. */
+function venueColour(){ return getComputedStyle(document.documentElement).getPropertyValue('--bbn-venue').trim(); }
+
 function makeLeafIcon(sex, isSelf, accountType){
   const isVenue = accountType==='venue';
   const cls = 'bbn-marker' + (isSelf?' self':'') + (isVenue?' venue':' '+markerClass(sex));
@@ -146,7 +149,7 @@ function placeSelfMarker(lat,lng){
   }
 
   if(radius>0){
-    const clr = isVenue?'rgba(255,255,255,0.45)':sex==='f'?'#e8186d':sex==='m'?'#0eb8e8':'#ffd200';
+    const clr = isVenue?venueColour():sex==='f'?'#e8186d':sex==='m'?'#0eb8e8':'#ffd200';
     if(selfCircle){
       selfCircle.setLatLng([lat,lng]);
       selfCircle.setRadius(radius);
@@ -194,11 +197,12 @@ function drawFavLines(selfPos, users){
     if(!favIds.has(u.userId)) return;
     const up = [u.lat,u.lon ?? u.lng];
     const {pts} = bezierCurve(sp,up);
-    const favColor = u.sex==='f'?'rgba(232,24,109,0.5)':u.sex==='m'?'rgba(14,184,232,0.5)':'rgba(255,255,255,0.3)';
+    const isVenueFav = u.accountType==='venue';
+    const favColor = isVenueFav?venueColour():u.sex==='f'?'rgba(232,24,109,0.5)':u.sex==='m'?'rgba(14,184,232,0.5)':'rgba(255,255,255,0.3)';
     activeIds.add(u.userId);
     if(favLines[u.userId]){ favLines[u.userId].polyline.setLatLngs(pts); }
     else {
-      const polyline = L.polyline(pts,{color:favColor,weight:2,dashArray:'8 8',className:'bbn-fav-line',interactive:false}).addTo(map);
+      const polyline = L.polyline(pts,{color:favColor,opacity:isVenueFav?0.7:1,weight:2,dashArray:'8 8',className:'bbn-fav-line',interactive:false}).addTo(map);
       favLines[u.userId]={polyline};
     }
   });
