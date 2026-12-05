@@ -1788,6 +1788,25 @@ async fn admin_patch_venue_manager(
 /// How many venues one venue manager may manage at most (owner decision, 2026-12-04).
 const MAX_VENUES_PER_MANAGER: u64 = 10;
 
+// Length limits of a venue's free texts (in characters, after trimming); the venue form uses the same numbers.
+const VENUE_DESCRIPTION_MAX: usize = 500;
+const VENUE_HOURS_MAX: usize = 128;
+const VENUE_ADDRESS_MAX: usize = 128;
+const VENUE_TYPE_MAX: usize = 64;
+
+/// The trimmed text, or the refusal when it is longer than `max` characters.
+fn venue_text(value: &str, max: usize, field: &str) -> Result<String, axum::response::Response> {
+    let v = value.trim();
+    if v.chars().count() > max {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("{field} must be at most {max} characters.") })),
+        )
+            .into_response());
+    }
+    Ok(v.to_string())
+}
+
 /// Does a manager who already manages `existing` venues have to be refused one more?
 fn venue_limit_reached(existing: u64) -> bool {
     existing >= MAX_VENUES_PER_MANAGER
@@ -1924,7 +1943,10 @@ async fn post_manager_venues(
         Some(v) if (-180.0..=180.0).contains(&v) => v,
         _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Valid fixedLon required." }))).into_response(),
     };
-    let address = body.address.unwrap_or_default().trim().to_string();
+    let address = match venue_text(&body.address.unwrap_or_default(), VENUE_ADDRESS_MAX, "address") {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
 
     // Venue limit per manager (owner, 2026-12-04: 10 at most). Count-then-insert is not atomic, so the count is
     // taken AGAIN after the insert and the new venue is taken back if it pushed the manager above the limit (parallel
@@ -2020,13 +2042,22 @@ async fn put_manager_venue(
 
     let mut update = doc! {};
     if let Some(d) = body.description {
-        update.insert("description", d.trim().to_string());
+        match venue_text(&d, VENUE_DESCRIPTION_MAX, "description") {
+            Ok(v) => update.insert("description", v),
+            Err(r) => return r,
+        };
     }
     if let Some(o) = body.opening_hours {
-        update.insert("openingHours", o.trim().to_string());
+        match venue_text(&o, VENUE_HOURS_MAX, "openingHours") {
+            Ok(v) => update.insert("openingHours", v),
+            Err(r) => return r,
+        };
     }
     if let Some(t) = body.location_type {
-        update.insert("locationType", t.trim().to_string());
+        match venue_text(&t, VENUE_TYPE_MAX, "locationType") {
+            Ok(v) => update.insert("locationType", v),
+            Err(r) => return r,
+        };
     }
     if let Some(m) = body.can_receive_messages {
         update.insert("canReceiveMessages", m);
@@ -2590,5 +2621,37 @@ mod venue_limit_tests {
         assert!(src.contains(&undo), "a venue that pushed the manager over the limit is taken back");
         let old = ["existing_count", ">=9999"].concat();
         assert!(!src.contains(&old));
+    }
+}
+
+#[cfg(test)]
+mod venue_text_limit_tests {
+    use super::*;
+
+    #[test]
+    fn a_venue_text_is_trimmed_and_limited_in_characters_not_bytes() {
+        assert_eq!(venue_text("  Mo-Su 11:00-24:00 ", VENUE_HOURS_MAX, "openingHours").unwrap(), "Mo-Su 11:00-24:00");
+        assert!(venue_text(&"x".repeat(500), VENUE_DESCRIPTION_MAX, "description").is_ok());
+        assert!(venue_text(&"x".repeat(501), VENUE_DESCRIPTION_MAX, "description").is_err());
+        // 500 two-byte characters are within the limit (it counts characters).
+        assert!(venue_text(&"ä".repeat(500), VENUE_DESCRIPTION_MAX, "description").is_ok());
+        assert!(venue_text(&"x".repeat(129), VENUE_HOURS_MAX, "openingHours").is_err());
+    }
+
+    /// The limits match the venue form, and every free text of a venue is written only through the helper.
+    #[test]
+    fn every_venue_text_goes_through_the_limit() {
+        assert_eq!((VENUE_DESCRIPTION_MAX, VENUE_HOURS_MAX, VENUE_ADDRESS_MAX, VENUE_TYPE_MAX), (500, 128, 128, 64));
+        let src = include_str!("main.rs");
+        let prod: String = src.split("#[cfg(test)]").next().unwrap().split_whitespace().collect();
+        for call in [
+            "venue_text(&d,VENUE_DESCRIPTION_MAX,\"description\")",
+            "venue_text(&o,VENUE_HOURS_MAX,\"openingHours\")",
+            "venue_text(&t,VENUE_TYPE_MAX,\"locationType\")",
+            "venue_text(&body.address.unwrap_or_default(),VENUE_ADDRESS_MAX,\"address\")",
+        ] {
+            assert_eq!(prod.matches(call).count(), 1, "{call}");
+        }
+        assert!(!prod.contains("d.trim().to_string()"), "no write around the limit");
     }
 }
