@@ -139,3 +139,7 @@ Rules:
 - Paths only a real MongoDB proves (never run in tests, pinned by source tripwires): two parallel redeems of one ticket
   (exactly one wins), an expired ticket after 30 s, a new login after ticket creation makes the redeem fail, the
   `ws_tickets` collection and its TTL index exist after start.
+
+## Online status
+
+"Online" means active, not located. The authority-service marks a registered account active on every verified request (any channel), at most once a minute per account, into one MongoDB collection (`activity`, one document per account, TTL index). The gateway's background re-check of an open socket is passive and does not count. An account is online for 5 minutes after its last activity (`common::activity::ACTIVE_WINDOW_SECS`); venues are always online. users-service and favourites-service read the collection through `common::activity`: there is no other source and no second copy of the rule. A location is a separate thing (nearby and message range only).

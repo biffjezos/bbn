@@ -74,7 +74,7 @@ Navigate to **Messages** to see all your active conversations and threads.
 
 ## Favourites
 
-Add anyone you want to keep track of to your Favourites list. You can see in real time whether each favourited person is currently online (has pushed a location in the last 10 minutes). The other person is not notified when you add them.
+Add anyone you want to keep track of to your Favourites list. You can see in real time whether each favourited person is currently online (was active in the last 5 minutes, on any channel; no location needed). The other person is not notified when you add them.
 
 ---
 

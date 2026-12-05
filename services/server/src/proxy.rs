@@ -30,6 +30,13 @@ const HOP_HEADERS: &[&str] = &[
     "host",
 ];
 
+/// Whether an upstream response header is passed on. A rewritten body (the login answer gets `userId` and, for the
+/// website channel, loses `token`) has another length than upstream sent, so the old `Content-Length` must go
+/// whatever the channel: with a script (api) session there is no cookie, and keeping it cut the answer short.
+fn forward_response_header(name: &str, body_rewritten: bool) -> bool {
+    !HOP_HEADERS.contains(&name) && !(body_rewritten && name == "content-length")
+}
+
 // ── HTTP proxy ───────────────────────────────────────────
 
 /// `POST /api/auth/logout`: a request with a bearer token (a script) takes the proxy's path, which only lets an
@@ -128,11 +135,13 @@ pub async fn proxy_api(
 
             // Login, register and guest: the token goes into the HttpOnly cookie and out of the JSON.
             let mut set_cookie = None;
+            let mut body_rewritten = false;
             if status.is_success() && session::is_token_issuing_path(&path) {
                 match session::strip_token(&body, &state) {
                     Some(issued) => {
                         set_cookie = issued.cookie.as_deref().map(session::set_cookie_value);
                         body = issued.body.into();
+                        body_rewritten = true;
                     }
                     None => tracing::error!("token-issuing answer without a token: {path}"),
                 }
@@ -140,7 +149,7 @@ pub async fn proxy_api(
 
             let mut builder = Response::builder().status(status);
             for (name, value) in resp_headers.iter() {
-                if HOP_HEADERS.contains(&name.as_str()) || (set_cookie.is_some() && name == "content-length") {
+                if !forward_response_header(name.as_str(), body_rewritten) {
                     continue;
                 }
                 builder = builder.header(name, value);
@@ -288,6 +297,30 @@ async fn tunnel_ws(
     tokio::select! {
         _ = client_to_upstream => {}
         _ = upstream_to_client => {}
+    }
+}
+
+#[cfg(test)]
+mod tests_forwarded_headers {
+    use super::forward_response_header;
+
+    /// The script (api) login answer is rewritten without a cookie: it must not keep upstream's length.
+    #[test]
+    fn a_rewritten_body_never_keeps_the_upstream_content_length() {
+        assert!(!forward_response_header("content-length", true));
+        assert!(forward_response_header("content-length", false), "an untouched body keeps its length");
+        assert!(forward_response_header("content-type", true));
+        assert!(!forward_response_header("transfer-encoding", false), "hop headers never pass");
+    }
+
+    /// Source tripwire: the response loop decides through the helper, with the flag set where the body is replaced.
+    #[test]
+    fn the_response_loop_asks_the_helper_and_the_flag_is_set_where_the_body_is_replaced() {
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        let p = squash(include_str!("proxy.rs").split("#[cfg(test)]").next().unwrap());
+        assert!(p.contains(&squash("if !forward_response_header(name.as_str(), body_rewritten) { continue; }")));
+        assert!(p.contains(&squash("body = issued.body.into(); body_rewritten = true;")));
+        assert_eq!(p.matches("body=issued.body.into()").count(), 1, "the one place the body is replaced");
     }
 }
 

@@ -21,7 +21,7 @@ use axum::{
     extract::{FromRef, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Json},
-    routing::{delete, get, post, put},
+    routing::{delete, get, put},
 };
 use bbn_auth::{AuthContext, AuthedByGateway, ServiceToken, ServiceTokenCache};
 use common::models::BlockDoc;
@@ -612,63 +612,6 @@ async fn fetch_favourite_ids(state: &AppState, sub: &str, role: &str) -> HashSet
     }
 }
 
-// ── POST /location/online-batch ───────────────────────────────────────────────
-// Internal: called by favourites-service only.
-
-#[derive(Deserialize)]
-struct OnlineBatchBody {
-    #[serde(rename = "userIds")]
-    user_ids: Vec<String>,
-}
-
-async fn post_online_batch(
-    ServiceToken(svc): ServiceToken,
-    State(state): State<AppState>,
-    Json(body): Json<OnlineBatchBody>,
-) -> impl IntoResponse {
-    if svc.sub != "favourites" {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Not authorised." }))).into_response();
-    }
-    if !body.user_ids.iter().all(|id| !id.is_empty()) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "userIds must be a non-empty array of strings." })))
-            .into_response();
-    }
-
-    // Check live users via memory store.
-    let mut online: Vec<String> = state.store.online_ids(&body.user_ids).await.into_iter().collect();
-
-    // Venues are always online — check which requested IDs are venue accounts.
-    let venue_ids: HashSet<String> = match state
-        .db
-        .collection::<Document>("users")
-        .find(doc! { "_id": { "$in": body.user_ids.iter().filter_map(|id| {
-            mongodb::bson::oid::ObjectId::parse_str(id).ok()
-        }).collect::<Vec<_>>() }, "accountType": "venue" })
-        .projection(doc! { "_id": 1 })
-        .await
-    {
-        Ok(cursor) => cursor
-            .try_collect::<Vec<Document>>()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|d| d.get_object_id("_id").ok().map(|oid| oid.to_hex()))
-            .collect(),
-        Err(e) => {
-            eprintln!("[location/online-batch] venue lookup: {e}");
-            HashSet::new()
-        }
-    };
-
-    for vid in venue_ids {
-        if !online.contains(&vid) {
-            online.push(vid);
-        }
-    }
-
-    Json(json!({ "online": online })).into_response()
-}
-
 // ── GET /location/user/:userId ────────────────────────────────────────────────
 // Internal: called by messages-service only.
 
@@ -825,7 +768,6 @@ async fn main() {
         .route("/location", put(put_location))
         .route("/location", delete(delete_location))
         .route("/location/nearby", get(get_nearby))
-        .route("/location/online-batch", post(post_online_batch))
         .route("/location/user/{user_id}", get(get_user_location))
         .route("/admin/config", get(admin_get_config))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found." }))) })

@@ -175,29 +175,6 @@ impl MemoryStore {
         Some(entry)
     }
 
-    // ── online_ids ────────────────────────────────────────────────────────────
-
-    /// Returns the subset of `user_ids` that have a non-stale location entry.
-    pub async fn online_ids(&self, user_ids: &[String]) -> HashSet<String> {
-        let now = Instant::now();
-        let index = self.user_index.read().await;
-        let shards_r = self.shards.read().await;
-        let mut online = HashSet::new();
-        for user_id in user_ids {
-            if let Some(key) = index.get(user_id) {
-                if let Some(shard) = shards_r.get(key) {
-                    let shard_r = shard.read().await;
-                    if let Some(entry) = shard_r.get(user_id.as_str()) {
-                        if now.duration_since(entry.updated_at) <= self.ttl {
-                            online.insert(user_id.clone());
-                        }
-                    }
-                }
-            }
-        }
-        online
-    }
-
     // ── nearby ────────────────────────────────────────────────────────────────
 
     /// Returns up to `limit` nearest users within `radius_m` metres.
@@ -429,13 +406,6 @@ mod tests {
     async fn get_user_on_empty_store() {
         let s = store();
         assert!(s.get_user("nobody").await.is_none());
-    }
-
-    #[tokio::test]
-    async fn online_ids_on_empty_store() {
-        let s = store();
-        let ids = vec!["a".to_string(), "b".to_string()];
-        assert!(s.online_ids(&ids).await.is_empty());
     }
 
     // ── 1 user ────────────────────────────────────────────────────────────────
@@ -740,32 +710,5 @@ mod tests {
         // Should NOT be found near old location.
         let old_results = s.nearby(LAT, LON, 500.0, 50, &no_ids(), &no_ids()).await;
         assert!(old_results.is_empty(), "user must not appear in old shard after crossing");
-    }
-
-    // ── online_ids ────────────────────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn online_ids_returns_only_active_users() {
-        let s = store();
-        s.upsert(entry("online1", LAT, LON)).await;
-        s.upsert(entry("online2", LAT + 0.001, LON)).await;
-
-        let ids = vec!["online1".to_string(), "online2".to_string(), "offline".to_string()];
-        let online = s.online_ids(&ids).await;
-        assert!(online.contains("online1"));
-        assert!(online.contains("online2"));
-        assert!(!online.contains("offline"));
-    }
-
-    #[tokio::test]
-    async fn online_ids_stale_user_reported_offline() {
-        let s = MemoryStore::new(SHARD_M, Duration::from_millis(1), INTERVAL, DIST_M);
-        let mut e = entry("ghost", LAT, LON);
-        e.updated_at = Instant::now() - Duration::from_secs(1);
-        s.upsert_at(e).await;
-
-        let ids = vec!["ghost".to_string()];
-        let online = s.online_ids(&ids).await;
-        assert!(online.is_empty(), "stale user must be reported offline");
     }
 }

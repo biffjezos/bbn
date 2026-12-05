@@ -134,8 +134,13 @@ impl BbnOpaque {
         self.server.reauth_start(account, request).await
     }
 
-    /// `Ok(())` only if the password of that account was proven again.
-    pub async fn reauth_finish(&self, account: &str, state_token: &str, finalization: &str) -> Result<(), AuthError> {
+    /// The library's proof of re-authentication, only if the password of that account was proven again.
+    pub async fn reauth_finish(
+        &self,
+        account: &str,
+        state_token: &str,
+        finalization: &str,
+    ) -> Result<hmmly_auth_core::Reauthenticated, AuthError> {
         self.server.reauth_finish(account, state_token, finalization).await
     }
 

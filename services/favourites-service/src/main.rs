@@ -54,7 +54,6 @@ struct Config {
     port: u16,
     mongo_uri: String,
     db_name: String,
-    loc_service_url: String,
     authority_service_url: String,
 }
 
@@ -78,11 +77,6 @@ impl Config {
             port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
             mongo_uri: env::var("MONGO_URI").unwrap(),
             db_name: env::var("DB_NAME").unwrap_or_else(|_| "boomboom".to_string()),
-            loc_service_url: parse_service_url(
-                &env::var("LOC_SERVICE_URL").unwrap(),
-                "LOC_SERVICE_URL",
-                &env::var("LOC_SERVICE_ALLOWED_HOST").unwrap(),
-            )?,
             authority_service_url: parse_service_url(
                 &env::var("AUTHORITY_SERVICE_URL").unwrap(),
                 "AUTHORITY_SERVICE_URL",
@@ -98,7 +92,6 @@ impl Config {
 struct AppState {
     db: Database,
     auth: AuthContext,
-    loc_service_url: String,
     authority_service_url: String,
     http: reqwest::Client,
     svc_token_cache: Arc<ServiceTokenCache>,
@@ -314,27 +307,9 @@ async fn get_favourites(
     };
     let user_map: HashMap<String, &UserProfile> = users.iter().map(|u| (u.id.to_hex(), u)).collect();
 
-    // Check online status — degrade gracefully if location-service is unreachable
-    let online_set: HashSet<String> = async {
-        let svc_token = state.svc_token_cache.get("favourites").await.map_err(|e| anyhow::anyhow!(e))?;
-        let fav_ids: Vec<&str> = entries.iter().map(|e| e.favourite_user_id.as_str()).collect();
-        let resp = state
-            .http
-            .post(format!("{}/location/online-batch", state.loc_service_url))
-            .header("X-Service-Token", &svc_token)
-            .json(&json!({ "userIds": fav_ids }))
-            .send()
-            .await?;
-        let data: serde_json::Value = resp.json().await?;
-        anyhow::Ok(
-            data["online"]
-                .as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-                .unwrap_or_default(),
-        )
-    }
-    .await
-    .unwrap_or_default();
+    // Online comes from the one shared activity rule (common::activity), the same as every other list.
+    let fav_ids: Vec<String> = entries.iter().map(|e| e.favourite_user_id.clone()).collect();
+    let online_set = common::activity::active_ids(&state.db, &fav_ids).await;
 
     let favourites: Vec<_> = entries
         .iter()
@@ -348,8 +323,7 @@ async fn get_favourites(
                     "nickname":            u.nickname.as_deref().unwrap_or(&e.favourite_user_id),
                     "sex":                 u.sex.as_deref(),
                     "accountType":         u.account_type,
-                    // Venues are always online
-                    "online":              is_venue || online_set.contains(&e.favourite_user_id),
+                    "online":              common::activity::is_online(&u.account_type, &e.favourite_user_id, &identity.sub, &online_set),
                     "addedAt":             e.added_at.and_then(|d| d.try_to_rfc3339_string().ok()),
                     "withinRange":         e.within_range,
                     "withinRangeAt":       e.within_range_at.and_then(|d| d.try_to_rfc3339_string().ok()),
@@ -850,7 +824,6 @@ async fn main() {
             std::process::exit(1);
         }),
         db,
-        loc_service_url: cfg.loc_service_url,
         authority_service_url: cfg.authority_service_url,
         http: reqwest::Client::new(),
         svc_token_cache: Arc::new(ServiceTokenCache::from_env(bbn_auth::Role::FAVOURITES).unwrap_or_else(|e| {
@@ -877,4 +850,21 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[favourites] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod online_source_tests {
+    // Online comes from ONE place (common::activity), read here; this service never asks location-service for it.
+    #[test]
+    fn the_list_reads_the_shared_activity_rule() {
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
+        assert_eq!(prod.matches("common::activity::active_ids(").count(), 1);
+        assert_eq!(prod.matches("common::activity::is_online(").count(), 1);
+        assert!(!prod.contains(&["online", "-batch"].concat()), "no call to location-service for online");
+        assert!(
+            !prod.contains(&["collection::<Document>(\"", "activity\")"].concat()),
+            "this service never writes the activity"
+        );
+    }
 }

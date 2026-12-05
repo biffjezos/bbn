@@ -66,18 +66,25 @@ pub fn token_check_of(status: StatusCode) -> TokenCheck {
 /// Is this token acceptable right now (signature, expiry, account version, revocation, lock, and whether the app is
 /// open for it)? Used when a WebSocket connects and again while it stays open: the socket's own decode only checks
 /// the signature.
+///
+/// This is the socket's BACKGROUND re-check: it is passive, it never counts as the account's activity.
 pub async fn token_check(state: &AppState, token: &str) -> TokenCheck {
+    check_token(state, token, true).await
+}
+
+/// The check when a socket connects: a person opening the app, so it counts as activity.
+pub async fn token_is_valid(state: &AppState, token: &str) -> bool {
+    check_token(state, token, false).await == TokenCheck::Valid
+}
+
+async fn check_token(state: &AppState, token: &str, passive: bool) -> TokenCheck {
     let mut h = HeaderMap::new();
     let Ok(v) = format!("Bearer {token}").parse() else { return TokenCheck::Invalid };
     h.insert(axum::http::header::AUTHORIZATION, v);
-    match authority_guard(state, &h, None).await {
+    match verify_with_authority(state, &h, None, passive).await {
         Ok(_) => TokenCheck::Valid,
         Err(r) => token_check_of(r.status()),
     }
-}
-
-pub async fn token_is_valid(state: &AppState, token: &str) -> bool {
-    token_check(state, token).await == TokenCheck::Valid
 }
 
 /// Call authority-service to verify the Bearer token and optionally enforce a
@@ -86,6 +93,15 @@ pub async fn authority_guard(
     state: &AppState,
     headers: &HeaderMap,
     feature: Option<&str>,
+) -> Result<VerifyResponse, axum::response::Response> {
+    verify_with_authority(state, headers, feature, false).await
+}
+
+async fn verify_with_authority(
+    state: &AppState,
+    headers: &HeaderMap,
+    feature: Option<&str>,
+    passive: bool,
 ) -> Result<VerifyResponse, axum::response::Response> {
     let auth = auth_hdr(headers);
     let token = auth.strip_prefix("Bearer ").unwrap_or(&auth).trim();
@@ -99,6 +115,9 @@ pub async fn authority_guard(
     };
 
     let mut body = json!({ "token": token });
+    if passive {
+        body["passive"] = json!(true);
+    }
     if let Some(f) = feature {
         body["feature"] = json!(f);
     }
@@ -227,5 +246,19 @@ mod admin_channel_tests {
         assert!(guard.contains(&["role_guard(&id, bbn_auth::roles::", "ADMIN)"].concat()));
         let all: Vec<&str> = main.lines().filter(|l| l.contains("\"/api/admin")).collect();
         assert!(all.iter().all(|l| l.trim_start().starts_with(".route(")), "admin paths appear only as routes");
+    }
+}
+
+#[cfg(test)]
+mod passive_tests {
+    /// Only the socket's background re-check is passive; every other path (requests, the connect check) counts.
+    #[test]
+    fn only_the_background_recheck_is_passive() {
+        let src = include_str!("guards.rs").split("#[cfg(test)]").next().unwrap();
+        let squash: String = src.split_whitespace().collect();
+        assert_eq!(squash.matches("check_token(state,token,true)").count(), 1);
+        assert_eq!(squash.matches("check_token(state,token,false)").count(), 1);
+        assert!(squash.contains("verify_with_authority(state,headers,feature,false)"));
+        assert_eq!(squash.matches("verify_with_authority(state,&h,None,passive)").count(), 1);
     }
 }

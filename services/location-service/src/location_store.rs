@@ -34,13 +34,6 @@ impl Store {
         }
     }
 
-    pub async fn online_ids(&self, user_ids: &[String]) -> HashSet<String> {
-        match self {
-            Self::Memory(m) => m.online_ids(user_ids).await,
-            Self::Db(d) => d.online_ids(user_ids).await,
-        }
-    }
-
     pub async fn nearby(
         &self,
         lat: f64,

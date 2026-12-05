@@ -147,12 +147,6 @@ struct TvDoc {
     token_version: Option<i32>,
 }
 
-#[derive(Deserialize)]
-struct OnlineLocDoc {
-    #[serde(rename = "userId")]
-    user_id: String,
-}
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /// Escape regex special characters (matches JS behaviour).
@@ -487,12 +481,6 @@ struct SearchQuery {
     account_type: Option<String>,
 }
 
-/// Is this account online? Venues have a fixed location and are always reachable; the caller is online by definition
-/// (the request proves it), whether or not it shares a location; everybody else needs a recent shared location.
-fn is_online(account_type: &str, uid: &str, caller: &str, online_set: &std::collections::HashSet<&str>) -> bool {
-    account_type == "venue" || uid == caller || online_set.contains(uid)
-}
-
 async fn search_users(
     _svc: ServiceToken,
     RequireRegistered(claims): RequireRegistered,
@@ -549,28 +537,13 @@ async fn search_users(
     }
 
     let user_ids: Vec<String> = users.iter().map(|u| u.id.to_hex()).collect();
-    let cutoff = BsonDateTime::from_millis(
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 - 10 * 60 * 1000,
-    );
-
-    let online_docs: Vec<OnlineLocDoc> = match state
-        .db
-        .collection::<OnlineLocDoc>("locations")
-        .find(doc! { "userId": { "$in": &user_ids }, "updatedAt": { "$gt": cutoff } })
-        .projection(doc! { "userId": 1 })
-        .await
-    {
-        Ok(c) => c.try_collect().await.unwrap_or_default(),
-        Err(_) => vec![],
-    };
-
-    let online_set: std::collections::HashSet<&str> = online_docs.iter().map(|l| l.user_id.as_str()).collect();
+    let online_set = common::activity::active_ids(&state.db, &user_ids).await;
 
     let mut results: Vec<_> = users
         .iter()
         .map(|u| {
             let uid = u.id.to_hex();
-            let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
+            let is_online = common::activity::is_online(&u.account_type, &uid, &claims.sub, &online_set);
             json!({
                 "userId":      uid,
                 "nickname":    u.nickname.as_deref(),
@@ -939,28 +912,13 @@ async fn admin_get_users(
     }
 
     let user_ids: Vec<String> = users.iter().map(|u| u.id.to_hex()).collect();
-    let cutoff = BsonDateTime::from_millis(
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 - 10 * 60_000,
-    );
-
-    let online_docs: Vec<OnlineLocDoc> = match state
-        .db
-        .collection::<OnlineLocDoc>("locations")
-        .find(doc! { "userId": { "$in": &user_ids }, "updatedAt": { "$gt": cutoff } })
-        .projection(doc! { "userId": 1 })
-        .await
-    {
-        Ok(c) => c.try_collect().await.unwrap_or_default(),
-        Err(_) => vec![],
-    };
-
-    let online_set: std::collections::HashSet<&str> = online_docs.iter().map(|l| l.user_id.as_str()).collect();
+    let online_set = common::activity::active_ids(&state.db, &user_ids).await;
 
     let result: Vec<_> = users
         .iter()
         .map(|u| {
             let uid = u.id.to_hex();
-            let is_online = is_online(&u.account_type, &uid, &claims.sub, &online_set);
+            let is_online = common::activity::is_online(&u.account_type, &uid, &claims.sub, &online_set);
             json!({
                 "userId":       uid,
                 "nickname":     u.nickname.as_deref(),
@@ -2500,18 +2458,20 @@ mod verification_mode_moved_tests {
 }
 
 #[cfg(test)]
-mod search_self_online_tests {
-    // Member search: the caller's own entry is online (the request proves it), not "offline" because it shares no location.
+mod online_source_tests {
+    // Online comes from ONE place (common::activity: active within the window; venues and the caller always online).
     #[test]
-    fn the_search_shows_the_caller_as_online() {
+    fn both_lists_ask_the_shared_activity_rule_and_nothing_here_reads_locations_for_it() {
         let src = include_str!("main.rs");
         let prod = &src[..src.find("#[cfg(test)]").expect("test module")];
-        // one helper for every list, used by both handlers, and it knows the caller
-        let h = prod.find("fn is_online(").expect("helper");
-        let body = &prod[h..h + prod[h..].find("\n}\n").unwrap()];
-        assert!(body.contains(&["uid == ", "caller"].concat()));
-        assert_eq!(prod.matches(&["= is_online", "(&u.account_type"].concat()).count(), 2, "both lists use the helper");
-        assert!(!prod.contains(&["online_set.contains(uid", ".as_str())"].concat()), "no second copy of the rule");
+        assert_eq!(prod.matches("common::activity::active_ids(").count(), 2, "both lists read the activity");
+        assert_eq!(prod.matches("common::activity::is_online(").count(), 2, "both lists use the one rule");
+        assert!(!prod.contains("OnlineLocDoc"), "no second source of truth");
+        assert!(!prod.contains("fn is_online("), "no second copy of the rule");
+        assert!(
+            !prod.contains(&["collection::<Document>(\"", "activity\")"].concat()),
+            "this service never writes the activity"
+        );
     }
 }
 

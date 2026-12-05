@@ -19,9 +19,10 @@ use axum::{
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use hmmly_auth_axum::{Auth, Rejection, ServiceAuth};
+use hmmly_auth_axum::{Auth, MaybeLocked, Rejection, ServiceAuth};
 use hmmly_auth_core::{
-    App, Assertion, Claims, Denied, Forwarded, Policy, Service, Signer, TokenStatus, TokenVersionStore, User, Verifier,
+    App, Assertion, Claims, Denied, Forwarded, Policy, Reauthenticated, Service, Signer, TokenStatus,
+    TokenVersionStore, User, Verifier,
 };
 use mongodb::{Database, bson::doc};
 use serde::{Deserialize, Serialize};
@@ -285,40 +286,12 @@ impl Policy<Bbn> for AnyUser {
     }
 }
 
-/// Any valid token, locked or not: ONLY for logout (a locked session must always be able to end itself).
-pub struct AnyUserAllowLocked;
-
-impl Policy<Bbn> for AnyUserAllowLocked {
-    fn check(_: &Claims<BbnExt>) -> Result<(), Denied> {
-        Ok(())
-    }
-    fn revocable(claims: &Claims<BbnExt>) -> bool {
-        roles::is_registered(&claims.role)
-    }
-    fn allow_locked(_: &Claims<BbnExt>) -> bool {
-        true
-    }
-}
-
 /// A registered account (not a guest).
 pub struct Registered;
 
 impl Policy<Bbn> for Registered {
     fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
         if roles::is_registered(&claims.role) { Ok(()) } else { Err(Denied("REGISTERED_REQUIRED")) }
-    }
-}
-
-/// A registered account, locked or not: ONLY for what a locked session needs (re-authenticate, lock, log out, status).
-/// Every other route uses [`Registered`], which refuses a locked session with `SESSION_LOCKED`.
-pub struct RegisteredAllowLocked;
-
-impl Policy<Bbn> for RegisteredAllowLocked {
-    fn check(claims: &Claims<BbnExt>) -> Result<(), Denied> {
-        if roles::is_registered(&claims.role) { Ok(()) } else { Err(Denied("REGISTERED_REQUIRED")) }
-    }
-    fn allow_locked(_: &Claims<BbnExt>) -> bool {
-        true
     }
 }
 
@@ -446,9 +419,15 @@ impl AuthContext {
         self.sign(&claims.authenticated())
     }
 
-    /// The same session (same token id) with a fresh lifetime and `auth_time` set to now. Call it ONLY after a
-    /// successful re-authentication (`OpaqueServer::reauth_finish` returned `Ok`).
-    pub fn issue_reauthenticated_token(&self, session: &UserClaims, ttl_secs: u64) -> Result<String, AuthError> {
+    /// The same session (same token id) with a fresh lifetime and `auth_time` set to now. It takes the library's
+    /// proof of a successful re-authentication (`BbnOpaque::reauth_finish`), uses it up, and refuses a proof of
+    /// another account.
+    pub fn issue_reauthenticated_token(
+        &self,
+        session: &UserClaims,
+        proof: Reauthenticated,
+        ttl_secs: u64,
+    ) -> Result<String, AuthError> {
         let ext =
             BbnExt { tier: session.tier.clone(), account_type: session.account_type.clone(), channel: session.channel };
         let claims = Claims {
@@ -461,7 +440,7 @@ impl AuthContext {
             auth_time: None,
             ext,
         };
-        self.sign(&claims.reauthenticated(Duration::from_secs(ttl_secs.min(MAX_USER_TOKEN_TTL_SECS))))
+        self.sign(&claims.reauthenticated(proof, Duration::from_secs(ttl_secs.min(MAX_USER_TOKEN_TTL_SECS)))?)
     }
 
     /// The ONE place that signs a token without a login: the token the gateway holds for a script's WebSocket after
@@ -637,7 +616,8 @@ where
     }
 }
 
-/// Any valid user or guest token, also of a locked session (see [`AnyUserAllowLocked`]).
+/// Any valid user or guest token, also of a locked session: ONLY for logout (a locked session must always be able to
+/// end itself). Every other extractor refuses a locked session with `SESSION_LOCKED`.
 pub struct AuthTokenAllowLocked(pub UserClaims);
 
 impl<S> FromRequestParts<S> for AuthTokenAllowLocked
@@ -647,7 +627,11 @@ where
 {
     type Rejection = ApiRejection;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
-        authenticate::<AnyUserAllowLocked, S>(parts, state).await.map(Self)
+        let ctx = AuthContext::from_ref(state);
+        let MaybeLocked { claims, .. } = MaybeLocked::<Bbn, AnyUser>::from_request_parts(parts, &ctx).await?;
+        let claims: UserClaims = claims.into();
+        ctx.check_not_revoked(&claims).await.map_err(ApiRejection)?;
+        Ok(Self(claims))
     }
 }
 
@@ -665,7 +649,8 @@ where
     }
 }
 
-/// A registered account whose session may be locked (see [`RegisteredAllowLocked`]); `.1` tells whether it is.
+/// A registered account whose session may be locked: ONLY for what a locked session needs (re-authenticate, lock,
+/// log out, status); `.1` tells whether it is locked.
 pub struct RequireRegisteredAllowLocked(pub UserClaims, pub bool);
 
 impl<S> FromRequestParts<S> for RequireRegisteredAllowLocked
@@ -676,7 +661,7 @@ where
     type Rejection = ApiRejection;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
         let ctx = AuthContext::from_ref(state);
-        let auth = Auth::<Bbn, RegisteredAllowLocked>::from_request_parts(parts, &ctx).await?;
+        let auth = MaybeLocked::<Bbn, Registered>::from_request_parts(parts, &ctx).await?;
         let locked = auth.is_locked();
         let claims: UserClaims = auth.claims.into();
         ctx.check_not_revoked(&claims).await.map_err(ApiRejection)?;
