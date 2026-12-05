@@ -36,7 +36,7 @@ use mongodb::{
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use store::{LocationEntry, MemoryStore, UpsertResult};
+use store::{LocationEntry, MemoryStore, NearbyResult, UpsertResult};
 use tokio::sync::RwLock;
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -493,6 +493,12 @@ async fn get_nearby(
         if fav_ids.is_empty() { fetch_favourite_ids(&state, &identity.sub, &identity.role).await } else { fav_ids };
 
     let nearby = state.store.nearby(lat, lon, radius_m, state.nearby_limit, &exclude_ids, &fav_ids).await;
+    // The map shows only accounts that are online AND have a recent location: a location that outlives the activity
+    // (the app was closed) is not shown. Online is the one shared activity rule (common::activity).
+    let registered: Vec<String> =
+        nearby.iter().filter(|r| r.entry.is_registered).map(|r| r.entry.user_id.clone()).collect();
+    let active = common::activity::active_ids(&state.db, &registered).await;
+    let nearby = only_online(nearby, &active);
 
     // Include venue accounts (fixed location, always visible within range).
     // Venues are separate from the memory store — queried from the users collection.
@@ -570,6 +576,11 @@ async fn get_nearby(
     }
 
     Json(json!({ "users": users })).into_response()
+}
+
+/// Keep the registered accounts that are active; a guest has no account, its location is its presence.
+fn only_online(nearby: Vec<NearbyResult>, active: &HashSet<String>) -> Vec<NearbyResult> {
+    nearby.into_iter().filter(|r| !r.entry.is_registered || active.contains(&r.entry.user_id)).collect()
 }
 
 /// Fetch the caller's favourite user IDs from favourites-service.
@@ -776,4 +787,45 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[location] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod map_online_tests {
+    use super::*;
+
+    fn found(id: &str, registered: bool) -> NearbyResult {
+        NearbyResult {
+            entry: LocationEntry {
+                user_id: id.into(),
+                lat: 0.0,
+                lon: 0.0,
+                accuracy: "gps".into(),
+                is_registered: registered,
+                sex: None,
+                nickname: None,
+                age: None,
+                updated_at: std::time::Instant::now(),
+            },
+            distance_m: 1.0,
+        }
+    }
+
+    #[test]
+    fn the_map_keeps_active_accounts_and_guests_and_drops_a_location_without_activity() {
+        let active: HashSet<String> = ["a".to_string()].into();
+        let kept = only_online(vec![found("a", true), found("b", true), found("g", false)], &active);
+        let ids: Vec<&str> = kept.iter().map(|r| r.entry.user_id.as_str()).collect();
+        assert_eq!(ids, ["a", "g"]);
+    }
+
+    #[test]
+    fn nearby_asks_the_shared_activity_rule_before_it_builds_the_answer() {
+        let src = include_str!("main.rs");
+        let prod: String = src.split("#[cfg(test)]").next().unwrap().split_whitespace().collect();
+        let ask = prod.find("common::activity::active_ids(").expect("asks the shared rule");
+        let filter = prod.find("letnearby=only_online(nearby,&active)").expect("filters");
+        let build = prod.find("letmutusers:Vec<serde_json::Value>=nearby").expect("builds");
+        assert!(ask < filter && filter < build);
+        assert_eq!(prod.matches("common::activity::active_ids(").count(), 1);
+    }
 }
