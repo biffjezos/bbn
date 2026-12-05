@@ -168,35 +168,6 @@ impl DbStore {
         }
     }
 
-    // ── online_ids ────────────────────────────────────────────────────────────
-
-    pub async fn online_ids(&self, user_ids: &[String]) -> HashSet<String> {
-        let cutoff = cutoff_dt(self.ttl);
-        let ids_bson: Vec<Bson> = user_ids.iter().map(|s| Bson::String(s.clone())).collect();
-
-        match self
-            .col
-            .find(doc! {
-                "userId":    { "$in": ids_bson },
-                "updatedAt": { "$gt": cutoff },
-            })
-            .projection(doc! { "userId": 1 })
-            .await
-        {
-            Ok(cursor) => cursor
-                .try_collect::<Vec<Document>>()
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|d| d.get_str("userId").ok().map(String::from))
-                .collect(),
-            Err(e) => {
-                eprintln!("[location/db_store] online_ids: {e}");
-                HashSet::new()
-            }
-        }
-    }
-
     // ── nearby ────────────────────────────────────────────────────────────────
 
     pub async fn nearby(

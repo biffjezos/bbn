@@ -32,6 +32,9 @@ use crate::{
 pub struct VerifyBody {
     pub token: String,
     pub feature: Option<String>,
+    /// A background re-check of an open socket: it proves the session still holds but is not activity.
+    #[serde(default)]
+    pub passive: bool,
 }
 
 #[derive(Serialize)]
@@ -175,6 +178,9 @@ pub async fn authority_verify(
         return r;
     }
 
+    // A verified request is activity (the one writer of who is online, see activity.rs).
+    state.activity.touch(&state.db, &claims, body.passive);
+
     let tier = claims.tier.as_deref().unwrap_or("guest").to_string();
     let tv = claims.tv.unwrap_or(0);
 
@@ -280,5 +286,20 @@ mod shared_check_tests {
             assert!(!route.contains(repeated), "the route repeats {repeated}");
             assert_eq!(body.matches(repeated).count(), 1, "{repeated} exists once");
         }
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    /// Activity is recorded after the session check passed (never for a refused token), with the request's own
+    /// `passive` flag, and nowhere else in the service.
+    #[test]
+    fn the_request_route_records_activity_after_the_session_check() {
+        let src = include_str!("verify.rs");
+        let body: String = src.split("#[cfg(test)]").next().unwrap().split_whitespace().collect();
+        let check = body.find("check_session(&state,&claims)").expect("check");
+        let touch = body.find("state.activity.touch(&state.db,&claims,body.passive)").expect("touch");
+        assert!(check < touch);
+        assert_eq!(body.matches(".activity.touch(").count(), 1);
     }
 }

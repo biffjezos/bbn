@@ -19,7 +19,7 @@ A favourite is a one-directional link between two user IDs — the owner and the
 When fetching the favourites list, the service:
 1. Loads all favourite entries for the owner
 2. Joins against `users` to get current nicknames and sex
-3. Checks `locations` to determine which users have been active in the last 10 minutes (online status)
+3. Reads the `activity` collection (`common::activity`) to see who was active in the last 5 minutes (online status; venues are always online)
 4. Silently drops entries where the target account no longer exists
 
 ---
@@ -47,7 +47,7 @@ GET /api/favourites
 }
 ```
 
-`online: true` means the user has pushed a location in the last 10 minutes.
+`online: true` means the user was active (any request, on any channel) in the last 5 minutes, or is a venue. A location is not needed.
 
 ---
 

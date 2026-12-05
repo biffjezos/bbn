@@ -479,6 +479,7 @@ name = "common"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures-util",
  "mongodb",
  "serde",
  "serde_json",

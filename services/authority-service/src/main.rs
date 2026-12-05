@@ -18,6 +18,7 @@
 //                                admin it CLOSES the app for everybody but the admin until it is removed (gate.rs)
 // ============================================================
 
+mod activity;
 mod auth;
 mod gate;
 mod session_open;
@@ -126,6 +127,8 @@ pub struct AppState {
     pub gate: Arc<gate::Gate>,
     /// Accepts the live human check's pass once (see verification.rs); `None` without ATTESTATION_PUBLIC_KEYS.
     pub attestations: Option<Arc<bbn_auth::AttestationConsumer>>,
+    /// Marks accounts active (the only writer of the `activity` collection).
+    pub activity: Arc<activity::ActivityWriter>,
 }
 
 impl FromRef<AppState> for AuthContext {
@@ -172,6 +175,10 @@ async fn main() {
         std::process::exit(1);
     });
     println!("[authority] DB connected.");
+
+    if let Err(e) = common::activity::ensure_indexes(&db).await {
+        eprintln!("[authority] activity indexes: {e}");
+    }
 
     // TTL index on login sessions
     {
@@ -240,6 +247,7 @@ async fn main() {
         features_cache: Arc::new(TokioRwLock::new(None)),
         gate: Arc::new(gate::Gate::new(cfg.setup_code)),
         attestations,
+        activity: Arc::new(activity::ActivityWriter::default()),
     };
 
     // The deny list of logged-out tokens expires by itself (TTL index).
