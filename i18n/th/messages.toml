@@ -87,6 +87,9 @@ lock.password.label         = "รหัสผ่าน"
 lock.unlock.button          = "ปลดล็อก"
 lock.logout.button          = "ออกจากระบบแทน"
 
+# ── map popup ───────────────────────────────────────────────────
+map.popup.profile.button  = "ดูโปรไฟล์"
+
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "บล็อกผู้ใช้ไม่สำเร็จ ลองอีกครั้งนะ"
 block.modal.heading               = "บล็อกผู้ใช้"

@@ -88,6 +88,9 @@ lock.password.label         = "密碼"
 lock.unlock.button          = "解鎖"
 lock.logout.button          = "改為登出"
 
+# ── map popup ───────────────────────────────────────────────────
+map.popup.profile.button  = "睇檔案"
+
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "封鎖唔到用戶，請再試一次。"
 block.modal.heading               = "封鎖用戶"

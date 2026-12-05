@@ -87,6 +87,9 @@ lock.password.label         = "Mật khẩu"
 lock.unlock.button          = "Mở khóa"
 lock.logout.button          = "Đăng xuất thay vào đó"
 
+# ── map popup ───────────────────────────────────────────────────
+map.popup.profile.button  = "Xem hồ sơ"
+
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "Không chặn được người dùng. Hãy thử lại."
 block.modal.heading               = "Chặn người dùng"

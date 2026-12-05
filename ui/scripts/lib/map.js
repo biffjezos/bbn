@@ -16,6 +16,7 @@ let selfCircle = null;
 let markers = {};
 let favIds = new Set();
 let favOnline = new Map();
+let favEntries = new Map();
 let favLines = {};
 let lastNearbyUsers = [];
 let meetControl = null;
@@ -196,6 +197,51 @@ function textEl(tag, className, text){
   return el;
 }
 
+/** The actions of a registered viewer on a registered target: Message (only when messaging is possible: mutual
+ *  favourites, and the venue takes messages), Add to favourites (only when not a favourite yet), View profile. */
+function pinActions(u, errorEl){
+  const box = document.createElement('div');
+  box.className = 'd-flex flex-column gap-2 mt-3';
+  const name = encodeURIComponent(u.nickname || '');
+  const uid = encodeURIComponent(u.userId);
+  const link = (cls, icon, text, href) => {
+    const a = document.createElement('a');
+    a.className = 'btn btn-sm w-100 ' + cls;
+    a.href = href;
+    const i = document.createElement('i');
+    i.className = 'bi ' + icon + ' me-2';
+    a.append(i, document.createTextNode(text));
+    return a;
+  };
+  const fav = favEntries.get(u.userId);
+  if(fav && fav.mutual === true && fav.canReceiveMessages !== false){
+    box.append(link('btn-bbn-pink', 'bi-chat-dots', t('profile.message.button'), `/messages/thread/?uid=${uid}&name=${name}`));
+  }
+  if(!favIds.has(u.userId)){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn btn-sm w-100 btn-bbn-ghost';
+    const i = document.createElement('i');
+    i.className = 'bi bi-star me-2';
+    b.append(i, document.createTextNode(t('profile.add_favourite.button')));
+    b.addEventListener('click', async ()=>{
+      b.disabled = true;
+      try{
+        await window.Api.addFavourite(u.userId);
+        await loadFavourites();
+        openPinPopup(u.userId);
+      }catch(err){
+        b.disabled = false;
+        errorEl.textContent = t('profile.action_failed.error', {message: err.message});
+        popup?.update();
+      }
+    });
+    box.append(b);
+  }
+  box.append(link('btn-bbn-outline u-border-color-var-bbn-border', 'bi-person', t('map.popup.profile.button'), `/profile/view/?uid=${uid}&name=${name}`));
+  return box;
+}
+
 function pinPopupContent(u){
   const isVenue = u.accountType==='venue';
   const box = document.createElement('div');
@@ -215,8 +261,12 @@ function pinPopupContent(u){
   box.append(details);
   if(!isVenue){
     details.append(textEl('p', 'text-faint small mb-0', t('profile.more_details.text')));
-    return box;
   }
+  const errorEl = textEl('p', 'text-danger small mt-2 mb-0', '');
+  if(window.Auth?.isRegistered?.() && u.isRegistered !== false){
+    box.append(pinActions(u, errorEl), errorEl);
+  }
+  if(!isVenue) return box;
   // A venue's details come from its public profile (not part of the map data).
   window.Api?.getProfile?.(u.userId).then(profile=>{
     const line = (icon, text) => {
@@ -354,7 +404,7 @@ function onLogout(){
   if(selfMarker){map?.removeLayer(selfMarker);selfMarker=null;}
   if(selfCircle){map?.removeLayer(selfCircle);selfCircle=null;}
   if(meetControl){meetControl.remove();meetControl=null;}
-  lastNearbyUsers=[]; favIds=new Set(); favOnline=new Map();
+  lastNearbyUsers=[]; favIds=new Set(); favOnline=new Map(); favEntries=new Map();
   viewRadius=0;
   setSelfBearing(null);
   // refreshRadius() is called from Auth.onGuestReady in boomboom.js
@@ -407,9 +457,10 @@ window.addEventListener('storage', e=>{
 // Called by boomboom.js after auth resolves (avoids window.__authReady timing issues)
 function loadFavourites(){
   if(!window.Auth?.isRegistered()) return;
-  window.Api.getFavourites().then(data=>{
+  return window.Api.getFavourites().then(data=>{
     favIds=new Set((data.favourites||[]).map(f=>f.userId));
     favOnline=new Map((data.favourites||[]).map(f=>[f.userId,f.online]));
+    favEntries=new Map((data.favourites||[]).map(f=>[f.userId,f]));
     if(map && GeoState.pos && lastNearbyUsers.length) drawFavLines(GeoState.pos,lastNearbyUsers);
   }).catch(()=>{});
 }

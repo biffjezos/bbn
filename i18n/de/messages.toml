@@ -87,6 +87,9 @@ lock.password.label         = "Passwort"
 lock.unlock.button          = "Entsperren"
 lock.logout.button          = "Stattdessen abmelden"
 
+# ── map popup ───────────────────────────────────────────────────
+map.popup.profile.button  = "Profil ansehen"
+
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "Die Person konnte nicht blockiert werden. Versuche es noch einmal."
 block.modal.heading               = "Person blockieren"
