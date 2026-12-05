@@ -89,7 +89,15 @@ function bezierCurve(p1, p2, curvature = 0.22, n = 40) {
   if(angle>90) angle-=180;
   if(angle<-90) angle+=180;
 
-  return { pts, mid: pts[Math.floor(n/2)], angle };
+  // Compass bearing of the curve a very short way out from p1 (t=0.01): the heading of the drawn line at the start.
+  const t0 = 0.01, u0 = 1-t0;
+  const startBearing = getBearing(
+    p1[0], p1[1],
+    u0*u0*p1[0] + 2*u0*t0*cpLat + t0*t0*p2[0],
+    u0*u0*p1[1] + 2*u0*t0*cpLng + t0*t0*p2[1]
+  );
+
+  return { pts, mid: pts[Math.floor(n/2)], angle, startBearing };
 }
 
 /** The venue colour comes from the one palette (colours.css), so the house, its circle and its favourite line agree. */
@@ -253,7 +261,11 @@ function updateMeetingMode(selfPos, users){
 
   // The arrow on your own marker is only unambiguous with exactly one tracked person.
   const partner = list.length===1 ? users.find(u=>u.userId===list[0].uid) : null;
-  if(partner){ setSelfBearing(getBearing(selfPos.lat,selfPos.lng,partner.lat,partner.lon??partner.lng)); }
+  // The hand follows the drawn line (its heading just outside your marker), not the straight way to the target.
+  if(partner){
+    const {startBearing} = bezierCurve([selfPos.lat,selfPos.lng],[partner.lat,partner.lon??partner.lng]);
+    setSelfBearing(startBearing);
+  }
   else setSelfBearing(null);
 }
 
