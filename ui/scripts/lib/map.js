@@ -185,6 +185,66 @@ function placeSelfMarker(lat,lng){
   }
 }
 
+// ── Profile popup on a marker (user: name, age, avatar, room for more; venue: name, address, opening hours,
+// description). It has a close button and closes on a click elsewhere on the map (Leaflet's popup default). ──────────
+const pinData = {};
+
+function textEl(tag, className, text){
+  const el = document.createElement(tag);
+  if(className) el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function pinPopupContent(u){
+  const isVenue = u.accountType==='venue';
+  const box = document.createElement('div');
+  box.className = 'text-center';
+
+  const avatar = document.createElement('div');
+  avatar.className = 'bbn-pub-avatar bbn-pin-avatar mx-auto ' + (isVenue ? 'venue' : markerClass(u.sex));
+  if(isVenue){ const icon = document.createElement('i'); icon.className = 'bi bi-house-fill'; avatar.append(icon); }
+  else avatar.textContent = markerEmoji(u.sex);
+  box.append(avatar, textEl('h6', 'heading-serif mb-1', u.nickname || ''));
+
+  const sexName = u.sex==='f' ? t('profile.sex_female.label') : u.sex==='m' ? t('profile.sex_male.label') : '';
+  const meta = isVenue ? t('profile.venue.text') : [u.age ? String(u.age) : '', sexName].filter(Boolean).join(' · ');
+  if(meta) box.append(textEl('p', 'text-muted-bb small mb-2', meta));
+
+  const details = document.createElement('div');
+  box.append(details);
+  if(!isVenue){
+    details.append(textEl('p', 'text-faint small mb-0', t('profile.more_details.text')));
+    return box;
+  }
+  // A venue's details come from its public profile (not part of the map data).
+  window.Api?.getProfile?.(u.userId).then(profile=>{
+    const line = (icon, text) => {
+      const p = document.createElement('p');
+      p.className = 'text-muted-bb small mb-1';
+      const i = document.createElement('i');
+      i.className = 'bi ' + icon + ' me-1';
+      p.append(i, document.createTextNode(text));
+      details.append(p);
+    };
+    if(profile.address) line('bi-geo-alt', profile.address);
+    if(profile.openingHours) line('bi-clock', profile.openingHours);
+    if(profile.description) details.append(textEl('p', 'small mt-2 mb-0', profile.description));
+    popup?.update();
+  }).catch(()=>{});
+  return box;
+}
+
+let popup = null;
+function openPinPopup(userId){
+  const u = pinData[userId], m = markers[userId];
+  if(!u || !m) return;
+  popup = L.popup({closeButton:true, closeOnClick:true, autoClose:true, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
+    .setLatLng(m.getLatLng())
+    .setContent(pinPopupContent(u))
+    .openOn(map);
+}
+
 function renderMarkers(users){
   const selfId = getSelfId();
   const seen = new Set();
@@ -192,16 +252,17 @@ function renderMarkers(users){
     const ulat = u.lat, ulng = u.lon ?? u.lng;
     seen.add(u.userId);
     if(selfId && u.userId === selfId) return; // never render yourself as a nearby-user marker
+    pinData[u.userId] = u;
     if(markers[u.userId]){
       markers[u.userId].setLatLng([ulat,ulng]);
       return;
     }
     const m = L.marker([ulat,ulng],{icon:makeLeafIcon(u.sex,false,u.accountType)}).addTo(map);
-    m.on('click',()=>window.openPinModal?.(u));
+    m.on('click',()=>openPinPopup(u.userId));
     markers[u.userId] = m;
   });
   Object.keys(markers).forEach(uid=>{
-    if(!seen.has(uid)){ map.removeLayer(markers[uid]); delete markers[uid]; }
+    if(!seen.has(uid)){ map.removeLayer(markers[uid]); delete markers[uid]; delete pinData[uid]; }
   });
 }
 
