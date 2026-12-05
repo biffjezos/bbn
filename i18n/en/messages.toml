@@ -158,7 +158,13 @@ favourites.limit.notice               = "You can track up to {max} people at onc
 favourites.action_failed.error        = "Error: {message}"
 favourites.hero.heading               = "<span class=\"accent-pink\">Fav</span>ourites"
 favourites.search.placeholder         = "e.g.  anna  ·  sex:f age:18-25 online:yes  ·  age:<30"
-favourites.search.hint                = "age:33 \u00A0·\u00A0 age:<30 \u00A0·\u00A0 age:>20 \u00A0·\u00A0 age:18-25 \u00A0·\u00A0 sex:m/f \u00A0·\u00A0 online:yes/no"
+favourites.filters.button                = "Filters"
+favourites.filters.heading               = "Search filters"
+favourites.filters.intro                 = "Type a name and add filters, e.g. anna sex:f age:18-25 online:yes"
+favourites.filters_age.text              = "Age: exact, below, above, range"
+favourites.filters_sex.text              = "Sex: male, female"
+favourites.filters_online.text           = "Online or offline"
+favourites.filters_type.text             = "Venues only, or people only"
 favourites.search_clear.tooltip       = "Clear search"
 
 # ── meet ────────────────────────────────────────────────────────

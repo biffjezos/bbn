@@ -24,14 +24,37 @@
           <i class="bi bi-x-lg"></i>
         </button>
       </div>
-      <div class="bbn-search-hint text-muted-bb mt-1 small">
-        {{ t(key="favourites.search.hint") }}
-      </div>
+      <button type="button" class="btn btn-link btn-sm p-0 mt-1 text-muted-bb" data-bs-toggle="modal" data-bs-target="#favFiltersModal">
+        <i class="bi bi-info-circle"></i> {{ t(key="favourites.filters.button") }}
+      </button>
     </div>
 
     <div id="favListWrap"><div class="bbn-loading"><p>{{ t(key="favourites.loading.text") }}</p></div></div>
 
   </div>
 
+</div>
+<div class="modal fade" id="favFiltersModal" tabindex="-1" aria-labelledby="favFiltersTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="favFiltersTitle">{{ t(key="favourites.filters.heading") }}</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted-bb">{{ t(key="favourites.filters.intro") }}</p>
+        <dl class="mb-0">
+          <dt><code>age:33</code> <code>age:&lt;30</code> <code>age:&gt;20</code> <code>age:18-25</code></dt>
+          <dd class="text-muted-bb">{{ t(key="favourites.filters_age.text") }}</dd>
+          <dt><code>sex:m</code> <code>sex:f</code></dt>
+          <dd class="text-muted-bb">{{ t(key="favourites.filters_sex.text") }}</dd>
+          <dt><code>online:yes</code> <code>online:no</code></dt>
+          <dd class="text-muted-bb">{{ t(key="favourites.filters_online.text") }}</dd>
+          <dt><code>type:venue</code> <code>type:user</code></dt>
+          <dd class="text-muted-bb mb-0">{{ t(key="favourites.filters_type.text") }}</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
 </div>
 {% endblock content %}

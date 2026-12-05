@@ -158,7 +158,13 @@ favourites.limit.notice               = "Du kannst bis zu {max} Personen gleichz
 favourites.action_failed.error        = "Fehler: {message}"
 favourites.hero.heading               = "<span class=\"accent-pink\">Fav</span>oriten"
 favourites.search.placeholder         = "z. B.  anna  ·  sex:f age:18-25 online:yes  ·  age:<30"
-favourites.search.hint                = "age:33  ·  age:<30  ·  age:>20  ·  age:18-25  ·  sex:m/f  ·  online:yes/no"
+favourites.filters.button                = "Filter"
+favourites.filters.heading               = "Suchfilter"
+favourites.filters.intro                 = "Name eingeben und Filter anhängen, z. B. anna sex:f age:18-25 online:yes"
+favourites.filters_age.text              = "Alter: genau, unter, über, Bereich"
+favourites.filters_sex.text              = "Geschlecht: männlich, weiblich"
+favourites.filters_online.text           = "Online oder offline"
+favourites.filters_type.text             = "Nur Orte oder nur Personen"
 favourites.search_clear.tooltip       = "Suche löschen"
 
 # ── meet ────────────────────────────────────────────────────────
