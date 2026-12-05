@@ -8,7 +8,6 @@ import { validateNewPassword } from './password-policy.js';
 import { guestAllowed } from './app-state.js';
 import { storeHeadshotAfterRegistration } from './verify.js';
 
-const LEGACY_TOKEN_KEY  = 'bbn_token'; // the token used to live here; it now exists only in an HttpOnly cookie
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
 const STORAGE_NICK_KEY  = 'bbn_nickname';
 const STORAGE_SEX_KEY   = 'bbn_sex';
@@ -83,10 +82,8 @@ export const Auth = (() => {
     }
 
     function clearUserStorage() {
-        sessionStorage.removeItem(LEGACY_TOKEN_KEY);
         sessionStorage.removeItem(STORAGE_NICK_KEY);
         sessionStorage.removeItem(STORAGE_SEX_KEY);
-        localStorage.removeItem('bbn_meet');
     }
 
     function startCountdown(expiryMs) {
@@ -117,7 +114,6 @@ export const Auth = (() => {
 
     return {
         async init() {
-            sessionStorage.removeItem(LEGACY_TOKEN_KEY);
             const claims = await loadClaims();
             if (claims?.registered) {
                 _nickname = sessionStorage.getItem(STORAGE_NICK_KEY);
@@ -188,8 +184,8 @@ export const Auth = (() => {
             }
         },
 
-        async login({ email, password, endOldSessions = false }) {
-            const { exportKey, ...data } = await Api.login({ email, password, guestId: _guestId, endOldSessions });
+        async login({ email, password }) {
+            const { exportKey, ...data } = await Api.login({ email, password, guestId: _guestId });
             // The export key goes to the crypto worker (the key unwrap needs it) and nowhere else.
             await loadClaimsFor(data.userId);
             await handOverSession(exportKey, data.userId);

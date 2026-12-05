@@ -1,6 +1,7 @@
 //! The store behind the session limit: collection `session_slots`, written ONLY by the authority.
 //!
-//! One document per held session: `_id` = `<account>:<web|api>:<k>`, plus `acct`, `ch`, `k`, the token id `jti`, the
+//! One document per held session: `_id` = `<account>:<k>` (ONE pool per account, shared by both channels), plus
+//! `acct`, `ch` (the channel the session lives on: web or api), `k`, the token id `jti`, the
 //! token version `tv`, the issue time `iat` (seconds) and `expiresAt` (a date; a TTL index with 0 s removes the
 //! document when it passes). A unique index on `jti` means one token id sits in at most one slot.
 //!
@@ -27,7 +28,7 @@ use crate::{
     slots_plan::{Plan, Slot},
 };
 
-const COLLECTION: &str = "session_slots";
+const COLLECTION: &str = "account_sessions";
 /// How long a claim may stay unfinished (between claiming and the signed token being known).
 pub const PENDING_SECS: u64 = 60;
 
@@ -38,8 +39,16 @@ pub fn channel_word(ch: Channel) -> &'static str {
     }
 }
 
-pub fn slot_id(account: &str, ch: Channel, k: usize) -> String {
-    format!("{account}:{}:{k}", channel_word(ch))
+pub fn channel_from_word(w: &str) -> Option<Channel> {
+    match w {
+        "web" => Some(Channel::Web),
+        "api" => Some(Channel::Api),
+        _ => None,
+    }
+}
+
+pub fn slot_id(account: &str, k: usize) -> String {
+    format!("{account}:{k}")
 }
 
 fn at(secs: u64) -> DateTime {
@@ -49,7 +58,7 @@ fn at(secs: u64) -> DateTime {
 /// The document of one slot.
 pub fn slot_doc(account: &str, ch: Channel, k: usize, jti: &str, tv: u32, iat: u64, expires_at: u64) -> Document {
     doc! {
-        "_id": slot_id(account, ch, k),
+        "_id": slot_id(account, k),
         "acct": account,
         "ch": channel_word(ch),
         "k": i64::try_from(k).unwrap_or(i64::MAX),
@@ -67,6 +76,7 @@ pub fn slot_doc(account: &str, ch: Channel, k: usize, jti: &str, tv: u32, iat: u
 pub fn parse_slot(d: &Document) -> Option<Slot> {
     Some(Slot {
         k: usize::try_from(d.get_i64("k").ok()?).ok()?,
+        ch: channel_from_word(d.get_str("ch").ok()?)?,
         jti: d.get_str("jti").ok()?.to_string(),
         tv: u32::try_from(d.get_i64("tv").ok()?).ok()?,
         iat: u64::try_from(d.get_i64("iat").ok()?).ok()?,
@@ -97,17 +107,46 @@ pub fn setting_value(d: &Document) -> Option<i64> {
     d.get_i64("value").ok().or_else(|| d.get_i32("value").ok().map(i64::from))
 }
 
-/// The api token lifetime after one refresh of the cached setting. `read` is the answer of the database lookup:
-/// - the document is there: its value under the usual rule ([`api_ttl_secs`]; an unusable value is the default);
-/// - the document is truly absent: the default;
-/// - the READ FAILED: the value that was in force before (the default only when there was none, i.e. at start).
-///
-/// So a database hiccup never silently changes a lifetime an admin set (in particular never to a longer one).
-pub fn api_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
-    match read {
-        Ok(found) => api_ttl_secs(found.as_ref().and_then(setting_value)),
-        Err(_) => previous.unwrap_or(API_TTL_DEFAULT_SECS),
+/// The website token lifetime setting (`meta_settings`, key [`USER_TTL_KEY`]) and its default: 24 hours.
+pub const USER_TTL_KEY: &str = "jwt_user_ttl_secs";
+pub const USER_TTL_DEFAULT_SECS: u64 = 86_400;
+
+/// The website token lifetime from the stored setting: any positive whole number (cut to the library maximum); a
+/// missing, zero, negative or unusable value is the default. (Before, a negative value wrapped to a huge number.)
+pub fn user_ttl_secs(stored: Option<i64>) -> u64 {
+    match stored.map(u64::try_from) {
+        Some(Ok(v)) if v >= 1 => v.min(crate::MAX_USER_TOKEN_TTL_SECS),
+        _ => USER_TTL_DEFAULT_SECS,
     }
+}
+
+/// One refresh of a cached lifetime setting. `read` is the answer of the database lookup:
+/// - the document is there: its value under `rule` (an unusable value is that rule's default);
+/// - the document is truly absent: the rule's default (`rule(None)`);
+/// - the READ FAILED: the value that was in force before (`default` only when there was none, i.e. at start).
+///
+/// So a database hiccup never silently changes a lifetime an admin set (in particular never to a longer one). The
+/// website and the script lifetime both use this ONE function.
+fn ttl_after_read<E>(
+    previous: Option<u64>,
+    default: u64,
+    rule: fn(Option<i64>) -> u64,
+    read: Result<Option<Document>, E>,
+) -> u64 {
+    match read {
+        Ok(found) => rule(found.as_ref().and_then(setting_value)),
+        Err(_) => previous.unwrap_or(default),
+    }
+}
+
+/// The script (api) token lifetime after one refresh (see [`ttl_after_read`]).
+pub fn api_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
+    ttl_after_read(previous, API_TTL_DEFAULT_SECS, api_ttl_secs, read)
+}
+
+/// The website token lifetime after one refresh (see [`ttl_after_read`]).
+pub fn user_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
+    ttl_after_read(previous, USER_TTL_DEFAULT_SECS, user_ttl_secs, read)
 }
 
 /// What came of one attempt to take a slot.
@@ -136,12 +175,12 @@ impl SessionSlots {
         self.db.collection::<Document>(COLLECTION)
     }
 
-    /// TTL on `expiresAt`, unique `jti`, and a lookup by account and channel. Call once at start.
+    /// TTL on `expiresAt`, unique `jti`, and a lookup by account. Call once at start.
     pub async fn ensure_indexes(&self) -> Result<(), String> {
         let ttl = IndexOptions::builder().expire_after(std::time::Duration::from_secs(0)).build();
         let uniq = IndexOptions::builder().unique(true).build();
         for (keys, opts) in
-            [(doc! { "expiresAt": 1 }, Some(ttl)), (doc! { "jti": 1 }, Some(uniq)), (doc! { "acct": 1, "ch": 1 }, None)]
+            [(doc! { "expiresAt": 1 }, Some(ttl)), (doc! { "jti": 1 }, Some(uniq)), (doc! { "acct": 1 }, None)]
         {
             let m = IndexModel::builder().keys(keys).options(opts).build();
             self.col().create_index(m).await.map_err(|e| format!("session_slots index: {e}"))?;
@@ -149,18 +188,32 @@ impl SessionSlots {
         Ok(())
     }
 
-    /// The slots an account holds on one channel (unparsable documents are left out).
-    pub async fn load(&self, account: &str, ch: Channel) -> Result<Vec<Slot>, AuthError> {
+    /// The slots an account holds, on either channel (unparsable documents are left out).
+    pub async fn load(&self, account: &str) -> Result<Vec<Slot>, AuthError> {
         use futures_util::TryStreamExt;
         let docs: Vec<Document> = self
             .col()
-            .find(doc! { "acct": account, "ch": channel_word(ch) })
+            .find(doc! { "acct": account })
             .await
             .map_err(AuthError::internal)?
             .try_collect()
             .await
             .map_err(AuthError::internal)?;
         Ok(docs.iter().filter_map(parse_slot).collect())
+    }
+
+    /// When the session with this token id stops counting (its slot's expiry, moved forward by reauth), or `None`
+    /// when no live slot holds it (never opened, released, expired).
+    pub async fn expiry_of(&self, jti: &str, now: u64) -> Result<Option<u64>, AuthError> {
+        let found = self
+            .col()
+            .find_one(doc! { "jti": jti, "expiresAt": { "$gt": at(now) } })
+            .projection(doc! { "expiresAt": 1 })
+            .await
+            .map_err(AuthError::internal)?;
+        Ok(found
+            .and_then(|d| d.get_datetime("expiresAt").ok().copied())
+            .and_then(|d| u64::try_from(d.timestamp_millis() / 1000).ok()))
     }
 
     /// Which of these token ids are marked revoked (anything but `locked` counts as revoked, as everywhere else).
@@ -204,7 +257,7 @@ impl SessionSlots {
                 Err(e) => Err(AuthError::internal(e)),
             },
             Some(old) => {
-                let filter = doc! { "_id": slot_id(account, ch, *k), "jti": old };
+                let filter = doc! { "_id": slot_id(account, *k), "jti": old };
                 match self.col().replace_one(filter, new).await {
                     Ok(r) if r.matched_count == 1 => Ok(Claim::Won),
                     Ok(_) => Ok(Claim::Lost),
@@ -249,18 +302,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_slot_id_names_account_channel_and_place() {
-        assert_eq!(slot_id("abc", Channel::Web, 0), "abc:web:0");
-        assert_eq!(slot_id("abc", Channel::Api, 2), "abc:api:2");
+    fn the_slot_id_names_account_and_place_but_not_the_channel() {
+        assert_eq!(slot_id("abc", 0), "abc:0");
+        assert_eq!(slot_id("abc", 2), "abc:2");
     }
 
     #[test]
     fn a_slot_document_round_trips() {
         let d = slot_doc("acct", Channel::Api, 1, "jti-1", 7, 1000, 5000);
-        assert_eq!(d.get_str("_id").unwrap(), "acct:api:1");
+        assert_eq!(d.get_str("_id").unwrap(), "acct:1");
         assert_eq!(d.get_str("ch").unwrap(), "api");
         let s = parse_slot(&d).unwrap();
-        assert_eq!(s, Slot { k: 1, jti: "jti-1".into(), tv: 7, iat: 1000, expires_at: 5000 });
+        assert_eq!(s, Slot { k: 1, ch: Channel::Api, jti: "jti-1".into(), tv: 7, iat: 1000, expires_at: 5000 });
+        let w = parse_slot(&slot_doc("acct", Channel::Web, 0, "j", 1, 1, 2)).unwrap();
+        assert_eq!(w.ch, Channel::Web);
     }
 
     #[test]
@@ -274,6 +329,11 @@ mod tests {
         let mut d = slot_doc("a", Channel::Web, 0, "j", 1, 1, 100);
         d.insert("expiresAt", "tomorrow");
         assert!(parse_slot(&d).is_none());
+        for bad in ["", "API", "script", "web "] {
+            let mut d = slot_doc("a", Channel::Web, 0, "j", 1, 1, 100);
+            d.insert("ch", bad);
+            assert!(parse_slot(&d).is_none(), "a slot of channel {bad:?} is not a slot (fail closed)");
+        }
     }
 
     #[test]
@@ -305,11 +365,47 @@ mod tests {
     }
 
     #[test]
+    fn the_website_lifetime_is_any_positive_value_and_the_default_otherwise() {
+        assert_eq!(user_ttl_secs(None), 86_400);
+        assert_eq!(user_ttl_secs(Some(1)), 1);
+        assert_eq!(user_ttl_secs(Some(600)), 600);
+        for bad in [0, -1, i64::MIN] {
+            assert_eq!(user_ttl_secs(Some(bad)), 86_400, "{bad} is not accepted (a negative one must not wrap)");
+        }
+        assert_eq!(user_ttl_secs(Some(i64::MAX)), crate::MAX_USER_TOKEN_TTL_SECS);
+    }
+
+    #[test]
+    fn a_failed_read_of_the_website_lifetime_keeps_the_value_in_force() {
+        let doc = |v: i64| Ok::<_, ()>(Some(doc! { "key": USER_TTL_KEY, "value": v }));
+        assert_eq!(user_ttl_after_read(None, doc(600)), 600, "a stored value is used");
+        assert_eq!(user_ttl_after_read(Some(3600), doc(600)), 600, "a lowered setting wins");
+        assert_eq!(user_ttl_after_read(Some(600), Err::<Option<Document>, _>("db down")), 600);
+        assert_eq!(user_ttl_after_read(None, Err::<Option<Document>, _>("db down")), USER_TTL_DEFAULT_SECS);
+        assert_eq!(user_ttl_after_read(Some(600), Ok::<_, ()>(None)), USER_TTL_DEFAULT_SECS, "truly absent");
+        assert_eq!(user_ttl_after_read(Some(600), doc(-5)), USER_TTL_DEFAULT_SECS, "unusable value");
+        // an i32-typed value (how some drivers and the shell write numbers) is read, not silently defaulted
+        assert_eq!(user_ttl_after_read(Some(600), Ok::<_, ()>(Some(doc! { "value": 900_i32 }))), 900);
+    }
+
+    #[test]
     fn a_setting_value_may_be_stored_as_either_integer_width() {
         assert_eq!(setting_value(&doc! { "value": 5_i64 }), Some(5));
         assert_eq!(setting_value(&doc! { "value": 5_i32 }), Some(5));
         assert_eq!(setting_value(&doc! { "value": "5" }), None);
         assert_eq!(setting_value(&doc! {}), None);
+    }
+
+    #[test]
+    fn the_pool_is_read_per_account_across_both_channels() {
+        // The query itself runs only against MongoDB, so its text is pinned: `load` asks by account alone (a filter
+        // by channel would let a website session and a script session each hold a place), and the slot id has no
+        // channel in it.
+        let src: String = include_str!("session_slots.rs").split_whitespace().collect();
+        let prod = &src[..src.find(&["#[cfg(", "test)]"].concat()).unwrap()];
+        assert!(prod.contains(&[".find(doc!{\"acct\":account", "})"].concat()), "load asks by account alone");
+        assert!(!prod.contains(&[".find(doc!{\"acct\":account", ","].concat()), "no further filter in load");
+        assert!(prod.contains(&["format!(\"{account}:{", "k}\")"].concat()), "the slot id has no channel");
     }
 
     #[test]

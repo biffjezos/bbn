@@ -170,6 +170,9 @@ async function runUserSearch() {
     out.querySelectorAll('[data-save-user]').forEach(function (btn) {
       btn.addEventListener('click', function () { saveUserChanges(btn.dataset.saveUser); });
     });
+    out.querySelectorAll('[data-api-access]').forEach(function (box) {
+      box.addEventListener('change', function () { setApiAccess(box); });
+    });
     out.querySelectorAll('[data-signout-user]').forEach(function (btn) {
       btn.addEventListener('click', function () { signOutUser(btn.dataset.signoutUser); });
     });
@@ -201,6 +204,13 @@ function renderUserCard(u) {
     : u.role === 'venue_manager'
       ? '<span class="badge bg-info ms-1 u-fs-0-65rem">' + bbnT('admin.badge_venue_manager.label') + '</span>'
       : '';
+
+  // Tags: tier (regular...), role (venue manager / admin), api access, and a check mark for a verified account.
+  var apiBadge = '<span class="badge bg-warning text-dark ms-1 u-fs-0-65rem' + (u.apiAccess ? '' : ' d-none') + '" id="apibadge-' + escHtml(u.userId) + '">'
+    + bbnT('admin.badge_api_access.label') + '</span>';
+  var verifiedMark = u.verified
+    ? '<i class="bi bi-patch-check-fill text-success ms-1" title="' + escHtml(bbnT('admin.verified.title')) + '"></i>'
+    : '';
 
   var isVenue = u.accountType === 'venue';
   var isSelf  = _selfPromotionGuard && u.userId === getAdminSub();
@@ -286,6 +296,14 @@ function renderUserCard(u) {
     '        </select>',
     '      </div>',
     '    </div>',
+    '    <div class="mb-3">',
+    '      <div class="form-check form-switch">',
+    '        <input class="form-check-input" type="checkbox" role="switch" id="apiaccess-' + escHtml(u.userId) + '" data-api-access="' + escHtml(u.userId) + '"'
+        + (u.apiAccess ? ' checked' : '') + ((u.verified || u.apiAccess) ? '' : ' disabled') + ' />',
+    '        <label class="form-check-label" for="apiaccess-' + escHtml(u.userId) + '">' + bbnT('admin.api_access.label') + '</label>',
+    '      </div>',
+    (u.verified || u.apiAccess) ? '' : '      <div class="small text-muted-bb">' + bbnT('admin.api_access_needs_verified.hint') + '</div>',
+    '    </div>',
     isSelf ? selfNote : '',
     '    <div class="d-flex align-items-center gap-3">',
     '      <button class="btn btn-bbn-primary btn-sm" data-save-user="' + escHtml(u.userId) + '">',
@@ -305,7 +323,7 @@ function renderUserCard(u) {
     '    <div class="text-truncate">',
     '      ' + dot + '<strong>' + escHtml(u.nickname) + '</strong>',
     '      <span class="badge bg-' + escHtml(_tierCls(u.tier)) + ' ms-2 u-fs-0-65rem">' + escHtml(u.tier) + '</span>',
-    '      ' + acctBadge + adminBadge,
+    '      ' + acctBadge + adminBadge + apiBadge + verifiedMark,
     '    </div>',
     '    <i class="bi bi-chevron-down text-muted flex-shrink-0"></i>',
     '  </div>',
@@ -397,6 +415,29 @@ async function saveUserChanges(userId) {
   } catch (err) {
     statusEl.className = 'text-danger';
     statusEl.textContent = err.message;
+  }
+}
+
+// One switch, one request: the server decides (verified account, registered role); on a refusal the switch goes back.
+async function setApiAccess(box) {
+  var userId   = box.dataset.apiAccess;
+  var wanted   = box.checked;
+  var statusEl = document.getElementById('save-status-' + userId);
+  var badge    = document.getElementById('apibadge-' + userId);
+  box.disabled = true;
+  if (statusEl) { statusEl.className = 'text-muted-bb'; statusEl.textContent = bbnT('admin.saving.status'); }
+  try {
+    await window.Api.adminSetApiAccess(userId, wanted);
+    if (badge) badge.classList.toggle('d-none', !wanted);
+    if (statusEl) {
+      statusEl.className = 'text-success';
+      statusEl.textContent = wanted ? bbnT('admin.api_access_on.status') : bbnT('admin.api_access_off.status');
+    }
+  } catch (err) {
+    box.checked = !wanted;
+    if (statusEl) { statusEl.className = 'text-danger'; statusEl.textContent = err.message; }
+  } finally {
+    box.disabled = false;
   }
 }
 

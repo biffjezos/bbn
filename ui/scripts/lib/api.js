@@ -107,7 +107,7 @@ export const Api = {
     },
 
     // Resolves to the server's answer plus `exportKey` (base64, the OPAQUE export key of this login).
-    login: async ({ email, password, guestId, endOldSessions = false }) => {
+    login: async ({ email, password, guestId }) => {
         const opaque = window.OpaqueClient;
         const emailHash = await opaque.hashEmail(email);
         const pw = passwordNew(password);
@@ -124,8 +124,6 @@ export const Api = {
                 stateToken: startRes.stateToken,
                 credentialFinalization: finishData.finalization,
                 guestId,
-                // Only a real `true` ends the account's other website sessions (the server reads it after the proof).
-                ...(endOldSessions === true ? { endOldSessions: true } : {}),
             }),
         });
         return { ...data, exportKey: finishData.exportKey };
@@ -279,6 +277,7 @@ export const Api = {
     },
     signOutEverywhere: () => apiFetch('/users/me/signout-all', { method: 'POST', body: '{}' }),
     adminSignOutUser: (userId) => apiFetch(`/admin/users/${encodeURIComponent(userId)}/signout`, { method: 'POST', body: '{}' }),
+    adminSetApiAccess: (userId, apiAccess) => apiFetch(`/admin/users/${encodeURIComponent(userId)}/api-access`, { method: 'PATCH', body: JSON.stringify({ apiAccess: apiAccess === true }) }),
     adminPatchUser: (userId, changes) => apiFetch(`/admin/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: JSON.stringify(changes) }),
     adminReassignVenueManager: (venueId, newManagerId) => apiFetch(`/admin/venues/${encodeURIComponent(venueId)}/manager`, { method: 'PATCH', body: JSON.stringify({ managerId: newManagerId }) }),
     adminListTiers: () => apiFetch('/admin/tiers'),

@@ -47,6 +47,84 @@ fn origin_ok(headers: &HeaderMap, allowed: &[String]) -> bool {
     headers.get("origin").and_then(|v| v.to_str().ok()).map(|o| allowed.iter().any(|a| a == o)).unwrap_or(false)
 }
 
+/// How a socket was opened. A browser always sends an Origin: its token comes in the first frame (the public server
+/// puts the website session's token there) and a ticket is never accepted. A script has no Origin: it must send a
+/// one-time ticket in the first frame and a token is never accepted. The gateway reads no header but Origin to decide.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Via {
+    Website,
+    Ticket,
+}
+
+/// `Err` = the upgrade is refused: an Origin that is not ours.
+fn via_of(headers: &HeaderMap, allowed: &[String]) -> Result<Via, ()> {
+    if headers.contains_key("origin") {
+        if origin_ok(headers, allowed) { Ok(Via::Website) } else { Err(()) }
+    } else {
+        Ok(Via::Ticket)
+    }
+}
+
+/// Redeems a ticket at the authority (the gateway's service token is the only credential): the answer is the socket
+/// token of the same session. It stays in the socket task, is never sent to the client and never logged.
+async fn redeem_ticket(state: &AppState, ticket: &str) -> Option<bbn_auth::SecretToken> {
+    let svc = get_svc_token(state).await?;
+    let r = state
+        .http
+        .post(format!("{}/authority/ws-ticket/redeem", state.authority_url))
+        .header("X-Service-Token", &svc)
+        .json(&json!({ "ticket": ticket }))
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        token: bbn_auth::SecretToken,
+    }
+    r.json::<Answer>().await.ok().map(|a| a.token)
+}
+
+/// The one first-frame authentication of both sockets: the frame, the rule of the way the socket was opened, the
+/// token decode and the live-session check. `Ok` = the verified token (a plain string inside this task only).
+async fn first_frame_auth(state: &AppState, via: Via, raw: &str) -> Result<(String, bbn_auth::UserClaims), Message> {
+    let Ok(msg) = serde_json::from_str::<Value>(raw) else { return Err(ws_close(4001, "Bad auth")) };
+    if msg["type"].as_str() != Some("auth") {
+        return Err(ws_close(4001, "Auth required"));
+    }
+    let token = match via {
+        Via::Website => {
+            if msg.get("ticket").is_some() {
+                return Err(ws_close(4001, "Auth required"));
+            }
+            match msg["token"].as_str() {
+                Some(t) if !t.is_empty() => t.to_string(),
+                _ => return Err(ws_close(4001, "Auth required")),
+            }
+        }
+        Via::Ticket => {
+            if msg.get("token").is_some() {
+                return Err(ws_close(4001, "Auth required"));
+            }
+            let Some(ticket) = msg["ticket"].as_str().filter(|t| bbn_auth::ws_ticket::is_well_formed(t)) else {
+                return Err(ws_close(4001, "Auth required"));
+            };
+            match redeem_ticket(state, ticket).await {
+                Some(t) => t.expose().to_string(),
+                None => return Err(ws_close(4001, "Invalid ticket")),
+            }
+        }
+    };
+    let Ok(claims) = state.decoder.decode(&token) else { return Err(ws_close(4001, "Invalid token")) };
+    if !crate::guards::token_is_valid(state, &token).await {
+        return Err(ws_close(4001, "Invalid token"));
+    }
+    Ok((token, claims))
+}
+
 /// A socket checks its token only when it connects, but a session can end while it is open (logout, revocation) or be
 /// locked (the page asks for the password). This watcher asks again every WS_RECHECK; when the session is gone or
 /// locked it sends a close frame, stops the polling tasks and sets `ended`, which makes the reader loop refuse
@@ -81,13 +159,13 @@ fn spawn_session_watch(
 // ── WebSocket — Location ──────────────────────────────────────────────────────
 
 pub async fn ws_location(ws: WebSocketUpgrade, State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !origin_ok(&headers, &state.cors_origins) {
+    let Ok(via) = via_of(&headers, &state.cors_origins) else {
         return StatusCode::FORBIDDEN.into_response();
-    }
-    ws.on_upgrade(move |socket| handle_loc_socket(socket, state))
+    };
+    ws.on_upgrade(move |socket| handle_loc_socket(socket, state, via))
 }
 
-async fn handle_loc_socket(socket: WebSocket, state: AppState) {
+async fn handle_loc_socket(socket: WebSocket, state: AppState, via: Via) {
     let (ws_tx, mut ws_rx) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
 
@@ -109,32 +187,14 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
             return;
         }
     };
-    let msg: Value = match serde_json::from_str(&raw) {
+    let (token, _claims) = match first_frame_auth(&state, via, &raw).await {
         Ok(v) => v,
-        Err(_) => {
-            tx.send(ws_close(4001, "Bad auth")).ok();
+        Err(close) => {
+            tx.send(close).ok();
             sender_task.abort();
             return;
         }
     };
-    if msg["type"].as_str() != Some("auth") {
-        tx.send(ws_close(4001, "Auth required")).ok();
-        sender_task.abort();
-        return;
-    }
-    let token = match msg["token"].as_str() {
-        Some(t) if !t.is_empty() => t.to_string(),
-        _ => {
-            tx.send(ws_close(4001, "Auth required")).ok();
-            sender_task.abort();
-            return;
-        }
-    };
-    if state.decoder.decode(&token).is_err() || !crate::guards::token_is_valid(&state, &token).await {
-        tx.send(ws_close(4001, "Invalid token")).ok();
-        sender_task.abort();
-        return;
-    }
 
     println!("[WS:loc] + connected");
 
@@ -266,13 +326,13 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState) {
 // ── WebSocket — Messages ──────────────────────────────────────────────────────
 
 pub async fn ws_messages(ws: WebSocketUpgrade, State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !origin_ok(&headers, &state.cors_origins) {
+    let Ok(via) = via_of(&headers, &state.cors_origins) else {
         return StatusCode::FORBIDDEN.into_response();
-    }
-    ws.on_upgrade(move |socket| handle_msg_socket(socket, state))
+    };
+    ws.on_upgrade(move |socket| handle_msg_socket(socket, state, via))
 }
 
-async fn handle_msg_socket(socket: WebSocket, state: AppState) {
+async fn handle_msg_socket(socket: WebSocket, state: AppState, via: Via) {
     let (ws_tx, mut ws_rx) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
 
@@ -294,42 +354,16 @@ async fn handle_msg_socket(socket: WebSocket, state: AppState) {
             return;
         }
     };
-    let msg: Value = match serde_json::from_str(&raw) {
+    let (token, claims) = match first_frame_auth(&state, via, &raw).await {
         Ok(v) => v,
-        Err(_) => {
-            tx.send(ws_close(4001, "Bad auth")).ok();
-            sender_task.abort();
-            return;
-        }
-    };
-    if msg["type"].as_str() != Some("auth") {
-        tx.send(ws_close(4001, "Auth required")).ok();
-        sender_task.abort();
-        return;
-    }
-    let token = match msg["token"].as_str() {
-        Some(t) if !t.is_empty() => t.to_string(),
-        _ => {
-            tx.send(ws_close(4001, "Auth required")).ok();
-            sender_task.abort();
-            return;
-        }
-    };
-    let claims = match state.decoder.decode(&token) {
-        Ok(c) => c,
-        Err(_) => {
-            tx.send(ws_close(4001, "Invalid token")).ok();
+        Err(close) => {
+            tx.send(close).ok();
             sender_task.abort();
             return;
         }
     };
     if !bbn_auth::roles::is_individual(&claims.role) {
         tx.send(ws_close(4003, "Registered account required")).ok();
-        sender_task.abort();
-        return;
-    }
-    if !crate::guards::token_is_valid(&state, &token).await {
-        tx.send(ws_close(4001, "Invalid token")).ok();
         sender_task.abort();
         return;
     }
@@ -527,6 +561,7 @@ async fn push_thread(
 
 #[cfg(test)]
 mod open_socket_tests {
+    use super::*;
     /// An open socket must notice a logout, a revocation and a lock: both sockets start the watcher, hand it the
     /// polling tasks to stop, and the reader loop refuses everything once it has ended.
     #[test]
@@ -557,5 +592,55 @@ mod open_socket_tests {
             )),
             "a transient failure cuts nobody off"
         );
+    }
+    fn prod() -> String {
+        include_str!("ws.rs").split("#[cfg(test)]").next().unwrap().to_owned()
+    }
+    fn squash(t: &str) -> String {
+        t.split_whitespace().collect()
+    }
+
+    fn h(origin: Option<&str>) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        if let Some(o) = origin {
+            m.insert("origin", o.parse().unwrap());
+        }
+        m
+    }
+
+    #[test]
+    fn the_way_a_socket_was_opened_is_decided_by_its_origin() {
+        let ours = vec!["https://boom.example".to_string()];
+        assert_eq!(via_of(&h(Some("https://boom.example")), &ours), Ok(Via::Website));
+        assert_eq!(via_of(&h(None), &ours), Ok(Via::Ticket));
+        assert_eq!(via_of(&h(Some("https://evil.example")), &ours), Err(()), "a foreign Origin is refused");
+        assert_eq!(via_of(&h(Some("")), &ours), Err(()), "an empty Origin is still an Origin");
+    }
+
+    /// Source tripwire: both sockets use the one first-frame check and the one Origin rule; the rules of the two
+    /// ways in are both there; the gateway never reads a cookie; the socket token is never sent or printed.
+    #[test]
+    fn both_sockets_share_one_first_frame_check_and_never_leak_the_socket_token() {
+        let p = squash(&prod());
+        assert_eq!(p.matches(&squash("first_frame_auth(&state, via, &raw)")).count(), 2, "both sockets");
+        assert_eq!(p.matches(&squash("via_of(&headers, &state.cors_origins)")).count(), 2, "both upgrades");
+        assert!(!p.contains("origin_ok(&headers,&state.cors_origins)"), "no upgrade checks the Origin on its own");
+        assert!(!p.to_lowercase().contains("cookie"), "the gateway never reads a cookie");
+        // Website way: no ticket. Ticket way: no token, a well-formed ticket, redeemed at the authority.
+        let f = p.find("asyncfnfirst_frame_auth(").expect("the check");
+        let f = &p[f..];
+        assert!(f.contains(&squash("Via::Website=>{ifmsg.get(\"ticket\").is_some(){")));
+        assert!(f.contains(&squash("Via::Ticket=>{ifmsg.get(\"token\").is_some(){")));
+        assert!(f.contains("is_well_formed(t)"));
+        assert!(f.contains("redeem_ticket(state,ticket)"));
+        // The redeemed token: exposed once (into the task), never in a frame, a print or a log.
+        assert_eq!(p.matches(".expose()").count(), 1);
+        for bad in ["println!(\"{token", "println!(\"{t}", "ws_text(json!({\"token", "eprintln!(\"{token"] {
+            assert!(!p.contains(&squash(bad)));
+        }
+        let r = p.find("asyncfnredeem_ticket(").expect("redeem");
+        let r = &p[r..r + p[r..].find("asyncfnfirst_frame_auth(").unwrap()];
+        assert!(r.contains("X-Service-Token") && r.contains("/authority/ws-ticket/redeem"));
+        assert!(!r.contains("println!") && !r.contains("eprintln!"), "the redeem path prints nothing");
     }
 }

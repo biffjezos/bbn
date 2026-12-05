@@ -24,6 +24,7 @@ mod session_open;
 mod tiers;
 mod verification;
 mod verify;
+mod ws_ticket;
 
 use std::{
     env,
@@ -87,17 +88,27 @@ impl Config {
 
 // ── App state ─────────────────────────────────────────────────────────────────
 
-/// The script token lifetime from the stored setting, given the value in force (`None` at start). A failed read keeps
-/// the value in force (bbn_auth::session_slots::api_ttl_after_read), it never falls back to the default.
-async fn read_api_ttl(db: &Database, previous: Option<u64>) -> u64 {
-    let read = db
-        .collection::<mongodb::bson::Document>("meta_settings")
-        .find_one(doc! { "key": bbn_auth::session_slots::API_TTL_KEY })
-        .await;
+/// A token lifetime setting from `meta_settings`, given the value in force (`None` at start). A failed read keeps the
+/// value in force; the decision is `bbn_auth::session_slots::{api,user}_ttl_after_read` (one shared rule).
+async fn read_ttl(
+    db: &Database,
+    key: &str,
+    previous: Option<u64>,
+    decide: fn(Option<u64>, mongodb::error::Result<Option<mongodb::bson::Document>>) -> u64,
+) -> u64 {
+    let read = db.collection::<mongodb::bson::Document>("meta_settings").find_one(doc! { "key": key }).await;
     if let Err(e) = &read {
-        eprintln!("[authority] api ttl setting not read, keeping the value in force: {e}");
+        eprintln!("[authority] setting {key} not read, keeping the value in force: {e}");
     }
-    bbn_auth::session_slots::api_ttl_after_read(previous, read)
+    decide(previous, read)
+}
+
+async fn read_api_ttl(db: &Database, previous: Option<u64>) -> u64 {
+    read_ttl(db, bbn_auth::session_slots::API_TTL_KEY, previous, bbn_auth::session_slots::api_ttl_after_read).await
+}
+
+async fn read_user_ttl(db: &Database, previous: Option<u64>) -> u64 {
+    read_ttl(db, bbn_auth::session_slots::USER_TTL_KEY, previous, bbn_auth::session_slots::user_ttl_after_read).await
 }
 
 #[derive(Clone)]
@@ -197,15 +208,8 @@ async fn main() {
 
     tiers::seed_tiers(&db).await;
 
-    // Load initial JWT TTL
-    let initial_ttl = db
-        .collection::<mongodb::bson::Document>("meta_settings")
-        .find_one(doc! { "key": "jwt_user_ttl_secs" })
-        .await
-        .ok()
-        .flatten()
-        .and_then(|d| d.get_i64("value").ok())
-        .unwrap_or(86_400) as u64;
+    // Load initial JWT TTL (nothing in force yet: a failed read means the default)
+    let initial_ttl = read_user_ttl(&db, None).await;
     let user_jwt_ttl_secs = Arc::new(RwLock::new(initial_ttl));
     let api_jwt_ttl_secs = Arc::new(RwLock::new(read_api_ttl(&db, None).await));
 
@@ -250,6 +254,12 @@ async fn main() {
         std::process::exit(1);
     }
 
+    // The one-time WebSocket tickets expire by themselves (TTL index).
+    if let Err(e) = bbn_auth::ws_ticket::WsTickets::new(state.db.clone()).ensure_indexes().await {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
+    }
+
     // Background: refresh JWT TTL every 60 s
     {
         let s = state.clone();
@@ -258,14 +268,8 @@ async fn main() {
             interval.tick().await;
             loop {
                 interval.tick().await;
-                let v =
-                    s.db.collection::<mongodb::bson::Document>("meta_settings")
-                        .find_one(doc! { "key": "jwt_user_ttl_secs" })
-                        .await
-                        .ok()
-                        .flatten()
-                        .and_then(|d| d.get_i64("value").ok())
-                        .unwrap_or(86_400) as u64;
+                let web_in_force = *s.user_jwt_ttl_secs.read().unwrap();
+                let v = read_user_ttl(&s.db, Some(web_in_force)).await;
                 *s.user_jwt_ttl_secs.write().unwrap() = v;
                 let in_force = *s.api_jwt_ttl_secs.read().unwrap();
                 let api_ttl = read_api_ttl(&s.db, Some(in_force)).await;
@@ -280,6 +284,7 @@ async fn main() {
         .merge(tiers::router())
         .merge(verify::router())
         .merge(verification::router())
+        .merge(ws_ticket::router())
         .fallback(not_found)
         .with_state(state);
 
@@ -289,9 +294,10 @@ async fn main() {
 }
 
 #[cfg(test)]
-mod api_ttl_refresh_tests {
-    /// The script token lifetime is refreshed with the value in force, so a failed read keeps it: the start passes
-    /// `None`, the 60 s refresh passes `Some(in_force)`, and nothing reads the setting with `.ok().flatten()`.
+mod ttl_refresh_tests {
+    /// Both token lifetimes are refreshed with the value in force, so a failed read keeps it: the start passes
+    /// `None`, the 60 s refresh passes `Some(in_force)`, one reader (`read_ttl`) decides through the shared rule, and
+    /// nothing in this file turns a failed read into "absent" with `.ok().flatten()`.
     #[test]
     fn the_refresh_keeps_the_value_in_force_when_the_read_fails() {
         let src = include_str!("main.rs");
@@ -299,11 +305,16 @@ mod api_ttl_refresh_tests {
         let squash = |t: &str| t.split_whitespace().collect::<String>();
         let b = squash(prod);
         let piece = |a: &str, c: &str| squash(&[a, c].concat());
-        assert!(b.contains(&piece("read_api_ttl(&s.db,", "Some(in_force))")), "the refresh passes the value in force");
-        assert!(b.contains(&piece("read_api_ttl(&db,", "None)")), "only the start passes None");
-        let at = b.find(&piece("asyncfnread_api_", "ttl(")).expect("the reader");
-        let body = &b[at..at + b[at..].find("\n").unwrap_or(600).min(900)];
-        assert!(!body.contains(".ok().flatten()"), "the reader must not turn an error into 'absent'");
-        assert!(b[at..].contains(&piece("api_ttl_after_", "read(previous,read)")), "the one shared rule decides");
+        assert!(
+            b.contains(&piece("read_api_ttl(&s.db,", "Some(in_force))")),
+            "the api refresh passes the value in force"
+        );
+        assert!(b.contains(&piece("read_user_ttl(&s.db,", "Some(web_in_force))")), "the web refresh too");
+        assert!(b.contains(&piece("read_api_ttl(&db,", "None)")), "only the start passes None (api)");
+        assert!(b.contains(&piece("read_user_ttl(&db,", "None)")), "only the start passes None (web)");
+        assert!(!b.contains(".ok().flatten()"), "a failed read must not turn into 'absent'");
+        assert!(b.contains(&piece("decide(previous,", "read)")), "the shared rule decides");
+        assert!(!b.contains(&piece("unwrap_or(86_", "400)")), "no second copy of the web default");
+        assert!(b.contains(&piece("USER_TTL_", "KEY")) && b.contains(&piece("API_TTL_", "KEY")));
     }
 }

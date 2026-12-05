@@ -41,6 +41,7 @@ pub mod slots_open;
 pub mod slots_plan;
 mod verification_mode;
 pub mod verified;
+pub mod ws_ticket;
 pub use verification_mode::VerificationMode;
 mod opaque;
 pub use config::{AuthConfig, KeyVars, Role, TokenDecoder};
@@ -463,12 +464,57 @@ impl AuthContext {
         self.sign(&claims.reauthenticated(Duration::from_secs(ttl_secs.min(MAX_USER_TOKEN_TTL_SECS))))
     }
 
+    /// The ONE place that signs a token without a login: the token the gateway holds for a script's WebSocket after
+    /// its one-time ticket was redeemed (`ws_ticket`). It is the session's own claims (same token id, subject, role,
+    /// tier, version, channel, issue time), so it can reach nothing the session's bearer could not, and it is revoked
+    /// with the session. `exp` is the one the caller computed (never longer than the session). It is returned as a
+    /// [`SecretToken`] that cannot be printed, and only the authority's redeem route may call this (tripwire).
+    pub fn issue_ws_session_token(&self, session: &UserClaims, exp: u64) -> Result<SecretToken, AuthError> {
+        let ext =
+            BbnExt { tier: session.tier.clone(), account_type: session.account_type.clone(), channel: session.channel };
+        let claims = Claims {
+            sub: session.sub.clone(),
+            role: session.role.clone(),
+            tv: session.tv,
+            iat: session.iat,
+            exp,
+            jti: session.jti.clone(),
+            auth_time: None,
+            ext,
+        };
+        self.sign(&claims).map(SecretToken)
+    }
+
     /// Sign a guest token (15 minutes, no token version, NO token id: a guest has nothing to revoke, and a token with
     /// an id costs a revocation lookup on every request that verifies it).
     pub fn issue_guest_token(&self, guest_id: &str) -> Result<String, AuthError> {
         let ext = BbnExt { tier: Some("guest".into()), account_type: "guest".into(), channel: roles::Channel::Web };
         let claims = Claims::new(guest_id, "guest", None, GUEST_TOKEN_TTL, ext);
         self.sign(&claims)
+    }
+}
+
+/// A bearer token that cannot be printed: `Debug` and `Display` show a placeholder, so it can never end up in a log by
+/// accident. The text is reached only through [`SecretToken::expose`].
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct SecretToken(String);
+
+impl SecretToken {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretToken(<redacted>)")
+    }
+}
+
+impl std::fmt::Display for SecretToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
     }
 }
 

@@ -90,24 +90,52 @@ setup code is the proof. Every other registration follows the verification mode.
 
 Tokens issued before the 30-day lifetime clamp are not covered by it (test environment only).
 
-## Session limit (step B)
+## One session per account (step B, owner 2026-12-04)
 
-An account holds at most `roles::max_sessions(role, channel)` sessions per channel at the same time: website user 2,
-venue manager 2, admin 3, any other role 1; script (api) 1 for every role. Guests are exempt. The limit is a table in
-one function, so raising it is one change.
+An account holds ONE session at a time, whatever its role and channel (`roles::max_sessions`): a website session or a
+script (api) session, never both. Two sessions would mean two locations (GPS, HTML5 and IP positions differ). Guests
+are exempt. A new login replaces the old session, on either channel; there is no box to tick and no request field.
 
-- **Where it lives:** collection `session_slots`, written only by the authority. One document per held session,
-  `_id` = `<account>:<web|api>:<k>`, with the token id, token version, issue time and `expiresAt` (TTL index).
-- **Opening a session:** the login claims a slot first (pending for 60 s), signs the token for it, then extends the
-  slot to the token's expiry. Two parallel logins are decided by the database (insert of a free slot, conditional
-  replace of a dead one), not by a read. A store error refuses the login (`503 SESSION_STORE`); losing the race
-  repeatedly gives `503 SESSION_BUSY`.
+- **Where it lives:** collection `account_sessions`, written only by the authority. One document per held session,
+  `_id` = `<account>:<k>`, with the channel (`web`/`api`), token id, token version, issue time and `expiresAt` (TTL
+  index). (The first design used `session_slots`, one pool per channel; its leftovers expire with their tokens.)
+- **Opening a session:** the login claims the slot (pending for 60 s), signs the token for it, then extends the slot
+  to the token's expiry. If the account already holds a live session, that session is revoked first (its token
+  answers `401 TOKEN_REVOKED` from then on); any error while ending it refuses the login. Two parallel logins are
+  decided by the database (insert of a free slot, conditional replace of a dead one), not by a read: the loser gets
+  `403 SESSION_LIMIT` ("try again"), and the one that won is never ended by it. A store error refuses the login
+  (`503 SESSION_STORE`); losing the race repeatedly gives `503 SESSION_BUSY`.
 - **A slot is dead (reusable)** when its token expired, the account's token version moved on, its token id was
-  revoked (logout, ended by the person), or (api) it was issued before the current API grant.
-- **At the limit** the login is refused: `403 SESSION_LIMIT`, with no word about the other sessions. The login form
-  then offers a box "End my other sessions and log in here"; a script sends `endOldSessions: true` (a strict boolean,
-  read only after the password proof). That revokes every session of the channel being logged into, never the other
-  channel, and then opens the new one.
+  revoked (logout, replaced), or (script session) the account has no API grant now or it was issued before the
+  current grant.
+- **Rate limits** on the login are unchanged; a replaced session is not a new kind of request.
 - **Script token lifetime:** admin setting `jwt_api_ttl_secs` (default 3600, minimum 60, cut to the library maximum;
   a bad stored value means the default). The website keeps `jwt_user_ttl_secs`.
 - **Logout** revokes the token and gives the slot back; reauth only moves the slot's expiry forward.
+
+## WebSocket for a script session (step C, owner 2026-12-04)
+A script has no browser cookie and no Origin, so it opens a socket with a one-time ticket:
+1. `POST /api/auth/ws-ticket` with the bearer token (api channel only; a website token gets `403 API_CHANNEL_REQUIRED`).
+   Answer `{ticket, expiresIn: 30}`. At most 3 live tickets per account (`429 TICKET_LIMIT`).
+2. Open `wss://…/ws/location` or `/ws/messages` **without an Origin header** and send `{type:'auth', ticket}` as the
+   first frame (3 s timeout as before). The ticket is never put in a URL.
+3. The gateway redeems the ticket at the authority: one atomic delete by hash (the ticket is stored only as a SHA-256
+   hash, TTL 30 s, expiry also in the delete's filter), then the same live-session verification as every request
+   (revoked token id, token version, API grant, verified) and the slot must still exist. Every failure answers the
+   same `4001`. A ticket has no slot of its own: the account's one session covers the socket.
+
+Rules:
+- A socket **with** an Origin is a website socket: the Origin must be ours, the token comes from the session cookie
+  (put into the first frame by the public server) and a `ticket` frame is refused. A socket **without** an Origin
+  takes the ticket way only: a `token` frame is refused and the public server reads no cookie for it.
+  Sockets without an Origin now reach the gateway and wait for their first frame under the same 3 s first-frame
+  timeout as every socket (no new exposure: a non-browser client could always forge an Origin; a browser always sends
+  one, so a cross-site page cannot reach the ticket way).
+- The socket token is minted by the authority only, carries identical claims to the session's token, expires no later
+  than the ticket's session slot, stays inside the gateway's socket task and is never sent to the client or logged.
+  Revocation by token id, token version or grant applies to it, and the 10 s watcher re-check covers it like any socket.
+- A script login ends the website session of the account and a website login ends the script session (one session
+  per account); the open socket closes with `4001` at the next re-check.
+- Paths only a real MongoDB proves (never run in tests, pinned by source tripwires): two parallel redeems of one ticket
+  (exactly one wins), an expired ticket after 30 s, a new login after ticket creation makes the redeem fail, the
+  `ws_tickets` collection and its TTL index exist after start.

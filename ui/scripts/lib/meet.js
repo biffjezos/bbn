@@ -8,10 +8,8 @@
 import { t } from './i18n.js';
 
 // The list is stored PER ACCOUNT (`bbn_meet:<account id>`): it survives a logout and a new login of the same account,
-// and a different account on the same browser never sees it. Before this, one global key was used (and wiped at logout).
+// and a different account on the same browser never sees it.
 const KEY_PREFIX = 'bbn_meet:';
-const LEGACY_KEY = 'bbn_meet'; // belonged to whoever used the browser last: dropped, not adopted
-try { localStorage.removeItem(LEGACY_KEY); } catch { /* storage unavailable */ }
 const storageKey = () => { const id = window.Auth?.getMyId?.(); return id ? KEY_PREFIX + id : null; };
 
 // Removes the stored list of an account (account deletion).

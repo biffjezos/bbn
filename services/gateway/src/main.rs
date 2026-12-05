@@ -348,6 +348,7 @@ async fn main() {
         .route("/api/auth/reauth/start", post(auth_reauth_start))
         .route("/api/auth/reauth/finish", post(auth_reauth_finish))
         .route("/api/auth/session", get(auth_session))
+        .route("/api/auth/ws-ticket", post(auth_ws_ticket))
         .route("/api/auth/status", get(auth_status))
         .route("/api/auth/verification", post(auth_verification))
         // Users

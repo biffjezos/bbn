@@ -53,6 +53,105 @@ pub struct Radii {
     pub message_m: Option<u32>,
 }
 
+/// The ONE verification of a session (a token's claims): the app is open for it, it was issued after the sessions were
+/// voided, it is neither revoked nor locked, its token version is current, and a script session still has the API
+/// grant and a verified account. Every request goes through it (`/authority/verify`), and so do the creation and the
+/// redeem of a WebSocket ticket (`ws_ticket.rs`): there is no second copy of these checks.
+pub async fn check_session(state: &AppState, claims: &bbn_auth::UserClaims) -> Result<(), axum::response::Response> {
+    // ── 1a. is the app open for this token? (gate.rs) and was the token issued before the sessions were voided ───
+    let view = match state.gate.view(&state.db).await {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[authority/verify] gate: {e}");
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" })),
+            )
+                .into_response());
+        }
+    };
+    if !view.mode.allows_token_of(&claims.role) {
+        return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "The app is closed.", "code": "APP_CLOSED" })))
+            .into_response());
+    }
+    if i64::try_from(claims.iat).unwrap_or(i64::MAX) < view.not_before {
+        return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })))
+            .into_response());
+    }
+
+    // ── 1b. revoked (logged-out) token ────────────────────────────────────────
+    // One lookup says revoked / locked / active. A LOCKED session is refused here, for everything behind the gateway
+    // (the page then asks for the password, see /auth/reauth/*).
+    match state.auth.session_status(claims).await {
+        Ok(bbn_auth::SessionStatus::Active) => {}
+        Ok(bbn_auth::SessionStatus::Locked) => {
+            return Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "Session locked. Enter your password to continue.", "code": "SESSION_LOCKED" })),
+            )
+                .into_response());
+        }
+        Ok(_) => {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })),
+            )
+                .into_response());
+        }
+        Err(e) => {
+            eprintln!("[authority/verify] session state: {e}");
+            return Err(
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+            );
+        }
+    }
+
+    // ── 2. tokenVersion check for registered users (the one shared implementation) ────────────────────
+    match state.auth.check_token_version(claims).await {
+        Ok(()) => {}
+        Err(bbn_auth::AuthError::TokenRevoked) => {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })),
+            )
+                .into_response());
+        }
+        Err(e) => {
+            eprintln!("[authority/verify] db: {e}");
+            return Err(
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+            );
+        }
+    }
+
+    // ── 2a. a script (api) session holds only while the account has the API grant AND is verified; asked on every
+    // request, so clearing the grant (or the verification) ends the account's script sessions at once and leaves its
+    // website sessions alone. Fail closed: an unparsable sub or a database error is a refusal. ───────────────────────
+    if claims.channel == bbn_auth::roles::Channel::Api {
+        let usable = match mongodb::bson::oid::ObjectId::parse_str(&claims.sub) {
+            Ok(oid) => bbn_auth::api_access::is_usable(&state.db, oid, claims.iat).await,
+            Err(_) => Ok(false),
+        };
+        match usable {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "error": "This account has no API access.", "code": bbn_auth::api_access::API_ACCESS_REQUIRED })),
+                )
+                    .into_response());
+            }
+            Err(e) => {
+                eprintln!("[authority/verify] api access: {e}");
+                return Err(
+                    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn authority_verify(
     svc: ServiceToken,
     State(state): State<AppState>,
@@ -72,86 +171,8 @@ pub async fn authority_verify(
                 .into_response();
         }
     };
-
-    // ── 1a. is the app open for this token? (gate.rs) and was the token issued before the sessions were voided ───
-    let view = match state.gate.view(&state.db).await {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("[authority/verify] gate: {e}");
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": "Service unavailable.", "code": "APP_CLOSED" })),
-            )
-                .into_response();
-        }
-    };
-    if !view.mode.allows_token_of(&claims.role) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "The app is closed.", "code": "APP_CLOSED" })))
-            .into_response();
-    }
-    if i64::try_from(claims.iat).unwrap_or(i64::MAX) < view.not_before {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })))
-            .into_response();
-    }
-
-    // ── 1b. revoked (logged-out) token ────────────────────────────────────────
-    // One lookup says revoked / locked / active. A LOCKED session is refused here, for everything behind the gateway
-    // (the page then asks for the password, see /auth/reauth/*).
-    match state.auth.session_status(&claims).await {
-        Ok(bbn_auth::SessionStatus::Active) => {}
-        Ok(bbn_auth::SessionStatus::Locked) => {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({ "error": "Session locked. Enter your password to continue.", "code": "SESSION_LOCKED" })),
-            )
-                .into_response();
-        }
-        Ok(_) => {
-            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })))
-                .into_response();
-        }
-        Err(e) => {
-            eprintln!("[authority/verify] session state: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
-        }
-    }
-
-    // ── 2. tokenVersion check for registered users (the one shared implementation) ────────────────────
-    match state.auth.check_token_version(&claims).await {
-        Ok(()) => {}
-        Err(bbn_auth::AuthError::TokenRevoked) => {
-            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Token revoked.", "code": "TOKEN_REVOKED" })))
-                .into_response();
-        }
-        Err(e) => {
-            eprintln!("[authority/verify] db: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
-        }
-    }
-
-    // ── 2a. a script (api) session holds only while the account has the API grant AND is verified; asked on every
-    // request, so clearing the grant (or the verification) ends the account's script sessions at once and leaves its
-    // website sessions alone. Fail closed: an unparsable sub or a database error is a refusal. ───────────────────────
-    if claims.channel == bbn_auth::roles::Channel::Api {
-        let usable = match mongodb::bson::oid::ObjectId::parse_str(&claims.sub) {
-            Ok(oid) => bbn_auth::api_access::is_usable(&state.db, oid, claims.iat).await,
-            Err(_) => Ok(false),
-        };
-        match usable {
-            Ok(true) => {}
-            Ok(false) => {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({ "error": "This account has no API access.", "code": bbn_auth::api_access::API_ACCESS_REQUIRED })),
-                )
-                    .into_response();
-            }
-            Err(e) => {
-                eprintln!("[authority/verify] api access: {e}");
-                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." })))
-                    .into_response();
-            }
-        }
+    if let Err(r) = check_session(&state, &claims).await {
+        return r;
     }
 
     let tier = claims.tier.as_deref().unwrap_or("guest").to_string();
@@ -218,7 +239,7 @@ mod locked_tests {
         let version = body.find("check_token_version").expect("version check");
         let features = body.find("load_features(").expect("features");
         assert!(locked < version && locked < features);
-        assert!(body.contains(&["session_", "status(&claims)"].concat()));
+        assert!(body.contains(&["session_", "status(claims)"].concat()));
     }
 }
 
@@ -241,5 +262,23 @@ mod api_channel_tests {
         assert!(gate < usable && usable < refuse && refuse < tiers && tiers < answer);
         assert!(b.contains(&piece("is_usable(&state.db,oid,", "claims.iat)")), "the token's issue time is checked");
         assert!(b[answer..].contains(&piece("channel:claims.", "channel,")), "the channel goes to the gateway");
+    }
+}
+
+#[cfg(test)]
+mod shared_check_tests {
+    /// The session checks exist ONCE (`check_session`): the request route calls it, and nothing else in this file
+    /// repeats them; the ticket routes call it too (tested in ws_ticket.rs).
+    #[test]
+    fn the_request_route_uses_the_one_session_check() {
+        let src = include_str!("verify.rs");
+        let body: String = src.split("#[cfg(test)]").next().unwrap().split_whitespace().collect();
+        let start = body.find("pubasyncfnauthority_verify(").expect("route");
+        let route = &body[start..];
+        assert!(route.contains(&["check_", "session(&state,&claims)"].concat()), "the route asks the shared check");
+        for repeated in ["session_status(", "check_token_version(", "is_usable(", "gate.view("] {
+            assert!(!route.contains(repeated), "the route repeats {repeated}");
+            assert_eq!(body.matches(repeated).count(), 1, "{repeated} exists once");
+        }
     }
 }

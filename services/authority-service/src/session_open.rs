@@ -1,7 +1,7 @@
 // ── Opening a session under the limit ─────────────────────────────────────────
 //
 // Every place that issues a registered account's session token (registration, login) goes through `open`: it claims a
-// slot (bbn_auth::slots_open::acquire, the limit per role and channel is `roles::max_sessions`), signs the token with
+// slot (bbn_auth::slots_open::acquire, one session per account, either channel: `roles::max_sessions`), signs the token with
 // the id the slot was claimed for, and extends the slot to the token's expiry. A store error at any step refuses the
 // login; a signing failure gives the slot back.
 
@@ -14,7 +14,6 @@ use bbn_auth::{
     roles::Channel,
     session_slots::SessionSlots,
     slots_open::{self, MongoStore, Refused, Request},
-    slots_plan::GrantMoment,
 };
 use serde_json::json;
 
@@ -31,10 +30,9 @@ pub struct Who<'a> {
     pub tv: u32,
     pub account_type: &'a str,
     pub channel: Channel,
-    /// The moment the account's API grant was made (whole seconds); only read for the api channel.
+    /// The moment the account's API grant was made (whole seconds); `None` when the account has no API grant now.
+    /// Decides which of the account's script sessions are still alive, whatever channel this login uses.
     pub grant_secs: Option<u64>,
-    /// The person asked to end this channel's old sessions (read after the password proof).
-    pub end_old: bool,
 }
 
 fn now_secs() -> u64 {
@@ -62,10 +60,6 @@ pub async fn open(state: &AppState, w: &Who<'_>) -> Result<String, Response> {
     let Ok(jti) = bbn_auth::new_jti() else { return Err(internal()) };
     let slots = SessionSlots::new(state.db.clone());
     let now = now_secs();
-    let grant = match w.channel {
-        Channel::Web => GrantMoment::NotApplicable,
-        Channel::Api => w.grant_secs.map_or(GrantMoment::Missing, GrantMoment::At),
-    };
     let store = MongoStore { slots: &slots, states: state.auth.sessions() };
     let req = Request {
         account: w.account,
@@ -75,8 +69,7 @@ pub async fn open(state: &AppState, w: &Who<'_>) -> Result<String, Response> {
         jti: &jti,
         iat: now,
         now,
-        end_old: w.end_old,
-        grant,
+        grant: w.grant_secs,
     };
     if let Err(why) = slots_open::acquire(&store, &req).await {
         // Counts only: no account, no token id.

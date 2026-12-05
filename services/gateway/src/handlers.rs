@@ -160,6 +160,21 @@ pub async fn auth_session(State(s): State<AppState>, headers: HeaderMap) -> impl
         Err(r) => r,
     }
 }
+/// `POST /api/auth/ws-ticket`: a script session (bearer token) asks for a one-time ticket to open a socket. The
+/// authority decides (api channel only, cap, live session); the ticket is only in this answer.
+pub async fn auth_ws_ticket(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await {
+        return rate_limited(wait);
+    }
+    let auth = auth_hdr(&headers);
+    let token = auth.strip_prefix("Bearer ").unwrap_or("").trim();
+    if token.is_empty() {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "No token provided.", "code": "TOKEN_INVALID" })))
+            .into_response();
+    }
+    let body = Bytes::from(json!({ "token": token }).to_string());
+    proxy(&s, Method::POST, format!("{}/authority/ws-ticket", s.authority_url), String::new(), Some(body), None).await
+}
 pub async fn auth_register_start(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     if let Err(wait) = check_lim(&s.lim_register, real_ip(&headers)).await {
         return rate_limited(wait);

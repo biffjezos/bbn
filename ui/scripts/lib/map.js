@@ -310,7 +310,7 @@ window.addEventListener('bbn:meet-changed', ()=>{
   if(map && GeoState.pos) updateMeetingMode(GeoState.pos,lastNearbyUsers);
 });
 window.addEventListener('storage', e=>{
-  if(e.key==='bbn_meet' && map && GeoState.pos) updateMeetingMode(GeoState.pos,lastNearbyUsers);
+  if(e.key?.startsWith('bbn_meet:') && map && GeoState.pos) updateMeetingMode(GeoState.pos,lastNearbyUsers);
 });
 
 // Called by boomboom.js after auth resolves (avoids window.__authReady timing issues)
