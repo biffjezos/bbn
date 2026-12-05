@@ -157,6 +157,9 @@ struct PairStatusResp {
     mutual: bool,
     #[serde(rename = "withinRange")]
     within_range: Option<bool>,
+    /// False for a venue that switched messages off.
+    #[serde(rename = "acceptsMessages")]
+    accepts_messages: bool,
 }
 
 #[derive(Deserialize)]
@@ -183,17 +186,6 @@ struct MsgSettings {
     message_ttl_ms: i64,
     /// Maximum ciphertext string length per message.
     message_max_chars: usize,
-}
-
-impl MsgSettings {
-    fn default() -> Self {
-        Self {
-            user_rate_max: 10,
-            user_rate_window: Duration::from_secs(10),
-            message_ttl_ms: 4 * 60 * 60 * 1000,
-            message_max_chars: 4096,
-        }
-    }
 }
 
 async fn load_msg_settings(db: &Database) -> MsgSettings {
@@ -549,6 +541,11 @@ async fn send_message(
         }
     };
 
+    if !pair_status.accepts_messages {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "This venue does not accept messages." })))
+            .into_response();
+    }
+
     if !pair_status.mutual {
         return (
             StatusCode::FORBIDDEN,
@@ -831,4 +828,17 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", cfg.port)).await.unwrap();
     println!("[messages] Running on :{}", cfg.port);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod venue_messages_tests {
+    /// A venue that switched messages off is refused before the mutual and range checks.
+    #[test]
+    fn a_venue_without_messages_is_refused_before_the_mutual_check() {
+        let src = include_str!("main.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let accepts = body.find("!pair_status.accepts_messages").expect("the venue refusal");
+        let mutual = body.find("!pair_status.mutual").expect("the mutual check");
+        assert!(accepts < mutual);
+    }
 }

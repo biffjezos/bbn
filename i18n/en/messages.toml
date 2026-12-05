@@ -87,15 +87,8 @@ lock.password.label         = "Password"
 lock.unlock.button          = "Unlock"
 lock.logout.button          = "Log out instead"
 
-# ── pin ─────────────────────────────────────────────────────────
-pin.close.aria            = "Close"
-pin.approximate.label     = "approximate location"
-pin.message.button        = "Send Message"
-pin.favourite_add.button  = "Add to Favourites"
-pin.profile.button        = "View Profile"
-pin.report_block.button   = "Report / Block"
-pin.guest.text            = "Register to message people nearby."
-pin.create_account.button = "Create Account"
+# ── map popup ───────────────────────────────────────────────────
+map.popup.profile.button  = "View profile"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "Could not block user. Try again."

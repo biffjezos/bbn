@@ -16,6 +16,7 @@ let selfCircle = null;
 let markers = {};
 let favIds = new Set();
 let favOnline = new Map();
+let favEntries = new Map();
 let favLines = {};
 let lastNearbyUsers = [];
 let meetControl = null;
@@ -89,7 +90,15 @@ function bezierCurve(p1, p2, curvature = 0.22, n = 40) {
   if(angle>90) angle-=180;
   if(angle<-90) angle+=180;
 
-  return { pts, mid: pts[Math.floor(n/2)], angle };
+  // Compass bearing of the curve a very short way out from p1 (t=0.01): the heading of the drawn line at the start.
+  const t0 = 0.01, u0 = 1-t0;
+  const startBearing = getBearing(
+    p1[0], p1[1],
+    u0*u0*p1[0] + 2*u0*t0*cpLat + t0*t0*p2[0],
+    u0*u0*p1[1] + 2*u0*t0*cpLng + t0*t0*p2[1]
+  );
+
+  return { pts, mid: pts[Math.floor(n/2)], angle, startBearing };
 }
 
 /** The venue colour comes from the one palette (colours.css), so the house, its circle and its favourite line agree. */
@@ -117,14 +126,26 @@ function getSelfAccountType() {
   return window.Auth?.getAccountType?.() ?? null;
 }
 
-function initMap(lat,lng){
+// The map exists from the start, zoomed out over the whole world, because the browser's location prompt can wait
+// for the person; the first fix flies in to the real position (the user's zoom setting, or the default for a guest).
+const WORLD_VIEW = { centre: [25, 10], zoom: 2 };
+const FLY_IN_SECONDS = 2.5;
+let located = false;
+
+function initMap(){
   if(map) return;
   if(!document.getElementById('map')) return;
-  map = L.map('map',{center:[lat,lng], zoom:getZoom(), zoomControl:true});
+  map = L.map('map',{center:WORLD_VIEW.centre, zoom:WORLD_VIEW.zoom, zoomControl:true, worldCopyJump:true});
   L.tileLayer(TILE_URL,{attribution:TILE_ATTR,maxZoom:TILE_MAX_ZOOM}).addTo(map);
   if(TILE_DARK) map.getPane('tilePane').classList.add('bbn-tiles-dark');
   canvasRenderer = L.canvas({padding:0.5});
-  placeSelfMarker(lat,lng);
+}
+
+/** The first position fix: the world view animates to the person; later fixes only move the marker. */
+function flyInOnce(lat,lng){
+  if(located) return;
+  located = true;
+  map.flyTo([lat,lng], getZoom(), {animate:true, duration:FLY_IN_SECONDS});
 }
 
 function placeSelfMarker(lat,lng){
@@ -165,6 +186,115 @@ function placeSelfMarker(lat,lng){
   }
 }
 
+// ── Profile popup on a marker (user: name, age, avatar, room for more; venue: name, address, opening hours,
+// description). It has a close button and closes on a click elsewhere on the map (Leaflet's popup default). ──────────
+const pinData = {};
+
+function textEl(tag, className, text){
+  const el = document.createElement(tag);
+  if(className) el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+/** The actions of a registered viewer on a registered target: Message (only when messaging is possible: mutual
+ *  favourites, and the venue takes messages), Add to favourites (only when not a favourite yet), View profile. */
+function pinActions(u, errorEl){
+  const box = document.createElement('div');
+  box.className = 'd-flex flex-column gap-2 mt-3';
+  const name = encodeURIComponent(u.nickname || '');
+  const uid = encodeURIComponent(u.userId);
+  const link = (cls, icon, text, href) => {
+    const a = document.createElement('a');
+    a.className = 'btn btn-sm w-100 ' + cls;
+    a.href = href;
+    const i = document.createElement('i');
+    i.className = 'bi ' + icon + ' me-2';
+    a.append(i, document.createTextNode(text));
+    return a;
+  };
+  const fav = favEntries.get(u.userId);
+  if(fav && fav.mutual === true && fav.canReceiveMessages !== false){
+    box.append(link('btn-bbn-pink', 'bi-chat-dots', t('profile.message.button'), `/messages/thread/?uid=${uid}&name=${name}`));
+  }
+  if(!favIds.has(u.userId)){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn btn-sm w-100 btn-bbn-ghost';
+    const i = document.createElement('i');
+    i.className = 'bi bi-star me-2';
+    b.append(i, document.createTextNode(t('profile.add_favourite.button')));
+    b.addEventListener('click', async ()=>{
+      b.disabled = true;
+      try{
+        await window.Api.addFavourite(u.userId);
+        await loadFavourites();
+        openPinPopup(u.userId);
+      }catch(err){
+        b.disabled = false;
+        errorEl.textContent = t('profile.action_failed.error', {message: err.message});
+        popup?.update();
+      }
+    });
+    box.append(b);
+  }
+  box.append(link('btn-bbn-outline u-border-color-var-bbn-border', 'bi-person', t('map.popup.profile.button'), `/profile/view/?uid=${uid}&name=${name}`));
+  return box;
+}
+
+function pinPopupContent(u){
+  const isVenue = u.accountType==='venue';
+  const box = document.createElement('div');
+  box.className = 'text-center';
+
+  const avatar = document.createElement('div');
+  avatar.className = 'bbn-pub-avatar bbn-pin-avatar mx-auto ' + (isVenue ? 'venue' : markerClass(u.sex));
+  if(isVenue){ const icon = document.createElement('i'); icon.className = 'bi bi-house-fill'; avatar.append(icon); }
+  else avatar.textContent = markerEmoji(u.sex);
+  box.append(avatar, textEl('h6', 'heading-serif mb-1', u.nickname || ''));
+
+  const sexName = u.sex==='f' ? t('profile.sex_female.label') : u.sex==='m' ? t('profile.sex_male.label') : '';
+  const meta = isVenue ? t('profile.venue.text') : [u.age ? String(u.age) : '', sexName].filter(Boolean).join(' · ');
+  if(meta) box.append(textEl('p', 'text-muted-bb small mb-2', meta));
+
+  const details = document.createElement('div');
+  box.append(details);
+  if(!isVenue){
+    details.append(textEl('p', 'text-faint small mb-0', t('profile.more_details.text')));
+  }
+  const errorEl = textEl('p', 'text-danger small mt-2 mb-0', '');
+  if(window.Auth?.isRegistered?.() && u.isRegistered !== false){
+    box.append(pinActions(u, errorEl), errorEl);
+  }
+  if(!isVenue) return box;
+  // A venue's details come from its public profile (not part of the map data).
+  window.Api?.getProfile?.(u.userId).then(profile=>{
+    const line = (icon, text) => {
+      const p = document.createElement('p');
+      p.className = 'text-muted-bb small mb-1';
+      const i = document.createElement('i');
+      i.className = 'bi ' + icon + ' me-1';
+      p.append(i, document.createTextNode(text));
+      details.append(p);
+    };
+    if(profile.address) line('bi-geo-alt', profile.address);
+    if(profile.openingHours) line('bi-clock', profile.openingHours);
+    if(profile.description) details.append(textEl('p', 'small mt-2 mb-0', profile.description));
+    popup?.update();
+  }).catch(()=>{});
+  return box;
+}
+
+let popup = null;
+function openPinPopup(userId){
+  const u = pinData[userId], m = markers[userId];
+  if(!u || !m) return;
+  popup = L.popup({closeButton:true, closeOnClick:true, autoClose:true, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
+    .setLatLng(m.getLatLng())
+    .setContent(pinPopupContent(u))
+    .openOn(map);
+}
+
 function renderMarkers(users){
   const selfId = getSelfId();
   const seen = new Set();
@@ -172,16 +302,17 @@ function renderMarkers(users){
     const ulat = u.lat, ulng = u.lon ?? u.lng;
     seen.add(u.userId);
     if(selfId && u.userId === selfId) return; // never render yourself as a nearby-user marker
+    pinData[u.userId] = u;
     if(markers[u.userId]){
       markers[u.userId].setLatLng([ulat,ulng]);
       return;
     }
     const m = L.marker([ulat,ulng],{icon:makeLeafIcon(u.sex,false,u.accountType)}).addTo(map);
-    m.on('click',()=>window.openPinModal?.(u));
+    m.on('click',()=>openPinPopup(u.userId));
     markers[u.userId] = m;
   });
   Object.keys(markers).forEach(uid=>{
-    if(!seen.has(uid)){ map.removeLayer(markers[uid]); delete markers[uid]; }
+    if(!seen.has(uid)){ map.removeLayer(markers[uid]); delete markers[uid]; delete pinData[uid]; }
   });
 }
 
@@ -241,7 +372,11 @@ function updateMeetingMode(selfPos, users){
 
   // The arrow on your own marker is only unambiguous with exactly one tracked person.
   const partner = list.length===1 ? users.find(u=>u.userId===list[0].uid) : null;
-  if(partner){ setSelfBearing(getBearing(selfPos.lat,selfPos.lng,partner.lat,partner.lon??partner.lng)); }
+  // The hand follows the drawn line (its heading just outside your marker), not the straight way to the target.
+  if(partner){
+    const {startBearing} = bezierCurve([selfPos.lat,selfPos.lng],[partner.lat,partner.lon??partner.lng]);
+    setSelfBearing(startBearing);
+  }
   else setSelfBearing(null);
 }
 
@@ -269,7 +404,7 @@ function onLogout(){
   if(selfMarker){map?.removeLayer(selfMarker);selfMarker=null;}
   if(selfCircle){map?.removeLayer(selfCircle);selfCircle=null;}
   if(meetControl){meetControl.remove();meetControl=null;}
-  lastNearbyUsers=[]; favIds=new Set(); favOnline=new Map();
+  lastNearbyUsers=[]; favIds=new Set(); favOnline=new Map(); favEntries=new Map();
   viewRadius=0;
   setSelfBearing(null);
   // refreshRadius() is called from Auth.onGuestReady in boomboom.js
@@ -301,8 +436,10 @@ window.addEventListener('geo:nearby', e=>{
 
 window.addEventListener('geo:position', e=>{
   const {lat,lng}=e.detail;
-  if(!map) initMap(lat,lng);
-  else placeSelfMarker(lat,lng);
+  if(!map) initMap();
+  if(!map) return;
+  placeSelfMarker(lat,lng);
+  flyInOnce(lat,lng);
   if(lastNearbyUsers.length){
     drawFavLines({lat,lng},lastNearbyUsers);
     updateMeetingMode({lat,lng},lastNearbyUsers);
@@ -320,11 +457,16 @@ window.addEventListener('storage', e=>{
 // Called by boomboom.js after auth resolves (avoids window.__authReady timing issues)
 function loadFavourites(){
   if(!window.Auth?.isRegistered()) return;
-  window.Api.getFavourites().then(data=>{
+  return window.Api.getFavourites().then(data=>{
     favIds=new Set((data.favourites||[]).map(f=>f.userId));
     favOnline=new Map((data.favourites||[]).map(f=>[f.userId,f.online]));
+    favEntries=new Map((data.favourites||[]).map(f=>[f.userId,f]));
     if(map && GeoState.pos && lastNearbyUsers.length) drawFavLines(GeoState.pos,lastNearbyUsers);
   }).catch(()=>{});
 }
+
+// Show the world straight away, before any location is known.
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', initMap);
+else initMap();
 
 export const MapModule = { centreOnSelf, refreshMarkers, onGuestExpired, onLogout, refreshSelf, refreshRadius, loadFavourites };

@@ -27,7 +27,7 @@ The fallback services are shuffled randomly on each page load to distribute load
 
 Each location push includes an `accuracy` field: `"gps"` for browser geolocation, `"ip"` for IP-based fallback. The map shows an "approximate location" indicator for IP-based pins.
 
-Location documents expire automatically after **10 minutes** via a MongoDB TTL index. If a user closes the app or loses signal, they disappear from the map within 10 minutes.
+Location documents expire automatically after **10 minutes** via a MongoDB TTL index. The map additionally shows only accounts that are **online** (active in the last 5 minutes, see [Favourites](favourites.md) and `docs/session-states.md`), so a user who closes the app leaves the map after at most 5 minutes. A location is not needed to be online: a script account is online without one and simply has no pin.
 
 ---
 
@@ -76,7 +76,7 @@ DELETE /api/location
 
 ## Get Nearby Users
 
-Returns all users with an active location in the last 10 minutes. The caller is never included in results.
+Returns the registered users who are online (active in the last 5 minutes) and have a location from the last 10 minutes, and the guests with a recent location, all within the radius of the caller's tier, plus the venues in range (always online). The caller is never included in results.
 
 ```
 GET /api/location/nearby?lat=51.5074&lon=-0.1278

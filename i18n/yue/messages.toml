@@ -88,15 +88,8 @@ lock.password.label         = "密碼"
 lock.unlock.button          = "解鎖"
 lock.logout.button          = "改為登出"
 
-# ── pin ─────────────────────────────────────────────────────────
-pin.close.aria            = "關閉"
-pin.approximate.label     = "大概位置"
-pin.message.button        = "傳訊息"
-pin.favourite_add.button  = "加入最愛"
-pin.profile.button        = "睇個人檔案"
-pin.report_block.button   = "舉報／封鎖"
-pin.guest.text            = "註冊後就可以同附近嘅人傳訊息。"
-pin.create_account.button = "建立帳戶"
+# ── map popup ───────────────────────────────────────────────────
+map.popup.profile.button  = "睇檔案"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "封鎖唔到用戶，請再試一次。"

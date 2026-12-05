@@ -21,11 +21,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::{sync::mpsc, task::AbortHandle};
 
-use crate::{
-    AppState,
-    proxy::get_svc_token,
-    rate::{SendBuckets, ws_check_send},
-};
+use crate::{AppState, proxy::get_svc_token, rate::ws_check_send};
 
 const WS_MAX_BYTES: usize = 4096;
 const WS_AUTH_TIMEOUT: Duration = Duration::from_millis(3_000);

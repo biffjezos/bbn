@@ -735,27 +735,12 @@ html, body {
   color: var(--bbn-text-muted);
 }
 
-/* ============================================================
-   MAP PIN MODAL — minimal info
-   ============================================================ */
-#pinModal .modal-content {
-  border-radius: var(--r-xl) !important;
-  max-width: 340px;
-  margin: auto;
-}
-#pinModal .pin-avatar {
-  width: 4.5rem;
-  height: 4.5rem;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.9rem;
-  margin: 0 auto 1rem;
-}
-#pinModal .pin-avatar.male   { background: var(--bbn-blue-dim);  border: 2px solid var(--bbn-blue-avatar-border-lg); }
-#pinModal .pin-avatar.female { background: var(--bbn-pink-dim);  border: 2px solid var(--bbn-pink-avatar-border-lg); }
-#pinModal .pin-avatar.guest  { background: var(--bbn-surface-2); border: 1px solid var(--bbn-border); }
+/* Profile popup on a map marker (Leaflet popup: close button, closes on a click elsewhere on the map) */
+.bbn-pin-popup .leaflet-popup-content-wrapper,
+.bbn-pin-popup .leaflet-popup-tip { background: var(--bbn-surface-2); color: var(--bbn-text); }
+.bbn-pin-popup .leaflet-popup-close-button { color: var(--bbn-text-muted); }
+.bbn-pin-avatar { width: 3.5rem; height: 3.5rem; font-size: 1.6rem; margin-bottom: 0.5rem; }
+.bbn-pin-avatar.venue { background: var(--bbn-venue-self-bg); border: 2px solid var(--bbn-venue); color: var(--bbn-venue); }
 
 /* ============================================================
    OFFCANVAS — guest / user menu

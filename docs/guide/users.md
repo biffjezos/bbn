@@ -1,5 +1,21 @@
 # User Profiles & Keys
 
+---
+
+## Venue texts
+
+A venue manager (up to 10 venues) sets a venue's texts with `POST /api/manager/venues` (name, address) and `PUT /api/manager/venues/{id}` (description, opening hours, type). The server refuses longer texts with `400` and the field name; the limits count characters after trimming and match the venue form:
+
+| Field | Limit |
+|---|---|
+| `venueName` | 2–64 |
+| `description` | 500 |
+| `openingHours` | 128 |
+| `address` | 128 |
+| `locationType` | 64 |
+
+The texts are shown in the venue's public profile and in the popup on the map.
+
 *[← Authentication](auth.md) · [Location →](location.md)*
 
 ---

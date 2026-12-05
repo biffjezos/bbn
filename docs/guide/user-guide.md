@@ -48,7 +48,7 @@ As a guest you cannot:
 - Add favourites
 - Keep any persistent identity between sessions
 
-Your guest session lasts 15 minutes, after which a new token is issued automatically. Your pin disappears from the map within 10 minutes of your last location push.
+Your guest session lasts 15 minutes, after which a new token is issued automatically. Your pin disappears from the map within 5 minutes of your last activity.
 
 ---
 
@@ -80,10 +80,11 @@ On login the app fetches your encrypted private key from the server and unlocks 
 
 ## The Map
 
-The map is the home screen. It shows everyone who has pushed their location in the last 10 minutes.
+The map is the home screen. It opens zoomed out over the whole world and flies in to your position once the browser has allowed the location. It shows the people who are online and have shared a recent location, within the radius of your tier, and the venues in range. Tap a pin to see the profile in a popup (a person: avatar, name, age; a venue: name, address, opening hours, description); close it with the X or by clicking elsewhere on the map.
 
 - **Registered user pins** show the person's sex icon and nickname on hover/tap
 - **Guest pins** appear as generic markers
+- **Venue pins** are green houses
 - **Approximate pins** (marked with an indicator) come from users whose browser blocked location access and are using IP-based positioning
 
 Your own pin is always on the map as long as you have the app open. Location is pushed automatically every 30 seconds.
@@ -106,7 +107,7 @@ If you are logged in, you will also see a **Send Message** button.
 
 ## Sending a Message
 
-You can only message registered users who are currently on the map (active in the last 10 minutes).
+You can only message registered users who are currently on the map (online and with a recent location).
 
 1. Tap the person's pin on the map
 2. Tap **Send Message**
@@ -139,7 +140,7 @@ To add someone: open their pin popup and tap **Add to Favourites**. They are not
 Your favourites list shows:
 
 - Nickname and sex icon
-- **Online status** — green if they have pushed a location in the last 10 minutes
+- **Online status** — green if they were active in the last 5 minutes (a location is not needed); venues are always online
 
 To remove a favourite: tap the remove button next to their entry.
 
