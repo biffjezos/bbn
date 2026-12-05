@@ -89,6 +89,7 @@ lock.logout.button          = "Đăng xuất thay vào đó"
 
 # ── map popup ───────────────────────────────────────────────────
 map.popup.profile.button  = "Xem hồ sơ"
+map.popup.close.button      = "Đóng"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "Không chặn được người dùng. Hãy thử lại."

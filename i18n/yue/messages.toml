@@ -90,6 +90,7 @@ lock.logout.button          = "改為登出"
 
 # ── map popup ───────────────────────────────────────────────────
 map.popup.profile.button  = "睇檔案"
+map.popup.close.button      = "關閉"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "封鎖唔到用戶，請再試一次。"

@@ -245,7 +245,15 @@ function pinActions(u, errorEl){
 function pinPopupContent(u){
   const isVenue = u.accountType==='venue';
   const box = document.createElement('div');
-  box.className = 'text-center';
+  box.className = 'text-center position-relative';
+
+  // Bootstrap's own close button (Leaflet's default one is not part of the look and feel).
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'btn-close btn-close-white fs-5 position-absolute top-0 end-0';
+  close.setAttribute('aria-label', t('map.popup.close.button'));
+  close.addEventListener('click', ()=>map?.closePopup());
+  box.append(close);
 
   const avatar = document.createElement('div');
   avatar.className = 'bbn-pub-avatar bbn-pin-avatar mx-auto ' + (isVenue ? 'venue' : markerClass(u.sex));
@@ -289,7 +297,7 @@ let popup = null;
 function openPinPopup(userId){
   const u = pinData[userId], m = markers[userId];
   if(!u || !m) return;
-  popup = L.popup({closeButton:true, closeOnClick:true, autoClose:true, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
+  popup = L.popup({closeButton:false, closeOnClick:true, autoClose:true, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
     .setLatLng(m.getLatLng())
     .setContent(pinPopupContent(u))
     .openOn(map);

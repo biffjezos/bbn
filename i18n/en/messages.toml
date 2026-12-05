@@ -89,6 +89,7 @@ lock.logout.button          = "Log out instead"
 
 # ── map popup ───────────────────────────────────────────────────
 map.popup.profile.button  = "View profile"
+map.popup.close.button      = "Close"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "Could not block user. Try again."
