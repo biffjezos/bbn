@@ -503,9 +503,8 @@ async fn get_pair_status(
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response();
         }
     };
-    let accepts = recipient_user.is_none_or(|u| {
-        accepts_messages(u.get_str("accountType").ok(), u.get_bool("canReceiveMessages").ok())
-    });
+    let accepts = recipient_user
+        .is_none_or(|u| accepts_messages(u.get_str("accountType").ok(), u.get_bool("canReceiveMessages").ok()));
 
     Json(json!({ "mutual": mutual, "withinRange": within_range, "acceptsMessages": accepts })).into_response()
 }
@@ -906,7 +905,8 @@ mod accepts_messages_tests {
         let src = include_str!("main.rs");
         let body = src.split("#[cfg(test)]").next().unwrap();
         let start = body.find("async fn get_pair_status").expect("route");
-        let route = &body[start..body[start..].find("// ── POST /favourites/internal/range-sync").map_or(body.len(), |i| start + i)];
+        let route = &body
+            [start..body[start..].find("// ── POST /favourites/internal/range-sync").map_or(body.len(), |i| start + i)];
         assert!(route.contains("\"acceptsMessages\""));
         assert!(route.contains("accepts_messages("));
     }
