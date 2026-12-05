@@ -185,17 +185,6 @@ struct MsgSettings {
     message_max_chars: usize,
 }
 
-impl MsgSettings {
-    fn default() -> Self {
-        Self {
-            user_rate_max: 10,
-            user_rate_window: Duration::from_secs(10),
-            message_ttl_ms: 4 * 60 * 60 * 1000,
-            message_max_chars: 4096,
-        }
-    }
-}
-
 async fn load_msg_settings(db: &Database) -> MsgSettings {
     let col = db.collection::<Document>("meta_settings");
     let get = |key: &str, default: i64| {

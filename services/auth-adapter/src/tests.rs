@@ -342,16 +342,6 @@ async fn internal_endpoints_accept_only_the_named_service() {
 
 // ── locked sessions ───────────────────────────────────────────────────────────
 
-fn sample_claims(role: &str) -> Claims<BbnExt> {
-    Claims::new(
-        "acct",
-        role,
-        Some(0),
-        Duration::from_secs(60),
-        BbnExt { tier: None, account_type: "user".into(), channel: crate::roles::Channel::Web },
-    )
-}
-
 /// Nobody may opt in to locked sessions by a policy any more (the library removed `allow_locked`): a locked session
 /// passes only through the library's `MaybeLocked` extractor, used in exactly two places in this file (logout, and
 /// what a locked session needs: lock, re-authenticate, status); every other extractor goes through `Auth`.

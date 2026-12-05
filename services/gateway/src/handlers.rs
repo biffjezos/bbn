@@ -8,7 +8,7 @@
 //
 // Tier-gated routes pass the required feature name to verified_proxy().
 
-use std::{sync::Mutex, time::Instant};
+use std::time::Instant;
 
 use axum::{
     body::Bytes,
@@ -500,20 +500,6 @@ pub async fn fav_list(State(s): State<AppState>, headers: HeaderMap) -> impl Int
     }
     verified_proxy(&s, &headers, Method::GET, format!("{}/favourites", s.fav_url), None, Some("manage_favourites"))
         .await
-}
-pub async fn fav_is_mutual(State(s): State<AppState>, headers: HeaderMap, OidPath(uid): OidPath) -> impl IntoResponse {
-    if let Err(wait) = check_lim(&s.lim_api, real_ip(&headers)).await {
-        return rate_limited(wait);
-    }
-    verified_proxy(
-        &s,
-        &headers,
-        Method::GET,
-        format!("{}/favourites/is-mutual/{}", s.fav_url, uid),
-        None,
-        Some("manage_favourites"),
-    )
-    .await
 }
 pub async fn fav_add(
     State(s): State<AppState>,

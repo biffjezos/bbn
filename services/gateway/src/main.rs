@@ -30,7 +30,7 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     http::{Method, header},
-    response::{IntoResponse, Json},
+    response::Json,
     routing::{delete, get, patch, post, put},
 };
 use bbn_auth::ServiceTokenCache;
@@ -374,7 +374,6 @@ async fn main() {
         .route("/api/config/client", get(config_client))
         // Favourites (tier-gated)
         .route("/api/favourites", get(fav_list))
-        .route("/api/favourites/is-mutual/{uid}", get(fav_is_mutual))
         .route("/api/favourites/{uid}", post(fav_add).delete(fav_remove))
         // Blocks
         // Live human check (guests allowed). The frames carry up to 16 sealed images: only this route may be larger

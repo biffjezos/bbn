@@ -425,30 +425,6 @@ async fn post_favourite(
     (StatusCode::CREATED, Json(json!({ "ok": true }))).into_response()
 }
 
-// ── GET /favourites/is-mutual/:userId ─────────────────────────────────────────
-
-async fn get_is_mutual(
-    _svc: ServiceToken,
-    RegisteredByGateway(identity): RegisteredByGateway,
-    State(state): State<AppState>,
-    Path(user_id): Path<String>,
-) -> impl IntoResponse {
-    if identity.sub == user_id {
-        return Json(json!({ "mutual": false })).into_response();
-    }
-
-    let fav_coll = state.db.collection::<Document>("favourites");
-    let (my_doc, their_doc) = tokio::join!(
-        fav_coll.find_one(doc! { "ownerUserId": &identity.sub, "favouriteUserId": &user_id }),
-        fav_coll.find_one(doc! { "ownerUserId": &user_id, "favouriteUserId": &identity.sub }),
-    );
-
-    match (my_doc, their_doc) {
-        (Ok(my), Ok(their)) => Json(json!({ "mutual": my.is_some() && their.is_some() })).into_response(),
-        _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal error." }))).into_response(),
-    }
-}
-
 // ── GET /favourites/pair-status ───────────────────────────────────────────────
 // Internal: service-token only. Called by messages-service.
 
@@ -839,7 +815,6 @@ async fn main() {
         .route("/favourites", get(get_favourites))
         .route("/favourites/{user_id}", post(post_favourite))
         .route("/favourites/{user_id}", delete(delete_favourite))
-        .route("/favourites/is-mutual/{user_id}", get(get_is_mutual))
         .route("/favourites/pair-status", get(get_pair_status))
         .route("/favourites/internal/range-sync", post(post_range_sync))
         .route("/notifications", get(get_notifications))
