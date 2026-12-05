@@ -7,7 +7,7 @@
 
 import { GeoState } from './geo.js';
 import { t } from './i18n.js';
-import { getMeetList, removeMeet, clearMeet, getMaxTargets, buildMeetRows, meetPillView } from './meet.js';
+import { getMeetList, isMeeting, toggleMeet, removeMeet, removeFavouriteAndTracking, clearMeet, getMaxTargets, buildMeetRows, meetPillView } from './meet.js';
 
 let map = null;
 let canvasRenderer = null;
@@ -197,48 +197,71 @@ function textEl(tag, className, text){
   return el;
 }
 
-/** The actions of a registered viewer on a registered target: Message (only when messaging is possible: mutual
- *  favourites, and the venue takes messages), Add to favourites (only when not a favourite yet), View profile. */
+/** The actions of a registered viewer on a registered target, as icon buttons like the favourites page: favourites
+ *  toggle (star: add, filled star: remove), track distance (compass, favourites only), Message (only when messaging is
+ *  possible: mutual favourites, and the venue takes messages), View profile. */
 function pinActions(u, errorEl){
   const box = document.createElement('div');
-  box.className = 'd-flex flex-column gap-2 mt-3';
+  box.className = 'd-flex justify-content-center align-items-center gap-2 mt-3';
   const name = encodeURIComponent(u.nickname || '');
   const uid = encodeURIComponent(u.userId);
-  const link = (cls, icon, text, href) => {
-    const a = document.createElement('a');
-    a.className = 'btn btn-sm w-100 ' + cls;
-    a.href = href;
+  const iconBtn = (tag, icon, title, extra='') => {
+    const el = document.createElement(tag);
+    el.className = 'btn fav-action-btn fs-5 ' + extra;
+    el.title = title;
+    el.setAttribute('aria-label', title);
     const i = document.createElement('i');
-    i.className = 'bi ' + icon + ' me-2';
-    a.append(i, document.createTextNode(text));
-    return a;
+    i.className = 'bi ' + icon;
+    el.append(i);
+    return el;
   };
+  const failed = (btn, err) => {
+    btn.disabled = false;
+    errorEl.textContent = t('profile.action_failed.error', {message: err.message});
+    popup?.update();
+  };
+  const isFav = favIds.has(u.userId);
+
+  const star = iconBtn('button', isFav ? 'bi-star-fill' : 'bi-star', isFav ? t('favourites.remove.tooltip') : t('favourites.add.tooltip'));
+  star.type = 'button';
+  star.addEventListener('click', async ()=>{
+    star.disabled = true;
+    try{
+      if(isFav) await removeFavouriteAndTracking(u.userId);
+      else await window.Api.addFavourite(u.userId);
+      await loadFavourites();
+      openPinPopup(u.userId);
+    }catch(err){ failed(star, err); }
+  });
+  box.append(star);
+
+  if(isFav){
+    const tracked = isMeeting(u.userId);
+    const compass = iconBtn('button', tracked ? 'bi-compass-fill' : 'bi-compass',
+      tracked ? t('favourites.meet_stop.tooltip') : t('favourites.compass.tooltip'), 'fav-meet-btn' + (tracked ? ' active' : ''));
+    compass.type = 'button';
+    compass.addEventListener('click', ()=>{
+      const r = toggleMeet(u.userId, u.nickname);
+      if(r.limitReached){
+        errorEl.textContent = t('favourites.limit.notice', {max: getMaxTargets()});
+        popup?.update();
+        return;
+      }
+      openPinPopup(u.userId);
+    });
+    box.append(compass);
+  }
+
   const fav = favEntries.get(u.userId);
   if(fav && fav.mutual === true && fav.canReceiveMessages !== false){
-    box.append(link('btn-bbn-pink', 'bi-chat-dots', t('profile.message.button'), `/messages/thread/?uid=${uid}&name=${name}`));
+    const msg = iconBtn('a', 'bi-chat-dots', t('favourites.message.tooltip'), 'text-body');
+    msg.href = `/messages/thread/?uid=${uid}&name=${name}`;
+    box.append(msg);
   }
-  if(!favIds.has(u.userId)){
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn btn-sm w-100 btn-bbn-ghost';
-    const i = document.createElement('i');
-    i.className = 'bi bi-star me-2';
-    b.append(i, document.createTextNode(t('profile.add_favourite.button')));
-    b.addEventListener('click', async ()=>{
-      b.disabled = true;
-      try{
-        await window.Api.addFavourite(u.userId);
-        await loadFavourites();
-        openPinPopup(u.userId);
-      }catch(err){
-        b.disabled = false;
-        errorEl.textContent = t('profile.action_failed.error', {message: err.message});
-        popup?.update();
-      }
-    });
-    box.append(b);
-  }
-  box.append(link('btn-bbn-outline u-border-color-var-bbn-border', 'bi-person', t('map.popup.profile.button'), `/profile/view/?uid=${uid}&name=${name}`));
+
+  const profile = iconBtn('a', 'bi-person', t('map.popup.profile.button'), 'text-body');
+  profile.href = `/profile/view/?uid=${uid}&name=${name}`;
+  box.append(profile);
   return box;
 }
 
