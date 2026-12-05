@@ -58,7 +58,7 @@ To send and receive messages, you need a registered account. Registration takes 
 
 ## The Map
 
-The map shows everyone who has pushed their location in the last 10 minutes. Guest pins and registered user pins are visually distinct. Tapping a pin opens a brief profile and, if you are registered, a button to send that person a message.
+The map opens zoomed out over the whole world and flies in to your position as soon as the browser has allowed the location (your zoom setting, or the default for a guest). It shows the people who are online (active in the last 5 minutes) and have a recent location (pushed in the last 10 minutes), within the radius of your tier. Venues in range are always shown. Guest pins, user pins and venue pins are visually distinct (venues are green houses). Tapping a pin opens a popup with the profile: for a person the avatar, name and age; for a venue the name, address, opening hours and description. The popup closes with its X or with a click elsewhere on the map. A person without a location (for example a script account) is online but not on the map.
 
 Your location is pushed automatically every 30 seconds. If the browser blocks location access, the app falls back to IP-based geolocation — those pins are marked as approximate.
 
@@ -100,7 +100,8 @@ When locked, a prompt asks for your password to restore your keys. This is not a
 
 | Data | Lifetime |
 |---|---|
-| Your location pin | Disappears 10 minutes after your last push, or immediately on logout |
+| Your location pin | Disappears 10 minutes after your last push, or immediately on logout; it is shown only while you are also online |
+| Your online status | Online for 5 minutes after your last activity (any request, any channel); only a marker in the database that expires after an hour |
 | Messages | Expire 4 hours after being sent |
 | Your account | Persists until you delete it |
 | Guest session | 15 minutes, then a new token is issued |
@@ -170,7 +171,6 @@ See [Messages](messages.md) for the full E2EE protocol details.
 │   │   ├── navbar.html           Top navigation bar with donation badge
 │   │   ├── modal-login.html      Login modal
 │   │   ├── modal-register.html   Registration modal
-│   │   ├── modal-pin.html        Map pin detail modal
 │   │   └── modal-lock.html       Session lock modal (E2EE re-auth)
 │   ├── scripts/
 │   │   ├── crypto.js             E2EE — ECDH, AES-GCM, PBKDF2
