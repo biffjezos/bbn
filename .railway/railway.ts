@@ -117,8 +117,6 @@ export default defineRailway(() => {
   const favourites = svc("favourites", {
     ...mongoEnv,
     SERVICE_TOKEN_SIGNING_KEY: SERVICE_KEY_FAVOURITES,
-    LOC_SERVICE_URL: internal("location"),
-    LOC_SERVICE_ALLOWED_HOST: host("location"),
     AUTHORITY_SERVICE_URL: internal("authority"),
     AUTHORITY_SERVICE_ALLOWED_HOST: host("authority"),
   });
