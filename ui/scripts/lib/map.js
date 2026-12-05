@@ -117,14 +117,26 @@ function getSelfAccountType() {
   return window.Auth?.getAccountType?.() ?? null;
 }
 
-function initMap(lat,lng){
+// The map exists from the start, zoomed out over the whole world, because the browser's location prompt can wait
+// for the person; the first fix flies in to the real position (the user's zoom setting, or the default for a guest).
+const WORLD_VIEW = { centre: [25, 10], zoom: 2 };
+const FLY_IN_SECONDS = 2.5;
+let located = false;
+
+function initMap(){
   if(map) return;
   if(!document.getElementById('map')) return;
-  map = L.map('map',{center:[lat,lng], zoom:getZoom(), zoomControl:true});
+  map = L.map('map',{center:WORLD_VIEW.centre, zoom:WORLD_VIEW.zoom, zoomControl:true, worldCopyJump:true});
   L.tileLayer(TILE_URL,{attribution:TILE_ATTR,maxZoom:TILE_MAX_ZOOM}).addTo(map);
   if(TILE_DARK) map.getPane('tilePane').classList.add('bbn-tiles-dark');
   canvasRenderer = L.canvas({padding:0.5});
-  placeSelfMarker(lat,lng);
+}
+
+/** The first position fix: the world view animates to the person; later fixes only move the marker. */
+function flyInOnce(lat,lng){
+  if(located) return;
+  located = true;
+  map.flyTo([lat,lng], getZoom(), {animate:true, duration:FLY_IN_SECONDS});
 }
 
 function placeSelfMarker(lat,lng){
@@ -301,8 +313,10 @@ window.addEventListener('geo:nearby', e=>{
 
 window.addEventListener('geo:position', e=>{
   const {lat,lng}=e.detail;
-  if(!map) initMap(lat,lng);
-  else placeSelfMarker(lat,lng);
+  if(!map) initMap();
+  if(!map) return;
+  placeSelfMarker(lat,lng);
+  flyInOnce(lat,lng);
   if(lastNearbyUsers.length){
     drawFavLines({lat,lng},lastNearbyUsers);
     updateMeetingMode({lat,lng},lastNearbyUsers);
@@ -326,5 +340,9 @@ function loadFavourites(){
     if(map && GeoState.pos && lastNearbyUsers.length) drawFavLines(GeoState.pos,lastNearbyUsers);
   }).catch(()=>{});
 }
+
+// Show the world straight away, before any location is known.
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', initMap);
+else initMap();
 
 export const MapModule = { centreOnSelf, refreshMarkers, onGuestExpired, onLogout, refreshSelf, refreshRadius, loadFavourites };
