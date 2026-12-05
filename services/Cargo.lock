@@ -1497,8 +1497,8 @@ dependencies = [
 
 [[package]]
 name = "hmmly-auth-axum"
-version = "0.5.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.5.0#dbeb3ef5402e76cc34633bb6eb3e3789caec033c"
+version = "0.6.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.6.0#123ddf655149da96d3f8e13b4afcbd073c122403"
 dependencies = [
  "axum",
  "hmmly-auth-core",
@@ -1507,8 +1507,8 @@ dependencies = [
 
 [[package]]
 name = "hmmly-auth-core"
-version = "0.5.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.5.0#dbeb3ef5402e76cc34633bb6eb3e3789caec033c"
+version = "0.6.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.6.0#123ddf655149da96d3f8e13b4afcbd073c122403"
 dependencies = [
  "jsonwebtoken",
  "ring",
@@ -1518,8 +1518,8 @@ dependencies = [
 
 [[package]]
 name = "hmmly-auth-opaque"
-version = "0.5.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.5.0#dbeb3ef5402e76cc34633bb6eb3e3789caec033c"
+version = "0.6.0"
+source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.6.0#123ddf655149da96d3f8e13b4afcbd073c122403"
 dependencies = [
  "base64",
  "hex",
@@ -1546,8 +1546,8 @@ dependencies = [
 
 [[package]]
 name = "hmmly-verification-core"
-version = "0.1.1"
-source = "git+https://github.com/biffjezos/hmmly-verification?tag=v0.1.1#d8ce200c0e6361e3c37f83d751adfef1a8a8f1f4"
+version = "0.1.2"
+source = "git+https://github.com/biffjezos/hmmly-verification?tag=v0.1.2#e2a7a655e6d27fccfa405ca5468cf2c281d352b1"
 dependencies = [
  "base64",
  "hmmly-auth-core",
@@ -1704,7 +1704,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "system-configuration",
  "tokio",
  "tower-service",

@@ -678,12 +678,13 @@ async fn auth_reauth_finish(
             .into_response();
     };
     // The password must be proven again for THIS session's account, before anything changes.
-    if let Err(e) = state.opaque.reauth_finish(&claims.sub, &body.state_token, &body.credential_finalization).await {
-        return ApiRejection(e).into_response();
-    }
+    let proof = match state.opaque.reauth_finish(&claims.sub, &body.state_token, &body.credential_finalization).await {
+        Ok(p) => p,
+        Err(e) => return ApiRejection(e).into_response(),
+    };
     // Issue the fresh token first: if that fails the session stays locked.
     let ttl = crate::session_open::ttl_for(&state, claims.channel);
-    let token = match state.auth.issue_reauthenticated_token(&claims, ttl) {
+    let token = match state.auth.issue_reauthenticated_token(&claims, proof, ttl) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("[authority/reauth] token: {e}");

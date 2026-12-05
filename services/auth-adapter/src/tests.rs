@@ -352,28 +352,54 @@ fn sample_claims(role: &str) -> Claims<BbnExt> {
     )
 }
 
+/// Nobody may opt in to locked sessions by a policy any more (the library removed `allow_locked`): a locked session
+/// passes only through the library's `MaybeLocked` extractor, used in exactly two places in this file (logout, and
+/// what a locked session needs: lock, re-authenticate, status); every other extractor goes through `Auth`.
 #[test]
-fn only_the_two_lock_tolerant_policies_let_a_locked_session_pass() {
-    let c = sample_claims("user");
-    assert!(!<AnyUser as Policy<Bbn>>::allow_locked(&c));
-    assert!(!<Registered as Policy<Bbn>>::allow_locked(&c));
-    assert!(!<Admin as Policy<Bbn>>::allow_locked(&c));
-    assert!(<RegisteredAllowLocked as Policy<Bbn>>::allow_locked(&c));
-    assert!(<AnyUserAllowLocked as Policy<Bbn>>::allow_locked(&c));
-    // and a guest is still not a registered account under the lock-tolerant registered policy
-    assert!(<RegisteredAllowLocked as Policy<Bbn>>::check(&sample_claims("guest")).is_err());
-}
-
-/// Nobody else may opt in to locked sessions: the opt-in lives in exactly two policies, in this file only.
-#[test]
-fn allow_locked_is_overridden_in_exactly_two_places() {
+fn a_locked_session_passes_only_through_maybe_locked_in_exactly_two_places() {
     let src = include_str!("lib.rs");
     let body = src.split("#[cfg(test)]").next().unwrap();
-    assert_eq!(
-        body.matches(&["fn allow_", "locked("].concat()).count(),
-        2,
-        "only AnyUserAllowLocked and RegisteredAllowLocked may opt in"
-    );
+    assert!(!body.contains(&["allow_", "locked"].concat()), "no policy opts in to locked sessions");
+    assert_eq!(body.matches("MaybeLocked::<Bbn,").count(), 2, "logout and the registered-only lock routes");
+    assert_eq!(body.matches("Auth::<Bbn,").count(), 1, "every other extractor refuses a locked session");
+}
+
+/// The library's `Reauthenticated::new` is public, so any handler could forge a proof. Only the library itself makes
+/// one (`reauth_finish`, after the password proof verified): the text appears in NO production source of any service,
+/// files named `tests*.rs` excepted.
+#[test]
+fn nobody_forges_a_proof_of_reauthentication_in_production_code() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "target") {
+                    walk(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let services = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut files = Vec::new();
+    for krate in std::fs::read_dir(services).unwrap().flatten() {
+        let src = krate.path().join("src");
+        if src.is_dir() {
+            walk(&src, &mut files);
+        }
+    }
+    assert!(files.len() > 20, "the walk found the services' sources");
+    let needle = ["Reauthenticated", "::new"].concat();
+    for f in files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("tests") {
+            continue;
+        }
+        // The whole file, not only the part before a test module: code after one must not hide a forged proof.
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(!text.contains(&needle), "{} forges a proof of re-authentication", f.display());
+    }
 }
 
 #[tokio::test]
@@ -415,7 +441,9 @@ fn a_state_outlives_every_token_of_the_session_even_after_a_reauthentication() {
         exp: keys_ctx_now - 2 * 86_400,
         ..Claims::new("a", "user", Some(0), Duration::from_secs(60), ext())
     };
-    let t2 = t1.reauthenticated(Duration::from_secs(MAX_USER_TOKEN_TTL_SECS));
+    let t2 = t1
+        .reauthenticated(hmmly_auth_core::Reauthenticated::new("a"), Duration::from_secs(MAX_USER_TOKEN_TTL_SECS))
+        .unwrap();
     assert_eq!(t2.jti, t1.jti, "same session");
     let expiry = state_expiry(now_secs());
     assert!(expiry >= t2.exp, "the state must not be forgotten before T2 expires ({expiry} < {})", t2.exp);
