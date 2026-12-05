@@ -289,6 +289,9 @@ function pinPopupContent(u){
   if(meta) box.append(textEl('p', 'text-muted-bb small mb-2', meta));
 
   const details = document.createElement('div');
+  // A venue's texts load later: the room for the longest allowed ones (address 128, hours 128, description 500 characters) is
+  // reserved from the start, so the popup does not jump when they arrive.
+  if(isVenue) details.className = 'bbn-pin-venue-details overflow-hidden';
   box.append(details);
   if(!isVenue){
     details.append(textEl('p', 'text-faint small mb-0', t('profile.more_details.text')));
@@ -320,7 +323,7 @@ let popup = null;
 function openPinPopup(userId){
   const u = pinData[userId], m = markers[userId];
   if(!u || !m) return;
-  popup = L.popup({closeButton:false, closeOnClick:true, autoClose:true, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
+  popup = L.popup({closeButton:false, closeOnClick:true, autoClose:true, minWidth:260, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
     .setLatLng(m.getLatLng())
     .setContent(pinPopupContent(u))
     .openOn(map);
