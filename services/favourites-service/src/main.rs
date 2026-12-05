@@ -59,13 +59,7 @@ struct Config {
 
 impl Config {
     fn from_env() -> Result<Self, String> {
-        let required = [
-            "MONGO_URI",
-            "LOC_SERVICE_URL",
-            "LOC_SERVICE_ALLOWED_HOST",
-            "AUTHORITY_SERVICE_URL",
-            "AUTHORITY_SERVICE_ALLOWED_HOST",
-        ];
+        let required = ["MONGO_URI", "AUTHORITY_SERVICE_URL", "AUTHORITY_SERVICE_ALLOWED_HOST"];
         let missing: Vec<_> = required.iter().filter(|k| env::var(k).is_err()).collect();
         if !missing.is_empty() {
             return Err(format!(
@@ -919,6 +913,15 @@ mod accepts_messages_tests {
         assert_eq!(body.matches("unwrap_or(true)").count(), 0, "a second copy of the default");
         assert_eq!(body.matches("== Some(false)").count(), 1, "a second copy of the rule");
         assert_eq!(body.matches("accepts_messages(").count(), 3, "definition + list + pair-status");
+    }
+
+    /// Favourites does not talk to the location service (online comes from `common::activity`): it must not need its
+    /// address to start.
+    #[test]
+    fn favourites_does_not_need_the_location_service_address() {
+        let src = include_str!("main.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        assert!(!body.contains(&["LOC_", "SERVICE"].concat()));
     }
 
     #[test]
