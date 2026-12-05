@@ -6,6 +6,7 @@
 // ============================================================
 
 import { GeoState } from './geo.js';
+import { rememberedPosition } from './last-position.js';
 import { t } from './i18n.js';
 import { getMeetList, isMeeting, toggleMeet, removeMeet, removeFavouriteAndTracking, clearMeet, getMaxTargets, buildMeetRows, meetPillView } from './meet.js';
 
@@ -126,8 +127,10 @@ function getSelfAccountType() {
   return window.Auth?.getAccountType?.() ?? null;
 }
 
-// The map exists from the start, zoomed out over the whole world, because the browser's location prompt can wait
-// for the person; the first fix flies in to the real position (the user's zoom setting, or the default for a guest).
+// The map exists from the start. With no known position it is zoomed out over the whole world, because the browser's
+// location prompt can wait for the person; the first fix flies in to the real position (the user's zoom setting, or
+// the default for a guest). After a page change or a login the last known position is remembered (last-position.js):
+// the map opens on it at once, with no world view and no fly-in, and the fresh fix only moves the marker.
 const WORLD_VIEW = { centre: [25, 10], zoom: 2 };
 const FLY_IN_SECONDS = 2.5;
 let located = false;
@@ -135,10 +138,20 @@ let located = false;
 function initMap(){
   if(map) return;
   if(!document.getElementById('map')) return;
-  map = L.map('map',{center:WORLD_VIEW.centre, zoom:WORLD_VIEW.zoom, zoomControl:true, worldCopyJump:true});
+  const last = rememberedPosition();
+  map = L.map('map',{
+    center: last ? [last.lat,last.lng] : WORLD_VIEW.centre,
+    zoom: last ? getZoom() : WORLD_VIEW.zoom,
+    zoomControl:true, worldCopyJump:true,
+  });
   L.tileLayer(TILE_URL,{attribution:TILE_ATTR,maxZoom:TILE_MAX_ZOOM}).addTo(map);
   if(TILE_DARK) map.getPane('tilePane').classList.add('bbn-tiles-dark');
   canvasRenderer = L.canvas({padding:0.5});
+  if(last){
+    located = true;
+    GeoState.pos = { lat:last.lat, lng:last.lng };
+    placeSelfMarker(last.lat,last.lng);
+  }
 }
 
 /** The first position fix: the world view animates to the person; later fixes only move the marker. */
