@@ -23,7 +23,7 @@ rand       = { workspace = true }
 
 [dev-dependencies]
 # The library signs the statements this crate's tests (and the browser fixture) consume: the real producer, not a copy.
-hmmly-verification-core = { git = "https://github.com/biffjezos/hmmly-verification", tag = "v0.1.0" }
+hmmly-verification-core = { git = "https://github.com/biffjezos/hmmly-verification", tag = "v0.1.1" }
 tower        = { version = "0.5", features = ["util"] }
 jsonwebtoken = { workspace = true }
 opaque-ke    = { workspace = true }
