@@ -6,8 +6,9 @@
 // ============================================================
 
 import { GeoState } from './geo.js';
+import { rememberedPosition } from './last-position.js';
 import { t } from './i18n.js';
-import { getMeetList, removeMeet, clearMeet, getMaxTargets, buildMeetRows, meetPillView } from './meet.js';
+import { getMeetList, isMeeting, toggleMeet, removeMeet, removeFavouriteAndTracking, clearMeet, getMaxTargets, buildMeetRows, meetPillView } from './meet.js';
 
 let map = null;
 let canvasRenderer = null;
@@ -126,8 +127,10 @@ function getSelfAccountType() {
   return window.Auth?.getAccountType?.() ?? null;
 }
 
-// The map exists from the start, zoomed out over the whole world, because the browser's location prompt can wait
-// for the person; the first fix flies in to the real position (the user's zoom setting, or the default for a guest).
+// The map exists from the start. With no known position it is zoomed out over the whole world, because the browser's
+// location prompt can wait for the person; the first fix flies in to the real position (the user's zoom setting, or
+// the default for a guest). After a page change or a login the last known position is remembered (last-position.js):
+// the map opens on it at once, with no world view and no fly-in, and the fresh fix only moves the marker.
 const WORLD_VIEW = { centre: [25, 10], zoom: 2 };
 const FLY_IN_SECONDS = 2.5;
 let located = false;
@@ -135,10 +138,20 @@ let located = false;
 function initMap(){
   if(map) return;
   if(!document.getElementById('map')) return;
-  map = L.map('map',{center:WORLD_VIEW.centre, zoom:WORLD_VIEW.zoom, zoomControl:true, worldCopyJump:true});
+  const last = rememberedPosition();
+  map = L.map('map',{
+    center: last ? [last.lat,last.lng] : WORLD_VIEW.centre,
+    zoom: last ? getZoom() : WORLD_VIEW.zoom,
+    zoomControl:true, worldCopyJump:true,
+  });
   L.tileLayer(TILE_URL,{attribution:TILE_ATTR,maxZoom:TILE_MAX_ZOOM}).addTo(map);
   if(TILE_DARK) map.getPane('tilePane').classList.add('bbn-tiles-dark');
   canvasRenderer = L.canvas({padding:0.5});
+  if(last){
+    located = true;
+    GeoState.pos = { lat:last.lat, lng:last.lng };
+    placeSelfMarker(last.lat,last.lng);
+  }
 }
 
 /** The first position fix: the world view animates to the person; later fixes only move the marker. */
@@ -197,55 +210,86 @@ function textEl(tag, className, text){
   return el;
 }
 
-/** The actions of a registered viewer on a registered target: Message (only when messaging is possible: mutual
- *  favourites, and the venue takes messages), Add to favourites (only when not a favourite yet), View profile. */
+/** The actions of a registered viewer on a registered target, as icon buttons like the favourites page: favourites
+ *  toggle (star: add, filled star: remove), track distance (compass, favourites only), Message (only when messaging is
+ *  possible: mutual favourites, and the venue takes messages), View profile. */
 function pinActions(u, errorEl){
   const box = document.createElement('div');
-  box.className = 'd-flex flex-column gap-2 mt-3';
+  box.className = 'd-flex justify-content-center align-items-center gap-2 mt-3';
   const name = encodeURIComponent(u.nickname || '');
   const uid = encodeURIComponent(u.userId);
-  const link = (cls, icon, text, href) => {
-    const a = document.createElement('a');
-    a.className = 'btn btn-sm w-100 ' + cls;
-    a.href = href;
+  const iconBtn = (tag, icon, title, extra='') => {
+    const el = document.createElement(tag);
+    el.className = 'btn fav-action-btn fs-5 ' + extra;
+    el.title = title;
+    el.setAttribute('aria-label', title);
     const i = document.createElement('i');
-    i.className = 'bi ' + icon + ' me-2';
-    a.append(i, document.createTextNode(text));
-    return a;
+    i.className = 'bi ' + icon;
+    el.append(i);
+    return el;
   };
+  const failed = (btn, err) => {
+    btn.disabled = false;
+    errorEl.textContent = t('profile.action_failed.error', {message: err.message});
+    popup?.update();
+  };
+  const isFav = favIds.has(u.userId);
+
+  const star = iconBtn('button', isFav ? 'bi-star-fill' : 'bi-star', isFav ? t('favourites.remove.tooltip') : t('favourites.add.tooltip'));
+  star.type = 'button';
+  star.addEventListener('click', async ()=>{
+    star.disabled = true;
+    try{
+      if(isFav) await removeFavouriteAndTracking(u.userId);
+      else await window.Api.addFavourite(u.userId);
+      await loadFavourites();
+      openPinPopup(u.userId);
+    }catch(err){ failed(star, err); }
+  });
+  box.append(star);
+
+  if(isFav){
+    const tracked = isMeeting(u.userId);
+    const compass = iconBtn('button', tracked ? 'bi-compass-fill' : 'bi-compass',
+      tracked ? t('favourites.meet_stop.tooltip') : t('favourites.compass.tooltip'), 'fav-meet-btn' + (tracked ? ' active' : ''));
+    compass.type = 'button';
+    compass.addEventListener('click', ()=>{
+      const r = toggleMeet(u.userId, u.nickname);
+      if(r.limitReached){
+        errorEl.textContent = t('favourites.limit.notice', {max: getMaxTargets()});
+        popup?.update();
+        return;
+      }
+      openPinPopup(u.userId);
+    });
+    box.append(compass);
+  }
+
   const fav = favEntries.get(u.userId);
   if(fav && fav.mutual === true && fav.canReceiveMessages !== false){
-    box.append(link('btn-bbn-pink', 'bi-chat-dots', t('profile.message.button'), `/messages/thread/?uid=${uid}&name=${name}`));
+    const msg = iconBtn('a', 'bi-chat-dots', t('favourites.message.tooltip'), 'text-body');
+    msg.href = `/messages/thread/?uid=${uid}&name=${name}`;
+    box.append(msg);
   }
-  if(!favIds.has(u.userId)){
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn btn-sm w-100 btn-bbn-ghost';
-    const i = document.createElement('i');
-    i.className = 'bi bi-star me-2';
-    b.append(i, document.createTextNode(t('profile.add_favourite.button')));
-    b.addEventListener('click', async ()=>{
-      b.disabled = true;
-      try{
-        await window.Api.addFavourite(u.userId);
-        await loadFavourites();
-        openPinPopup(u.userId);
-      }catch(err){
-        b.disabled = false;
-        errorEl.textContent = t('profile.action_failed.error', {message: err.message});
-        popup?.update();
-      }
-    });
-    box.append(b);
-  }
-  box.append(link('btn-bbn-outline u-border-color-var-bbn-border', 'bi-person', t('map.popup.profile.button'), `/profile/view/?uid=${uid}&name=${name}`));
+
+  const profile = iconBtn('a', 'bi-person', t('map.popup.profile.button'), 'text-body');
+  profile.href = `/profile/view/?uid=${uid}&name=${name}`;
+  box.append(profile);
   return box;
 }
 
 function pinPopupContent(u){
   const isVenue = u.accountType==='venue';
   const box = document.createElement('div');
-  box.className = 'text-center';
+  box.className = 'text-center position-relative';
+
+  // Bootstrap's own close button (Leaflet's default one is not part of the look and feel).
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'btn-close btn-close-white fs-5 position-absolute top-0 end-0';
+  close.setAttribute('aria-label', t('map.popup.close.button'));
+  close.addEventListener('click', ()=>map?.closePopup());
+  box.append(close);
 
   const avatar = document.createElement('div');
   avatar.className = 'bbn-pub-avatar bbn-pin-avatar mx-auto ' + (isVenue ? 'venue' : markerClass(u.sex));
@@ -258,6 +302,9 @@ function pinPopupContent(u){
   if(meta) box.append(textEl('p', 'text-muted-bb small mb-2', meta));
 
   const details = document.createElement('div');
+  // A venue's texts load later: the room for the longest allowed ones (address 128, hours 128, description 500 characters) is
+  // reserved from the start, so the popup does not jump when they arrive.
+  if(isVenue) details.className = 'bbn-pin-venue-details overflow-hidden';
   box.append(details);
   if(!isVenue){
     details.append(textEl('p', 'text-faint small mb-0', t('profile.more_details.text')));
@@ -289,7 +336,7 @@ let popup = null;
 function openPinPopup(userId){
   const u = pinData[userId], m = markers[userId];
   if(!u || !m) return;
-  popup = L.popup({closeButton:true, closeOnClick:true, autoClose:true, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
+  popup = L.popup({closeButton:false, closeOnClick:true, autoClose:true, minWidth:260, maxWidth:260, offset:[0,-14], className:'bbn-pin-popup'})
     .setLatLng(m.getLatLng())
     .setContent(pinPopupContent(u))
     .openOn(map);

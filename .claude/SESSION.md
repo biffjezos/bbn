@@ -3,12 +3,12 @@
 **Updated:** 2026-12-05 · branch `claude/amazing-rubin-gt41gd` · https://boom.up.railway.app (Railway TEST env: DB wipeable, test accounts ok; deploys from `dev`) · my session `session_012jdduFVvSe3vK2UVgmAHN1`.
 
 ## State
-- `dev` = 4ea1c8b (PR 151 merged: map online+location rule, world view, hand bearing, marker popup with actions, venue text limits, dead code removed, venues that switched messages off refused server-side; gate baseline). No PR open. Branch restarted from dev.
+- `dev` = 2215e25 (PR 152 merged: favourites needs no LOC_SERVICE_*; before that PR 151 merged: map online+location rule, world view, hand bearing, marker popup with actions, venue text limits, dead code removed, venues that switched messages off refused server-side; gate baseline). No PR open. Branch restarted from dev.
 - Model: api access grant `users.apiAccess`; tokens `ch` web|api; web cookie-only, api bearer-only; ONE session per account; script sockets open with a one-time 30 s ticket. Online = active within 5 min (`common::activity`, written only by the authority); the map needs online AND a recent location; venues always online.
 
 ## Next
 1. Owner gives the NEW test password after deploy (never print it); then live check: venue colour, world view, hand, popup actions, map rule, online status; staging check of the `activity` indexes/upsert on a real MongoDB.
-2. Open offers to the owner: rewrite docs/guide (old Node/Jekyll layout, bcrypt mention); drop `LOC_SERVICE_URL` from favourites-service's Railway deployment (needs owner OK). Hide-presence feature only if asked (own gate request).
+2. Open offers to the owner: rewrite docs/guide (old Node/Jekyll layout, bcrypt mention); `LOC_SERVICE_*` on the live favourites service: the owner deletes them after the deploy. Hide-presence feature only if asked (own gate request).
 3. Follow-ups: sex colours in map.js into colours.css; nearby cap before online filter; cargo deny, clippy, Zeroizing for `AttestationKeys.signing_key_pkcs8`, menu from `bbn:session-state`, adaptive rate limiting.
 4. Postponed (do not remind): native review de/th/vi/yue, human crypto review, iOS Safari, Reddit. Before public testers: privacy policy, Impressum, terms, 18+.
 

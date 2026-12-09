@@ -735,10 +735,11 @@ html, body {
   color: var(--bbn-text-muted);
 }
 
-/* Profile popup on a map marker (Leaflet popup: close button, closes on a click elsewhere on the map) */
+/* Profile popup on a map marker (Leaflet popup with a Bootstrap close button; closes on a click elsewhere on the map) */
 .bbn-pin-popup .leaflet-popup-content-wrapper,
 .bbn-pin-popup .leaflet-popup-tip { background: var(--bbn-surface-2); color: var(--bbn-text); }
-.bbn-pin-popup .leaflet-popup-close-button { color: var(--bbn-text-muted); }
+/* Room for the longest venue texts (VENUE_ADDRESS_MAX 128 + VENUE_HOURS_MAX 128 + VENUE_DESCRIPTION_MAX 500 characters at the popup's 260px width), see map.js */
+.bbn-pin-venue-details { min-height: 17.5rem; }
 .bbn-pin-avatar { width: 3.5rem; height: 3.5rem; font-size: 1.6rem; margin-bottom: 0.5rem; }
 .bbn-pin-avatar.venue { background: var(--bbn-venue-self-bg); border: 2px solid var(--bbn-venue); color: var(--bbn-venue); }
 

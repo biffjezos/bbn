@@ -173,7 +173,7 @@ beyond `radius_m` are never shown regardless.
 | `LOCATION_STORE` | `memory` | `memory` or `db`. Memory is single-process only. |
 | `LOCATION_UPDATE_INTERVAL_SECS` | `15` | Minimum seconds between location writes for the same user. |
 | `LOCATION_UPDATE_DISTANCE_M` | `100` | Minimum movement in metres before a write is accepted within the interval. |
-| `LOCATION_TTL_SECS` | `300` | Entries older than this are considered stale and evicted. |
+| `LOCATION_TTL_SECS` | `600` | Entries older than this are considered stale and evicted. |
 | `LOCATION_SWEEP_INTERVAL_SECS` | `300` | How often the background sweep task runs (memory store only). |
 
 ---

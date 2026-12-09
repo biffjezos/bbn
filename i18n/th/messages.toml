@@ -89,6 +89,7 @@ lock.logout.button          = "ออกจากระบบแทน"
 
 # ── map popup ───────────────────────────────────────────────────
 map.popup.profile.button  = "ดูโปรไฟล์"
+map.popup.close.button      = "ปิด"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "บล็อกผู้ใช้ไม่สำเร็จ ลองอีกครั้งนะ"
@@ -158,7 +159,14 @@ favourites.limit.notice               = "คุณติดตามได้พ
 favourites.action_failed.error        = "ผิดพลาด: {message}"
 favourites.hero.heading               = "<span class=\"accent-pink\">รายการ</span>โปรด"
 favourites.search.placeholder         = "เช่น  anna  ·  sex:f age:18-25 online:yes  ·  age:<30"
-favourites.search.hint                = "age:33 \u00A0·\u00A0 age:<30 \u00A0·\u00A0 age:>20 \u00A0·\u00A0 age:18-25 \u00A0·\u00A0 sex:m/f \u00A0·\u00A0 online:yes/no"
+favourites.filters.button                = "ตัวกรอง"
+favourites.filters.heading               = "ตัวกรองการค้นหา"
+favourites.filters.intro                 = "พิมพ์ชื่อแล้วเพิ่มตัวกรอง เช่น anna sex:f age:18-25 online:yes"
+favourites.filters_age.text              = "อายุ: ตรงกัน, น้อยกว่า, มากกว่า, ช่วง"
+favourites.filters_sex.text              = "เพศ: ชาย, หญิง"
+favourites.filters_online.text           = "ออนไลน์หรือออฟไลน์"
+favourites.filters_type.text             = "เฉพาะสถานที่ หรือเฉพาะคน"
+favourites.filters_close.button          = "ปิด"
 favourites.search_clear.tooltip       = "ล้างการค้นหา"
 
 # ── meet ────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { Api } from './api.js';
 import { Auth } from './auth.js';
 import { promptBlock } from './blocks.js';
 import { t } from './i18n.js';
+import { removeFavouriteAndTracking } from './meet.js';
 import { openVerifyForAccount } from './verify.js';
 import { verificationMode } from './app-state.js';
 import { PASSWORD_MIN_LENGTH, validateNewPassword } from './password-policy.js';
@@ -580,7 +581,7 @@ async function renderPublicProfile() {
       const wasFav = btn.dataset.fav === 'true';
       try {
         if (wasFav) {
-          await Api.removeFavourite(userId);
+          await removeFavouriteAndTracking(userId);
           btn.dataset.fav = 'false';
           btn.className = 'btn btn-bbn-ghost';
           btn.innerHTML = '<i class="bi bi-star me-2"></i>' + t('profile.add_favourite.button');

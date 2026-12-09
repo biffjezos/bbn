@@ -101,7 +101,7 @@ Tap any pin on the map. A popup shows:
 - Age
 - Sex
 
-If you are logged in, you will also see a **Send Message** button.
+If you are logged in, the popup also has icon buttons: a **star** (add to favourites, or remove when the person is already a favourite), a **compass** (track the distance on the map; favourites only), a **chat bubble** (message; only when you are mutual favourites and the person or venue takes messages) and a **person** (open the full profile).
 
 ---
 
@@ -135,7 +135,7 @@ If a message shows as unreadable or blank, it may be a legacy message sent befor
 
 Tap **Favourites** in the navigation bar to manage your favourites list.
 
-To add someone: open their pin popup and tap **Add to Favourites**. They are not notified.
+To add someone: open their pin popup and tap the **star**. Tap the filled star to remove them again. They are not notified.
 
 Your favourites list shows:
 
