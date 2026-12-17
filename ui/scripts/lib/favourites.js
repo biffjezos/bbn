@@ -5,7 +5,7 @@
 import { Auth } from './auth.js';
 import { Api } from './api.js';
 import { t } from './i18n.js';
-import { isMeeting, toggleMeet, removeMeet, getMaxTargets } from './meet.js';
+import { isMeeting, toggleMeet, removeFavouriteAndTracking, getMaxTargets } from './meet.js';
 
 let cachedFavourites = null;
 let cachedBlockedIds = null;
@@ -213,8 +213,7 @@ function bindListEvents(wrap){
     renderFavourites();
   }));
   wrap.querySelectorAll('.fav-remove-btn').forEach(btn=>btn.addEventListener('click',async()=>{
-    removeMeet(btn.dataset.userid);
-    try{ await Api.removeFavourite(btn.dataset.userid); cachedFavourites=null; cachedBlockedIds=null; await renderFavourites(true); } 
+    try{ await removeFavouriteAndTracking(btn.dataset.userid); cachedFavourites=null; cachedBlockedIds=null; await renderFavourites(true); } 
     catch(err){ alert(t('favourites.action_failed.error',{message:err.message})); }
   }));
   wrap.querySelectorAll('.fav-add-btn').forEach(btn=>btn.addEventListener('click',async()=>{

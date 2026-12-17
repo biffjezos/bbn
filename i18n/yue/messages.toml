@@ -90,6 +90,7 @@ lock.logout.button          = "改為登出"
 
 # ── map popup ───────────────────────────────────────────────────
 map.popup.profile.button  = "睇檔案"
+map.popup.close.button      = "關閉"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "封鎖唔到用戶，請再試一次。"
@@ -159,7 +160,14 @@ favourites.limit.notice               = "你最多可以同時追蹤 {max} 個�
 favourites.action_failed.error        = "錯誤：{message}"
 favourites.hero.heading               = "<span class=\"accent-pink\">我嘅</span>最愛"
 favourites.search.placeholder         = "例如  anna  ·  sex:f age:18-25 online:yes  ·  age:<30"
-favourites.search.hint                = "age:33  ·  age:<30  ·  age:>20  ·  age:18-25  ·  sex:m/f  ·  online:yes/no"
+favourites.filters.button                = "篩選"
+favourites.filters.heading               = "搜尋篩選"
+favourites.filters.intro                 = "輸入名再加篩選，例如 anna sex:f age:18-25 online:yes"
+favourites.filters_age.text              = "年齡：剛好、低於、高於、範圍"
+favourites.filters_sex.text              = "性別：男、女"
+favourites.filters_online.text           = "在線或離線"
+favourites.filters_type.text             = "淨係場所，或者淨係人"
+favourites.filters_close.button          = "關閉"
 favourites.search_clear.tooltip       = "清除搜尋"
 
 # ── meet ────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { adoptSavedLanguage, currentLanguageForAccount, t } from './i18n.js';
 import { validateNewPassword } from './password-policy.js';
 import { guestAllowed } from './app-state.js';
 import { storeHeadshotAfterRegistration } from './verify.js';
+import { forgetPosition, forgetRegisteredPosition } from './last-position.js';
 
 const STORAGE_GUEST_KEY = 'bbn_guest_id';
 const STORAGE_NICK_KEY  = 'bbn_nickname';
@@ -86,6 +87,12 @@ export const Auth = (() => {
         sessionStorage.removeItem(STORAGE_SEX_KEY);
     }
 
+    // The guest session is over (expired or not obtainable): its position is forgotten with it.
+    function guestEnded() {
+        forgetPosition();
+        Auth.onGuestExpired?.();
+    }
+
     function startCountdown(expiryMs) {
         const el = document.getElementById('guestCountdown');
         const timer = document.getElementById('countdownTimer');
@@ -98,7 +105,7 @@ export const Auth = (() => {
                 clearInterval(_countdownInterval);
                 timer.textContent = '0:00';
                 el.classList.add('d-none');
-                Auth.onGuestExpired?.();
+                guestEnded();
                 return;
             }
             const m = Math.floor(rem / 60000);
@@ -135,6 +142,7 @@ export const Auth = (() => {
                 return;
             }
             clearUserStorage();
+            forgetRegisteredPosition(); // a registered session that did not come back: its position goes with it
             // A closed app has no guests: nothing is requested, nothing starts (the notice explains).
             if (!guestAllowed()) return;
             await Auth.initGuest();
@@ -151,7 +159,7 @@ export const Auth = (() => {
             if (storedExp && storedExp <= now && (now - storedExp) < GUEST_CLEANUP_MS) {
                 _claims = null;
                 _isUser = false;
-                Auth.onGuestExpired?.();
+                guestEnded();
                 return;
             }
 
@@ -180,7 +188,7 @@ export const Auth = (() => {
                 console.warn('[Auth] Guest token failed', err);
                 if (err.status === 429) Auth.onRateLimited?.(err.retryAfter);
                 // A closed app is announced by the closed notice, not by the "guest session ended" screen.
-                if (err.data?.code !== 'APP_CLOSED') Auth.onGuestExpired?.();
+                if (err.data?.code !== 'APP_CLOSED') guestEnded();
             }
         },
 
@@ -246,6 +254,7 @@ export const Auth = (() => {
         },
 
         async logout() {
+            forgetPosition();
             Auth.onLogout?.();
             window.BBNCrypto?.endSession();
             window.BBNCrypto?.lock();
@@ -260,6 +269,7 @@ export const Auth = (() => {
         async deleteAccount() {
             await Api.deleteMe();
             try { if (_claims?.userId) localStorage.removeItem('bbn_meet:' + _claims.userId); } catch { /* storage unavailable */ } // the account's tracked people (see meet.js)
+            forgetPosition();
             Auth.onLogout?.();
             window.BBNCrypto?.endSession();
             window.BBNCrypto?.lock();

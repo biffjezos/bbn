@@ -8,6 +8,7 @@
 import { guestAllowed } from './app-state.js';
 import { Api } from './api.js';
 import { t } from './i18n.js';
+import { rememberPosition } from './last-position.js';
 
 export const GeoState = { pos: null, accuracy: null, lastSent: null };
 
@@ -90,6 +91,7 @@ function setStatus(text, state) {
 
 function dispatchPosition(lat, lng) {
   GeoState.pos = { lat, lng };
+  rememberPosition(lat, lng, window.Auth?.isRegistered?.());
   window.dispatchEvent(new CustomEvent('geo:position', { detail: { lat, lng } }));
 }
 

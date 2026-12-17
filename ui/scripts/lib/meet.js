@@ -6,6 +6,7 @@
 // ============================================================
 
 import { t } from './i18n.js';
+import { Api } from './api.js';
 
 // The list is stored PER ACCOUNT (`bbn_meet:<account id>`): it survives a logout and a new login of the same account,
 // and a different account on the same browser never sees it.
@@ -69,6 +70,12 @@ export function toggleMeet(uid, nickname) {
 export function removeMeet(uid) {
   const list = read();
   if (list.some(t => t.uid === uid)) write(list.filter(t => t.uid !== uid));
+}
+
+// Removing a favourite also stops tracking it: the ONE place that does both (the favourites page and the map popup).
+export async function removeFavouriteAndTracking(uid) {
+  removeMeet(uid);
+  await Api.removeFavourite(uid);
 }
 
 export function clearMeet() { write([]); }

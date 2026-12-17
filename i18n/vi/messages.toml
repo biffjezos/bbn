@@ -89,6 +89,7 @@ lock.logout.button          = "Đăng xuất thay vào đó"
 
 # ── map popup ───────────────────────────────────────────────────
 map.popup.profile.button  = "Xem hồ sơ"
+map.popup.close.button      = "Đóng"
 
 # ── block ───────────────────────────────────────────────────────
 block.failed.error                = "Không chặn được người dùng. Hãy thử lại."
@@ -158,7 +159,14 @@ favourites.limit.notice               = "Bạn có thể theo dõi tối đa {ma
 favourites.action_failed.error        = "Lỗi: {message}"
 favourites.hero.heading               = "<span class=\"accent-pink\">Yêu</span> thích"
 favourites.search.placeholder         = "vd.  anna  ·  sex:f age:18-25 online:yes  ·  age:<30"
-favourites.search.hint                = "age:33  ·  age:<30  ·  age:>20  ·  age:18-25  ·  sex:m/f  ·  online:yes/no"
+favourites.filters.button                = "Bộ lọc"
+favourites.filters.heading               = "Bộ lọc tìm kiếm"
+favourites.filters.intro                 = "Nhập tên rồi thêm bộ lọc, ví dụ anna sex:f age:18-25 online:yes"
+favourites.filters_age.text              = "Tuổi: chính xác, dưới, trên, khoảng"
+favourites.filters_sex.text              = "Giới tính: nam, nữ"
+favourites.filters_online.text           = "Trực tuyến hoặc ngoại tuyến"
+favourites.filters_type.text             = "Chỉ địa điểm hoặc chỉ người"
+favourites.filters_close.button          = "Đóng"
 favourites.search_clear.tooltip       = "Xóa tìm kiếm"
 
 # ── meet ────────────────────────────────────────────────────────
