@@ -9,12 +9,12 @@
 //! `find_one_and_delete` on the hash with `expiresAt > now` IN THE QUERY, so a wrong, expired or reused ticket is the
 //! same "not found". It has no slot of its own: the account's one session covers the socket.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use hmmly_auth_core::{TicketStore, Tickets};
 use mongodb::{
     Database, IndexModel,
-    bson::{DateTime, Document, doc},
+    bson::{Binary, DateTime, Document, doc, spec::BinarySubtype},
     options::IndexOptions,
 };
 
@@ -33,14 +33,6 @@ pub const MAX_LIVE_PER_ACCOUNT: u64 = 3;
 /// live session (its slot, which a reauth moves forward).
 pub fn token_exp(ticket_session_exp: u64, live_session_exp: u64) -> u64 {
     ticket_session_exp.min(live_session_exp)
-}
-
-fn at(secs: u64) -> DateTime {
-    DateTime::from_millis(i64::try_from(secs).unwrap_or(i64::MAX / 1000).saturating_mul(1000))
-}
-
-fn now() -> DateTime {
-    at(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
 }
 
 /// What a ticket stands for: the claims of the session that asked for it.
@@ -80,7 +72,7 @@ pub fn may_have_ticket(ch: Channel) -> bool {
     ch == Channel::Api
 }
 
-/// The tickets collection: `_id` is the ticket's hash, the other fields are the session's claims and `expiresAt`.
+/// The tickets collection: `_id` is the ticket's hash, then the account, the value and `expiresAt`.
 struct MongoTickets {
     db: Database,
 }
@@ -92,26 +84,29 @@ impl MongoTickets {
 }
 
 impl TicketStore for MongoTickets {
-    async fn put(&self, hash: &str, _owner: &str, value: Vec<u8>, ttl: Duration) -> Result<(), AuthError> {
-        let mut d = Document::from_reader(value.as_slice()).map_err(AuthError::internal)?;
-        d.insert("_id", hash);
-        let expires = now().timestamp_millis().saturating_add(i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX));
-        d.insert("expiresAt", DateTime::from_millis(expires));
+    async fn put(&self, hash: &str, owner: &str, value: Vec<u8>, ttl: Duration) -> Result<(), AuthError> {
+        let ttl = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
+        let d = doc! {
+            "_id": hash,
+            "sub": owner,
+            "value": Binary { subtype: BinarySubtype::Generic, bytes: value },
+            "expiresAt": DateTime::from_millis(DateTime::now().timestamp_millis().saturating_add(ttl)),
+        };
         self.col().insert_one(d).await.map(|_| ()).map_err(AuthError::internal)
     }
 
     async fn take(&self, hash: &str) -> Result<Option<Vec<u8>>, AuthError> {
         let found = self
             .col()
-            .find_one_and_delete(doc! { "_id": hash, "expiresAt": { "$gt": now() } })
+            .find_one_and_delete(doc! { "_id": hash, "expiresAt": { "$gt": DateTime::now() } })
             .await
             .map_err(AuthError::internal)?;
-        found.map(|d| mongodb::bson::to_vec(&d).map_err(AuthError::internal)).transpose()
+        Ok(found.and_then(|d| d.get_binary_generic("value").ok().cloned()))
     }
 
     async fn live(&self, owner: &str) -> Result<u64, AuthError> {
         self.col()
-            .count_documents(doc! { "sub": owner, "expiresAt": { "$gt": now() } })
+            .count_documents(doc! { "sub": owner, "expiresAt": { "$gt": DateTime::now() } })
             .await
             .map_err(AuthError::internal)
     }
@@ -222,7 +217,7 @@ mod tests {
         // parallel redeems could both win).
         let src: String = include_str!("ws_ticket.rs").split_whitespace().collect();
         let prod = &src[..src.find(&["#[cfg(", "test)]"].concat()).unwrap()];
-        let q = [".find_one_and_delete(doc!{\"_id\":hash,", "\"expiresAt\":{\"$gt\":now()}})"].concat();
+        let q = [".find_one_and_delete(doc!{\"_id\":hash,", "\"expiresAt\":{\"$gt\":DateTime::now()}})"].concat();
         assert!(prod.contains(&q), "the redeem is one atomic delete with the expiry in the filter");
         assert_eq!(prod.matches("find_one_and_delete(").count(), 1);
         assert!(!prod.contains(".find_one("), "no read before the delete");
