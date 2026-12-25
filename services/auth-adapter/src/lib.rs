@@ -42,6 +42,13 @@ pub mod slots_open;
 pub mod slots_plan;
 mod verification_mode;
 pub mod verified;
+/// The website protection (cookie, cross-site request refusal, security headers) of the auth library, for the web
+/// server. This crate stays the only one that depends on the library.
+pub mod web {
+    pub use hmmly_auth_axum::{
+        CspMode, CspViolation, SecurityHeaders, SessionCookie, csrf_ok, from_website, websocket_from_website,
+    };
+}
 pub mod ws_ticket;
 pub use verification_mode::VerificationMode;
 mod opaque;

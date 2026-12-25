@@ -38,16 +38,6 @@ impl AuthContext {
 
 // ── Cookie helpers ────────────────────────────────────────────
 
-/// Extract the value of a named cookie from the `Cookie` request header.
-pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    let raw = headers.get("cookie")?.to_str().ok()?;
-    raw.split(';').find_map(|part| {
-        let part = part.trim();
-        let (k, v) = part.split_once('=')?;
-        if k.trim() == name { Some(v.trim().to_owned()) } else { None }
-    })
-}
-
 /// What the website's cookie holds. The ONE place in this server that reads the cookie (a test pins it): a token of
 /// the `api` channel is never accepted from a cookie, whatever else it is.
 #[derive(Debug)]
@@ -65,7 +55,7 @@ pub enum CookieToken {
 /// Read the session cookie and decide what it is (verified with the one shared verifier from `bbn-auth`: no
 /// token-decoding code of its own lives here).
 pub fn cookie_token(headers: &HeaderMap, decoder: &TokenDecoder) -> CookieToken {
-    let Some(token) = extract_cookie(headers, crate::session::COOKIE_NAME) else { return CookieToken::Absent };
+    let Some(token) = crate::session::COOKIE.read(headers).map(str::to_owned) else { return CookieToken::Absent };
     match decoder.decode(&token) {
         Ok(c) if bbn_auth::roles::cookie_channel_ok(c.channel) => CookieToken::Web(token, c),
         Ok(_) => CookieToken::WrongChannel,

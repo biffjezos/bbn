@@ -139,7 +139,7 @@ pub async fn proxy_api(
             if status.is_success() && session::is_token_issuing_path(&path) {
                 match session::strip_token(&body, &state) {
                     Some(issued) => {
-                        set_cookie = issued.cookie.as_deref().map(session::set_cookie_value);
+                        set_cookie = issued.cookie.as_deref().map(|t| session::COOKIE.set(t));
                         body = issued.body.into();
                         body_rewritten = true;
                     }
