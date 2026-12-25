@@ -1,7 +1,4 @@
 # Checks on every pull request and every push to dev.
-# NOT ACTIVE YET: it must be copied to .github/workflows/checks.yml by someone who may add workflow files
-# (the assistant that wrote it may not push there). The action pin was copied from the hmmly-auth library's
-# own workflow (ci/workflows/ci.yml there); it was not verified independently by the author of this file.
 name: checks
 on:
   push:
@@ -20,10 +17,34 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: rustup component add rustfmt
+      - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
       - run: cargo build --workspace --locked
-      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo doc --workspace --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+  msrv:
+    # The oldest compiler the services must still build with.
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: services } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install 1.91.0 --profile minimal
+      - run: cargo +1.91.0 check --workspace --all-targets --all-features --locked
+
+  deny:
+    # Advisories, licenses, bans and sources (services/deny.toml).
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: services } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo install cargo-deny --locked --version 0.22.2
+      - run: cargo deny --locked --all-features check
 
   vendored-assets:
     # ui/vendor must be exactly the pinned npm packages (Bootstrap, Icons, Leaflet, fonts).
