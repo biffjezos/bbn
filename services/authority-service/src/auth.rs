@@ -12,10 +12,8 @@ use axum::{
     response::{IntoResponse, Json},
     routing::{get, post},
 };
-use base64::prelude::*;
 use bbn_auth::{ApiRejection, AuthTokenAllowLocked, RequireRegisteredAllowLocked, ServiceToken};
 use mongodb::bson::{Binary, DateTime, doc, spec::BinarySubtype};
-use rand::Rng;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -333,9 +331,6 @@ async fn auth_register_finish(
         _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Age must be 18–120." }))).into_response(),
     };
 
-    let email_salt_bytes: [u8; 16] = rand::thread_rng().r#gen();
-    let email_salt_b64 = BASE64_STANDARD.encode(email_salt_bytes);
-
     let new_id = mongodb::bson::oid::ObjectId::new();
     let claimed = if admin_registration {
         match claim_first_admin_slot(&state.db, new_id).await {
@@ -354,7 +349,7 @@ async fn auth_register_finish(
 
     let mut new_user = doc! {
         "_id": new_id,
-        "emailHash": &db_email_hash, "emailSalt": &email_salt_b64,
+        "emailHash": &db_email_hash,
         "nickname": &nickname, "opaqueRecord": opaque_binary,
         "age": age as i32, "sex": &sex,
         "tier": "regular", "role": new_role, "accountType": "user",
