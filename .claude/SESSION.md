@@ -10,7 +10,7 @@
 1. CI standard (rg RULES.md + hmmly-ml ci.yml): step 1 merged; step 2 `unsafe_code = "forbid"`; step 3 pedantic + missing_docs crate by crate (auth-adapter last). No cargo audit job (gate).
 2. CodeQL alerts: WAITS for the owner's go. The fetch workflow and alerts file are removed (public repo must not publish open alerts); get the alerts from the owner. #80-#89 are test placeholders (gate: dismiss as "used in tests"); the rest one request with fix or argument per alert; say whether `tests_opaque.rs` tests old-suite compatibility.
 3. Venue managers show and behave like any user; only tiers decide (location-service uses `is_individual` for `is_registered`: fix).
-4. Security code move: bbn (server AND browser clients) takes every hmmly crate from `hmmly-security` rev 3b7e83d (review requested; bump Cargo `rev`s and `HMMLY_SECURITY_REF` in scripts/build-*-wasm.sh together). Still in bbn: handlers, DB stores, UI JS, roles/policy. `verify_flow_test.js` fails its profile-page step on dev too (#editNickname not visible).
+4. Security code move: bbn (server AND browser clients) takes every hmmly crate from `hmmly-security` rev 3b7e83d (review requested; bump Cargo `rev`s and `HMMLY_SECURITY_REF` in scripts/build-*-wasm.sh together). Still in bbn: handlers, DB stores, UI JS, roles/policy. `verify_flow_test.js` fails its profile-page step on dev too (#editNickname not visible), and `keys030_test.js` fails on dev too (DECRYPT_FAILED on W1).
 5. Live checks after deploy need a new test password from the owner (never print it).
 
 ## Owner decisions (their words)
