@@ -8,10 +8,10 @@ yanked = "deny"
 # Known vulnerabilities and unmaintained crates fail the check. An advisory may be ignored only with a written reason
 # AND a removal condition; none is ignored silently. This list may only shrink: never add an ignore to make the check pass.
 ignore = [
-    # removal: when hmmly-auth ships a release on opaque-ke with crypto-bigint >= 0.7.11 (request sent to its agent)
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via opaque-ke -> hmmly-auth-opaque v0.5.0 (library-owned); arrives via elliptic-curve, only hash-based message expansion is touched; judged from reading the code, not proven (reason text as in hmmly-auth deny.toml)" },
+    # removal: when hmmly-security ships a revision on opaque-ke with crypto-bigint >= 0.7.11 (request sent to its agent)
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via opaque-ke -> hmmly-auth-opaque (hmmly-security, library-owned); arrives via elliptic-curve, only hash-based message expansion is touched; judged from reading the code, not proven (reason text as in hmmly-security deny.toml)" },
     # removal: same release (opaque-ke with curve25519-dalek >= the fixed version)
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via opaque-ke -> hmmly-auth-opaque v0.5.0 (library-owned); only the AVX-512 backend is affected and for 4.x that needs a nightly compiler (reason text as in hmmly-auth deny.toml)" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via opaque-ke -> hmmly-auth-opaque (hmmly-security, library-owned); only the AVX-512 backend is affected and for 4.x that needs a nightly compiler (reason text as in hmmly-security deny.toml)" },
     # removal: update the mongodb driver (3.5.1 -> >= 3.6 pulls hickory 0.26 and url >= 2.5.9) together with a run
     # against a real MongoDB in staging; all lines below go then.
     { id = "RUSTSEC-2026-0118", reason = "hickory-proto/hickory-resolver 0.25.2 or url 2.5.8, only via mongodb 3.5.1 (DNS for mongodb+srv URIs); whether the Railway MONGO_URL uses mongodb+srv is NOT verified; removal: the mongodb 3.10.x update together with the staging Mongo run" },
@@ -54,9 +54,7 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Exact git sources, pinned by tag in Cargo.toml and by commit in Cargo.lock.
+# Exact git sources, pinned by commit in Cargo.toml and Cargo.lock.
 allow-git = [
-    "https://github.com/biffjezos/hmmly-keys",
-    "https://github.com/biffjezos/hmmly-auth",
-    "https://github.com/biffjezos/hmmly-verification",
+    "https://github.com/biffjezos/hmmly-security",
 ]

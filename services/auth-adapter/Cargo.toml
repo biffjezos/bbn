@@ -6,10 +6,10 @@ publish = false
 description = "bbn's adapter around hmmly-auth: the ONLY crate that depends on the auth library."
 
 [dependencies]
-# Pinned to the release tag (v0.3.3 = commit 71425bf).
-hmmly-auth-core = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.6.0" }
-hmmly-auth-axum = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.6.0" }
-hmmly-auth-opaque = { git = "https://github.com/biffjezos/hmmly-auth", tag = "v0.6.0" }
+# hmmly-security, one revision for every crate.
+hmmly-auth-core = { git = "https://github.com/biffjezos/hmmly-security", rev = "3b7e83ddcbbfb447ae60a39ebf28338ff264ddca" }
+hmmly-auth-axum = { git = "https://github.com/biffjezos/hmmly-security", rev = "3b7e83ddcbbfb447ae60a39ebf28338ff264ddca" }
+hmmly-auth-opaque = { git = "https://github.com/biffjezos/hmmly-security", rev = "3b7e83ddcbbfb447ae60a39ebf28338ff264ddca" }
 axum       = { workspace = true }
 mongodb    = { workspace = true }
 futures-util = { workspace = true }
@@ -22,7 +22,7 @@ rand       = { workspace = true }
 
 [dev-dependencies]
 # The library signs the statements this crate's tests (and the browser fixture) consume: the real producer, not a copy.
-hmmly-verification-core = { git = "https://github.com/biffjezos/hmmly-verification", tag = "v0.1.2" }
+hmmly-verification-core = { git = "https://github.com/biffjezos/hmmly-security", rev = "3b7e83ddcbbfb447ae60a39ebf28338ff264ddca" }
 tower        = { version = "0.5", features = ["util"] }
 jsonwebtoken = { workspace = true }
 opaque-ke    = { workspace = true }
