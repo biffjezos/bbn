@@ -3,14 +3,14 @@
 **Updated:** 2026-12-25 · branch `claude/amazing-rubin-gt41gd` · https://boom.up.railway.app (Railway TEST env: DB wipeable, test accounts ok; deploys from `dev`) · my session `session_012jdduFVvSe3vK2UVgmAHN1`.
 
 ## State
-- `dev` = 851477d (merged: PR 153 to 156; 155 lint fixes + CI jobs clippy/rustdoc/msrv/deny, 156 `approved` check `gate.yml`). PR 157 recorded the standing permission; `dev` is protected, auto-merge on.
+- `dev` = 5e42ca6 (merged: PR 153 to 156; 155 lint fixes + CI jobs clippy/rustdoc/msrv/deny, 156 `approved` check `gate.yml`). PR 157 permission, 158 CodeQL fetch removed; `dev` is protected, auto-merge on.
 - Model: api access grant `users.apiAccess`; tokens `ch` web|api; web cookie-only, api bearer-only; ONE session per account. Online = active within 5 min; the map needs online AND a recent location; venues always online.
 
 ## Next (owner's order: CodeQL first, only after their go; then venue managers)
 1. CI standard (rg RULES.md + hmmly-ml ci.yml): step 1 merged; step 2 `unsafe_code = "forbid"`; step 3 pedantic + missing_docs crate by crate (auth-adapter last). No cargo audit job (gate).
 2. CodeQL alerts: WAITS for the owner's go. The fetch workflow and alerts file are removed (public repo must not publish open alerts); get the alerts from the owner. #80-#89 are test placeholders (gate: dismiss as "used in tests"); the rest one request with fix or argument per alert; say whether `tests_opaque.rs` tests old-suite compatibility.
 3. Venue managers show and behave like any user; only tiers decide (location-service uses `is_individual` for `is_registered`: fix).
-4. Security code moves to `hmmly-security` (owner + gate 2026-12-25): generic code and mechanisms move, bbn passes policy in, handlers/DB/UI JS stay. WAIT for the library agent's merged revision, then only imports and deletions. Behaviour identical. No v0.7.0 tag yet. Browser OPAQUE client is built from hmmly-auth v0.3.3, server pins v0.6.0 (told the gate).
+4. Security code move: bbn takes every hmmly crate from `hmmly-security` rev 3b7e83d (PR in review). Browser OPAQUE/keys clients unchanged (still hmmly-auth v0.3.3, keys v0.5.1); moving them needs the gate. Still in bbn: handlers, DB stores, UI JS, roles/policy.
 5. Live checks after deploy need a new test password from the owner (never print it).
 
 ## Owner decisions (their words)
