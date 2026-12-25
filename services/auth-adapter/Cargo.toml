@@ -3,7 +3,7 @@ name    = "bbn-auth"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "bbn's adapter around hmmly-auth: the ONLY crate that depends on the auth library."
+description = "bbn's adapter around hmmly-security: the ONLY crate that depends on its auth crates."
 
 [dependencies]
 # hmmly-security, one revision for every crate.
@@ -17,7 +17,6 @@ serde      = { workspace = true }
 serde_json = { workspace = true }
 tokio      = { workspace = true }
 sha2       = { workspace = true }
-hex        = { workspace = true }
 rand       = { workspace = true }
 
 [dev-dependencies]

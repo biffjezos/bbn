@@ -39,7 +39,6 @@ mod limiter;
 pub mod roles;
 pub mod session_slots;
 pub mod slots_open;
-pub mod slots_plan;
 mod verification_mode;
 pub mod verified;
 /// The website protection (cookie, cross-site request refusal, security headers) of the auth library, for the web
@@ -53,7 +52,7 @@ pub mod ws_ticket;
 pub use verification_mode::VerificationMode;
 mod opaque;
 pub use config::{AuthConfig, KeyVars, Role, TokenDecoder};
-pub use limiter::{IpLimiter, STORE_FAILURE_WAIT_SECS};
+pub use limiter::{IpLimiter, STORE_FAILURE_WAIT_SECS, SendLimiter};
 pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_b64};
 
 // ── Claims ────────────────────────────────────────────────────────────────────

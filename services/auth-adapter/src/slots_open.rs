@@ -9,35 +9,17 @@
 //!   claimed. Only if a parallel login takes the freed place first is the answer `Refused::Limit`;
 //! - a lost race plans again, a few times, then refuses as `Busy`.
 
-use std::{collections::HashSet, future::Future};
+use std::{collections::HashSet, time::Duration};
+
+use hmmly_auth_core::{Slot, SlotRefused, SlotRequest, open_slot};
+
+pub use hmmly_auth_core::SlotStore;
 
 use crate::{
     AuthError, SessionStates,
     roles::{self, Channel},
-    session_slots::{Claim, SessionSlots},
-    slots_plan::{Facts, Plan, Slot, plan},
+    session_slots::{PENDING_SECS, SessionSlots},
 };
-
-/// How many times a lost race is replanned before the login is refused as busy.
-pub const MAX_ATTEMPTS: usize = 4;
-
-pub trait SlotStore {
-    fn load(&self, account: &str) -> impl Future<Output = Result<Vec<Slot>, AuthError>> + Send;
-    fn revoked_among(&self, jtis: &[String]) -> impl Future<Output = Result<HashSet<String>, AuthError>> + Send;
-    #[allow(clippy::too_many_arguments)]
-    fn claim_pending(
-        &self,
-        account: &str,
-        ch: Channel,
-        take: &Plan,
-        jti: &str,
-        tv: u32,
-        iat: u64,
-        now: u64,
-    ) -> impl Future<Output = Result<Claim, AuthError>> + Send;
-    /// Mark every one of these token ids revoked (all or an error).
-    fn revoke_all(&self, jtis: &[String]) -> impl Future<Output = Result<(), AuthError>> + Send;
-}
 
 /// Why no session was opened.
 #[derive(Debug, PartialEq, Eq)]
@@ -62,34 +44,34 @@ pub struct Request<'a> {
     pub grant: Option<u64>,
 }
 
+/// This application's extra reason for a slot to be dead: a script session without a grant now, or issued before
+/// the current grant. A website slot never looks at the grant.
+fn grant_dead(slot: &Slot<Channel>, grant: Option<u64>) -> bool {
+    match (slot.tag, grant) {
+        (Channel::Web, _) => false,
+        (Channel::Api, None) => true,
+        (Channel::Api, Some(at)) => slot.iat < at,
+    }
+}
+
 /// Take a slot for the new session (pending). On `Ok` the caller signs the token with `req.jti`, then extends the
 /// slot to the token's expiry; if signing fails it releases the slot.
-pub async fn acquire<S: SlotStore>(store: &S, req: &Request<'_>) -> Result<(), Refused> {
-    let max = roles::max_sessions(req.role);
-    let mut ended = false;
-    for _ in 0..MAX_ATTEMPTS {
-        let slots = store.load(req.account).await.map_err(|_| Refused::Store)?;
-        let jtis: Vec<String> = slots.iter().map(|s| s.jti.clone()).collect();
-        let revoked = store.revoked_among(&jtis).await.map_err(|_| Refused::Store)?;
-        let facts = Facts { now: req.now, current_tv: req.tv, revoked: &revoked, api_grant_at: req.grant };
-        match plan(max, &slots, &facts) {
-            Plan::AtLimit { .. } if !ended => {
-                // Every session of the account goes, then the plan is made again (all of them are dead now).
-                store.revoke_all(&jtis).await.map_err(|_| Refused::Store)?;
-                ended = true;
-            }
-            Plan::AtLimit { .. } => return Err(Refused::Limit),
-            take => match store
-                .claim_pending(req.account, req.ch, &take, req.jti, req.tv, req.iat, req.now)
-                .await
-                .map_err(|_| Refused::Store)?
-            {
-                Claim::Won => return Ok(()),
-                Claim::Lost => {}
-            },
-        }
-    }
-    Err(Refused::Busy)
+pub async fn acquire<S: SlotStore<Tag = Channel>>(store: &S, req: &Request<'_>) -> Result<(), Refused> {
+    let request = SlotRequest {
+        account: req.account,
+        max: roles::max_sessions(req.role),
+        tag: req.ch,
+        jti: req.jti,
+        tv: req.tv,
+        iat: req.iat,
+        now: req.now,
+        pending: Duration::from_secs(PENDING_SECS),
+    };
+    open_slot(store, &request, |slot| grant_dead(slot, req.grant)).await.map_err(|why| match why {
+        SlotRefused::Limit => Refused::Limit,
+        SlotRefused::Store(_) => Refused::Store,
+        SlotRefused::Busy => Refused::Busy,
+    })
 }
 
 /// The real store: the slots collection plus the revocation states.
@@ -99,23 +81,16 @@ pub struct MongoStore<'a> {
 }
 
 impl SlotStore for MongoStore<'_> {
-    async fn load(&self, account: &str) -> Result<Vec<Slot>, AuthError> {
+    type Tag = Channel;
+
+    async fn load(&self, account: &str) -> Result<Vec<Slot<Channel>>, AuthError> {
         self.slots.load(account).await
     }
     async fn revoked_among(&self, jtis: &[String]) -> Result<HashSet<String>, AuthError> {
         self.slots.revoked_among(jtis).await
     }
-    async fn claim_pending(
-        &self,
-        account: &str,
-        ch: Channel,
-        take: &Plan,
-        jti: &str,
-        tv: u32,
-        iat: u64,
-        now: u64,
-    ) -> Result<Claim, AuthError> {
-        self.slots.claim_pending(account, ch, take, jti, tv, iat, now).await
+    async fn claim(&self, account: &str, slot: &Slot<Channel>, replaces: Option<&str>) -> Result<bool, AuthError> {
+        self.slots.claim(account, slot, replaces).await
     }
     async fn revoke_all(&self, jtis: &[String]) -> Result<(), AuthError> {
         for j in jtis {
@@ -135,7 +110,7 @@ mod tests {
     /// An in-memory store with failure and race injection.
     #[derive(Default)]
     struct Fake {
-        slots: Mutex<Vec<(String, Slot)>>, // account, slot
+        slots: Mutex<Vec<(String, Slot<Channel>)>>, // account, slot
         revoked: Mutex<HashSet<String>>,
         fail_load: bool,
         fail_claim: bool,
@@ -153,7 +128,7 @@ mod tests {
             self.slots
                 .lock()
                 .unwrap()
-                .push((acct.into(), Slot { k, ch, jti: jti.into(), tv: 1, iat: 100, expires_at: 10_000 }));
+                .push((acct.into(), Slot { k, tag: ch, jti: jti.into(), tv: 1, iat: 100, expires_at: 10_000 }));
         }
         fn held(&self, acct: &str) -> Vec<String> {
             let mut v: Vec<String> =
@@ -164,7 +139,9 @@ mod tests {
     }
 
     impl SlotStore for Fake {
-        async fn load(&self, account: &str) -> Result<Vec<Slot>, AuthError> {
+        type Tag = Channel;
+
+        async fn load(&self, account: &str) -> Result<Vec<Slot<Channel>>, AuthError> {
             if self.fail_load {
                 return Err(AuthError::internal("load"));
             }
@@ -181,48 +158,35 @@ mod tests {
             let r = self.revoked.lock().unwrap();
             Ok(jtis.iter().filter(|j| r.contains(*j)).cloned().collect())
         }
-        async fn claim_pending(
-            &self,
-            account: &str,
-            ch: Channel,
-            take: &Plan,
-            jti: &str,
-            tv: u32,
-            iat: u64,
-            now: u64,
-        ) -> Result<Claim, AuthError> {
+        async fn claim(&self, account: &str, new: &Slot<Channel>, replaces: Option<&str>) -> Result<bool, AuthError> {
             if self.fail_claim {
                 return Err(AuthError::internal("claim"));
             }
-            let Plan::Take { k, occupant } = take else { panic!("claim without a free slot") };
             let mut slots = self.slots.lock().unwrap();
             if self.always_lose {
-                return Ok(Claim::Lost);
+                return Ok(false);
             }
             {
                 let mut races = self.races.lock().unwrap();
                 if *races > 0 {
                     *races -= 1;
                     // a parallel login wins this very slot
-                    slots.retain(|(a, s)| !(a == account && s.k == *k));
-                    slots.push((
-                        account.into(),
-                        Slot { k: *k, ch, jti: format!("racer{k}"), tv, iat, expires_at: now + 10_000 },
-                    ));
+                    slots.retain(|(a, s)| !(a == account && s.k == new.k));
+                    let racer = Slot { jti: format!("racer{}", new.k), expires_at: 10_000, ..new.clone() };
+                    slots.push((account.into(), racer));
                 }
             }
-            let at = slots.iter().position(|(a, s)| a == account && s.k == *k);
-            let new = Slot { k: *k, ch, jti: jti.into(), tv, iat, expires_at: now + 60 };
-            match (occupant, at) {
+            let at = slots.iter().position(|(a, s)| a == account && s.k == new.k);
+            match (replaces, at) {
                 (None, None) => {
-                    slots.push((account.into(), new));
-                    Ok(Claim::Won)
+                    slots.push((account.into(), new.clone()));
+                    Ok(true)
                 }
-                (Some(old), Some(i)) if slots[i].1.jti == *old => {
-                    slots[i].1 = new;
-                    Ok(Claim::Won)
+                (Some(old), Some(i)) if slots[i].1.jti == old => {
+                    slots[i].1 = new.clone();
+                    Ok(true)
                 }
-                _ => Ok(Claim::Lost),
+                _ => Ok(false),
             }
         }
         async fn revoke_all(&self, jtis: &[String]) -> Result<(), AuthError> {
@@ -368,5 +332,16 @@ mod tests {
     async fn parallel_logins_that_keep_winning_end_as_busy() {
         let f = Fake { always_lose: true, ..Fake::default() };
         assert_eq!(acquire(&f, &req(USER, Channel::Web, "n")).await, Err(Refused::Busy));
+    }
+
+    #[test]
+    fn only_a_script_slot_looks_at_the_grant() {
+        let slot = |tag| Slot { k: 0, tag, jti: "j".into(), tv: 1, iat: 100, expires_at: 1000 };
+        for grant in [None, Some(1), Some(10_000)] {
+            assert!(!grant_dead(&slot(Channel::Web), grant), "{grant:?}");
+        }
+        assert!(grant_dead(&slot(Channel::Api), None), "never given or taken away");
+        assert!(grant_dead(&slot(Channel::Api), Some(101)), "issued before the current grant");
+        assert!(!grant_dead(&slot(Channel::Api), Some(100)), "issued at the grant is live");
     }
 }

@@ -2,7 +2,7 @@
 
 Privacy-by-design location-based instant messaging.
 
-> **Review status of the security code.** The authentication library [`hmmly-auth`](https://github.com/biffjezos/hmmly-auth), the key library [`hmmly-keys`](https://github.com/biffjezos/hmmly-keys) and their use in this repository were designed, written and reviewed by AI agents only, with independent re-implementations of the test vectors. There has been **no independent human cryptographic review.** Do not rely on this app for anything where that matters.
+> **Review status of the security code.** The security library [`hmmly-security`](https://github.com/biffjezos/hmmly-security) (authentication and keys) and its use in this repository were designed, written and reviewed by AI agents only, with independent re-implementations of the test vectors. There has been **no independent human cryptographic review.** Do not rely on this app for anything where that matters.
 
 ---
 
@@ -74,7 +74,7 @@ Rust (Axum 0.8, Tokio, MongoDB driver 3), a Cargo workspace in `services/`. Each
 | `favourites-service` | Favourite links, the `withinRange` flag, notifications. |
 | `blocks-service` | Block and unblock with a reason; the block list is read by the other services. |
 
-Shared code: `services/common` and `services/auth-adapter` (`bbn-auth`, the only crate that depends on `hmmly-auth`; it keeps the extractors and error bodies the services use).
+Shared code: `services/common` and `services/auth-adapter` (`bbn-auth`, the only crate that depends on the auth crates of `hmmly-security`; it keeps the extractors and error bodies the services use).
 
 ### Persistence
 

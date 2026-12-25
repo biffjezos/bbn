@@ -85,3 +85,14 @@ async fn a_full_store_refuses_with_the_fixed_wait() {
     assert!(l.admit(ip("203.0.113.1")).await.is_ok());
     assert_eq!(l.admit(ip("203.0.113.2")).await, Err(super::STORE_FAILURE_WAIT_SECS));
 }
+
+#[tokio::test]
+async fn a_sender_gets_the_limit_per_window_and_a_refused_send_is_not_counted() {
+    let l = crate::SendLimiter::default();
+    let w = std::time::Duration::from_secs(60);
+    assert!(l.admit("a", 2, w).await && l.admit("a", 2, w).await);
+    assert!(!l.admit("a", 2, w).await, "the third is refused");
+    assert!(l.admit("b", 2, w).await, "another account has its own count");
+    assert!(l.admit("a", 3, w).await, "a raised limit counts at once, and the refused send was not counted");
+    assert!(!l.admit("c", 0, w).await, "a limit of 0 sends nothing");
+}

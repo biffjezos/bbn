@@ -17,7 +17,7 @@ use axum::{
     routing::post,
 };
 use bbn_auth::{
-    SecretToken, ServiceToken,
+    AuthError, SecretToken, ServiceToken,
     session_slots::SessionSlots,
     ws_ticket::{self, WsTickets},
 };
@@ -79,28 +79,18 @@ pub async fn ws_ticket_create(
         )
             .into_response();
     }
-    let tickets = WsTickets::new(state.db.clone());
-    let now = now_secs();
-    match tickets.live_count(&claims.sub, now).await {
-        Ok(n) if n >= ws_ticket::MAX_LIVE_PER_ACCOUNT => {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({ "error": "Too many open tickets. Use one or wait.", "code": "TICKET_LIMIT" })),
-            )
-                .into_response();
-        }
-        Ok(_) => {}
+    match WsTickets::new(state.db.clone()).issue(&claims).await {
+        Ok(ticket) => Json(json!({ "ticket": ticket, "expiresIn": ws_ticket::TICKET_TTL_SECS })).into_response(),
+        Err(AuthError::RateLimited { .. }) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "Too many open tickets. Use one or wait.", "code": "TICKET_LIMIT" })),
+        )
+            .into_response(),
         Err(e) => {
-            eprintln!("[authority/ws-ticket] count: {e}");
-            return internal();
+            eprintln!("[authority/ws-ticket] issue: {e}");
+            internal()
         }
     }
-    let ticket = ws_ticket::new_ticket();
-    if let Err(e) = tickets.insert(&ticket, &claims, now).await {
-        eprintln!("[authority/ws-ticket] insert: {e}");
-        return internal();
-    }
-    Json(json!({ "ticket": ticket, "expiresIn": ws_ticket::TICKET_TTL_SECS })).into_response()
 }
 
 pub async fn ws_ticket_redeem(
@@ -112,7 +102,7 @@ pub async fn ws_ticket_redeem(
         return r.into_response();
     }
     let now = now_secs();
-    let claims = match WsTickets::new(state.db.clone()).redeem(&body.ticket, now).await {
+    let claims = match WsTickets::new(state.db.clone()).redeem(&body.ticket).await {
         Ok(Some(c)) => c,
         Ok(None) => return invalid(),
         Err(e) => {
@@ -177,9 +167,8 @@ mod tests {
         let decode = h.find(&piece("decode_user_", "token(")).expect("decode");
         let check = h.find(&piece("check_", "session(&state,&claims)")).expect("shared verification");
         let channel = h.find(&piece("may_have_", "ticket(claims.channel)")).expect("channel rule");
-        let cap = h.find(&piece("MAX_LIVE_PER_", "ACCOUNT")).expect("cap");
-        let insert = h.find(&piece("tickets.", "insert(")).expect("insert");
-        assert!(decode < check && check < channel && channel < cap && cap < insert, "verify, channel, cap, then store");
+        let issue = h.find(&piece(".", "issue(&claims)")).expect("cap and store, in the library");
+        assert!(decode < check && check < channel && channel < issue, "verify, channel, then cap and store");
         assert!(h.contains(&piece("API_CHANNEL_", "REQUIRED")));
     }
 
@@ -191,7 +180,7 @@ mod tests {
         let piece = |a: &str, c: &str| squash(&[a, c].concat());
         let start = b.find("pubasyncfnws_ticket_redeem(").expect("redeem");
         let h = &b[start..];
-        let redeem = h.find(&piece(".", "redeem(&body.ticket,now)")).expect("redeem call");
+        let redeem = h.find(&piece(".", "redeem(&body.ticket)")).expect("redeem call");
         let check = h.find(&piece("check_", "session(&state,&claims)")).expect("shared verification");
         let slot = h.find(&piece("expiry_", "of(jti,now)")).expect("the slot is read");
         let exp = h.find(&piece("ws_ticket::token_", "exp(claims.exp,live_exp)")).expect("expiry rule");

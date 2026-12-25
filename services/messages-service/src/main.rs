@@ -6,10 +6,9 @@
 // ============================================================
 
 use std::{
-    collections::HashMap,
     env,
-    sync::{Arc, Mutex, RwLock},
-    time::{Duration, Instant},
+    sync::{Arc, RwLock},
+    time::Duration,
 };
 
 use axum::{
@@ -119,7 +118,7 @@ struct AppState {
     /// Cached runtime settings (refreshed every 60 s).
     settings: Arc<RwLock<MsgSettings>>,
     /// Per-user send rate buckets (SEC-1.2).
-    user_buckets: UserBuckets,
+    send_limiter: Arc<bbn_auth::SendLimiter>,
 }
 
 impl FromRef<AppState> for AuthContext {
@@ -212,23 +211,6 @@ async fn load_msg_settings(db: &Database) -> MsgSettings {
         message_ttl_ms: ttl_ms,
         message_max_chars: max_chars,
     }
-}
-
-/// Per-user send rate buckets: userId → (count, window_start).
-type UserBuckets = Arc<Mutex<HashMap<String, (u32, Instant)>>>;
-
-fn check_user_rate(buckets: &UserBuckets, user_id: &str, max: u32, window: Duration) -> bool {
-    let mut b = buckets.lock().unwrap();
-    let now = Instant::now();
-    let entry = b.entry(user_id.to_string()).or_insert((0, now));
-    if now.duration_since(entry.1) >= window {
-        *entry = (0, now);
-    }
-    if entry.0 >= max {
-        return false;
-    }
-    entry.0 += 1;
-    true
 }
 
 // Default values are now in MsgSettings::default() — no separate constants needed.
@@ -383,7 +365,7 @@ async fn send_message(
         let s = state.settings.read().unwrap();
         (s.user_rate_max, s.user_rate_window)
     };
-    if !check_user_rate(&state.user_buckets, &identity.sub, rate_max, rate_window) {
+    if !state.send_limiter.admit(&identity.sub, rate_max, rate_window).await {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Message rate limit exceeded." })))
             .into_response();
     }
@@ -784,7 +766,7 @@ async fn main() {
 
     let initial_settings = load_msg_settings(&db).await;
     let settings = Arc::new(RwLock::new(initial_settings));
-    let user_buckets = Arc::new(Mutex::new(HashMap::new()));
+    let send_limiter = Arc::new(bbn_auth::SendLimiter::default());
 
     let state = AppState {
         auth: AuthContext::configure(bbn_auth::Role::MESSAGES, db.clone()).unwrap_or_else(|e| {
@@ -801,7 +783,7 @@ async fn main() {
             std::process::exit(1);
         })),
         settings,
-        user_buckets,
+        send_limiter,
     };
 
     // Background task: refresh message settings from admin_settings every 60 s.
