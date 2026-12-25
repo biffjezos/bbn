@@ -920,10 +920,10 @@ impl ServiceTokenCache {
     pub async fn get(&self, service_name: &str) -> Result<String, AuthError> {
         let mut guard = self.inner.lock().await;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        if let Some((token, expiry)) = guard.get(service_name) {
-            if *expiry > now + 5 {
-                return Ok(token.clone());
-            }
+        if let Some((token, expiry)) = guard.get(service_name)
+            && *expiry > now + 5
+        {
+            return Ok(token.clone());
         }
         let claims = ServiceClaims::new(service_name, Duration::from_secs(60));
         let token = Signer::<Service>::ed25519(&self.signing_key, service_name)?.issue(&claims)?;

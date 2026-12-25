@@ -208,10 +208,10 @@ async fn get_blocked_ids(
 ) -> HashSet<String> {
     {
         let cache = block_cache.read().await;
-        if let Some(entry) = cache.get(caller_id) {
-            if entry.expires_at > std::time::Instant::now() {
-                return entry.ids.clone();
-            }
+        if let Some(entry) = cache.get(caller_id)
+            && entry.expires_at > std::time::Instant::now()
+        {
+            return entry.ids.clone();
         }
     }
 
@@ -245,10 +245,10 @@ async fn get_blocked_ids(
 async fn get_nearby_radius_m(state: &AppState, tier: &str) -> f64 {
     {
         let cache = state.tier_radius_cache.read().await;
-        if let Some(entry) = cache.get(tier) {
-            if entry.expires_at > std::time::Instant::now() {
-                return entry.radius_m;
-            }
+        if let Some(entry) = cache.get(tier)
+            && entry.expires_at > std::time::Instant::now()
+        {
+            return entry.radius_m;
         }
     }
 

@@ -53,10 +53,10 @@ pub fn csrf_ok(method: &Method, headers: &HeaderMap) -> bool {
     if header_str(headers, "x-requested-with") != Some(CSRF_HEADER_VALUE) {
         return false;
     }
-    if let Some(site) = header_str(headers, "sec-fetch-site") {
-        if !matches!(site, "same-origin" | "none") {
-            return false;
-        }
+    if let Some(site) = header_str(headers, "sec-fetch-site")
+        && !matches!(site, "same-origin" | "none")
+    {
+        return false;
     }
     origin_matches_host(headers)
 }

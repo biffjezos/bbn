@@ -382,15 +382,18 @@ async fn auth_register_finish(
         }
     };
 
-    if let Some(ref guest_id) = body.guest_id {
-        if !guest_id.is_empty() {
-            let c_locs = state.db.collection::<mongodb::bson::Document>("locations");
-            let c_sess = state.db.collection::<mongodb::bson::Document>("sessions");
-            let _ = tokio::join!(
-                c_locs.update_one(doc! { "userId": guest_id }, doc! { "$set": { "userId": &inserted_id, "isRegistered": true, "nickname": &nickname, "sex": &sex } }),
-                c_sess.delete_one(doc! { "guestId": guest_id }),
-            );
-        }
+    if let Some(ref guest_id) = body.guest_id
+        && !guest_id.is_empty()
+    {
+        let c_locs = state.db.collection::<mongodb::bson::Document>("locations");
+        let c_sess = state.db.collection::<mongodb::bson::Document>("sessions");
+        let _ = tokio::join!(
+            c_locs.update_one(
+                doc! { "userId": guest_id },
+                doc! { "$set": { "userId": &inserted_id, "isRegistered": true, "nickname": &nickname, "sex": &sex } }
+            ),
+            c_sess.delete_one(doc! { "guestId": guest_id }),
+        );
     }
 
     let token = match crate::session_open::open(
@@ -549,15 +552,15 @@ async fn auth_login_finish(
     };
 
     // The guest's leftovers go only once the login has really succeeded.
-    if let Some(ref guest_id) = body.guest_id {
-        if !guest_id.is_empty() {
-            let c_locs = state.db.collection::<mongodb::bson::Document>("locations");
-            let c_sess = state.db.collection::<mongodb::bson::Document>("sessions");
-            let _ = tokio::join!(
-                c_locs.delete_one(doc! { "userId": guest_id }),
-                c_sess.delete_one(doc! { "guestId": guest_id }),
-            );
-        }
+    if let Some(ref guest_id) = body.guest_id
+        && !guest_id.is_empty()
+    {
+        let c_locs = state.db.collection::<mongodb::bson::Document>("locations");
+        let c_sess = state.db.collection::<mongodb::bson::Document>("sessions");
+        let _ = tokio::join!(
+            c_locs.delete_one(doc! { "userId": guest_id }),
+            c_sess.delete_one(doc! { "guestId": guest_id }),
+        );
     }
     Json(json!({ "token": token, "nickname": user.nickname, "sex": user.sex.as_deref().unwrap_or(""), "tier": tier, "role": role, "accountType": user.account_type })).into_response()
 }
@@ -687,20 +690,17 @@ async fn auth_reauth_finish(
         }
     };
     // This write is the only unlock.
-    if locked {
-        if let Err(e) = state.auth.sessions().unlock(&jti).await {
-            eprintln!("[authority/reauth] unlock: {e}");
-            return internal_error();
-        }
+    if locked && let Err(e) = state.auth.sessions().unlock(&jti).await {
+        eprintln!("[authority/reauth] unlock: {e}");
+        return internal_error();
     }
     // The session lives on with the new expiry: its slot may only move forward. A failure here is not fatal (the old
     // expiry stays; the slot then ends at the old time, which only frees the place earlier).
-    if let Ok(fresh) = state.auth.decode_user_token(&token) {
-        if let Err(e) =
+    if let Ok(fresh) = state.auth.decode_user_token(&token)
+        && let Err(e) =
             bbn_auth::session_slots::SessionSlots::new(state.db.clone()).extend_forward(&jti, fresh.exp).await
-        {
-            eprintln!("[authority/reauth] slot extend: {e}");
-        }
+    {
+        eprintln!("[authority/reauth] slot extend: {e}");
     }
     Json(json!({ "token": token })).into_response()
 }

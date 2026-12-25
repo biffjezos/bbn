@@ -210,44 +210,38 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState, via: Via) {
             interval.tick().await;
             let pos = lp.lock().unwrap().clone();
             let Some((lat, lon, ref acc)) = pos else { continue };
-            let sent = ls.lock().unwrap().clone();
+            let sent = *ls.lock().unwrap();
             let needs_push =
                 sent.map(|(slat, slon)| haversine_distance(slat, slon, lat, lon) >= LOC_MIN_SEND_M).unwrap_or(true);
-            if needs_push {
-                if let Some(svc) = get_svc_token(&st).await {
-                    if let Ok(r) = st
-                        .http
-                        .put(format!("{}/location", st.loc_url))
-                        .header("X-Service-Token", &svc)
-                        .header("Authorization", format!("Bearer {tok}"))
-                        .json(&json!({ "lat": lat, "lon": lon, "accuracy": acc }))
-                        .send()
-                        .await
-                    {
-                        if r.status().is_success() {
-                            *ls.lock().unwrap() = Some((lat, lon));
-                        }
-                    }
-                }
+            if needs_push
+                && let Some(svc) = get_svc_token(&st).await
+                && let Ok(r) = st
+                    .http
+                    .put(format!("{}/location", st.loc_url))
+                    .header("X-Service-Token", &svc)
+                    .header("Authorization", format!("Bearer {tok}"))
+                    .json(&json!({ "lat": lat, "lon": lon, "accuracy": acc }))
+                    .send()
+                    .await
+                && r.status().is_success()
+            {
+                *ls.lock().unwrap() = Some((lat, lon));
             }
-            if let Some(svc) = get_svc_token(&st).await {
-                if let Ok(r) = st
+            if let Some(svc) = get_svc_token(&st).await
+                && let Ok(r) = st
                     .http
                     .get(format!("{}/location/nearby?lat={}&lon={}", st.loc_url, lat, lon))
                     .header("X-Service-Token", &svc)
                     .header("Authorization", format!("Bearer {tok}"))
                     .send()
                     .await
-                {
-                    if let Ok(data) = r.json::<Value>().await {
-                        if let Some(users) = data["users"].as_array() {
-                            let hash = serde_json::to_string(users).unwrap_or_default();
-                            if hash != last_nearby_hash {
-                                last_nearby_hash = hash;
-                                ttx.send(ws_text(json!({ "type": "nearby", "users": users }))).ok();
-                            }
-                        }
-                    }
+                && let Ok(data) = r.json::<Value>().await
+                && let Some(users) = data["users"].as_array()
+            {
+                let hash = serde_json::to_string(users).unwrap_or_default();
+                if hash != last_nearby_hash {
+                    last_nearby_hash = hash;
+                    ttx.send(ws_text(json!({ "type": "nearby", "users": users }))).ok();
                 }
             }
         }
@@ -267,35 +261,33 @@ async fn handle_loc_socket(socket: WebSocket, state: AppState, via: Via) {
             _ => continue,
         };
         let Ok(m) = serde_json::from_str::<Value>(&raw) else { continue };
-        if m["type"].as_str() == Some("position") {
-            if let (Some(lat), Some(lon)) = (m["lat"].as_f64(), m["lon"].as_f64()) {
-                let acc = m["accuracy"].as_str().unwrap_or("gps").to_string();
-                *last_pos.lock().unwrap() = Some((lat, lon, acc.clone()));
-                let sent = last_sent.lock().unwrap().clone();
-                let moved =
-                    sent.map(|(slat, slon)| haversine_distance(slat, slon, lat, lon) >= LOC_MIN_SEND_M).unwrap_or(true);
-                if moved {
-                    let st2 = state.clone();
-                    let tok2 = token.clone();
-                    let ls2 = last_sent.clone();
-                    tokio::spawn(async move {
-                        if let Some(svc) = get_svc_token(&st2).await {
-                            if let Ok(r) = st2
-                                .http
-                                .put(format!("{}/location", st2.loc_url))
-                                .header("X-Service-Token", &svc)
-                                .header("Authorization", format!("Bearer {tok2}"))
-                                .json(&json!({ "lat": lat, "lon": lon, "accuracy": acc }))
-                                .send()
-                                .await
-                            {
-                                if r.status().is_success() {
-                                    *ls2.lock().unwrap() = Some((lat, lon));
-                                }
-                            }
-                        }
-                    });
-                }
+        if m["type"].as_str() == Some("position")
+            && let (Some(lat), Some(lon)) = (m["lat"].as_f64(), m["lon"].as_f64())
+        {
+            let acc = m["accuracy"].as_str().unwrap_or("gps").to_string();
+            *last_pos.lock().unwrap() = Some((lat, lon, acc.clone()));
+            let sent = *last_sent.lock().unwrap();
+            let moved =
+                sent.map(|(slat, slon)| haversine_distance(slat, slon, lat, lon) >= LOC_MIN_SEND_M).unwrap_or(true);
+            if moved {
+                let st2 = state.clone();
+                let tok2 = token.clone();
+                let ls2 = last_sent.clone();
+                tokio::spawn(async move {
+                    if let Some(svc) = get_svc_token(&st2).await
+                        && let Ok(r) = st2
+                            .http
+                            .put(format!("{}/location", st2.loc_url))
+                            .header("X-Service-Token", &svc)
+                            .header("Authorization", format!("Bearer {tok2}"))
+                            .json(&json!({ "lat": lat, "lon": lon, "accuracy": acc }))
+                            .send()
+                            .await
+                        && r.status().is_success()
+                    {
+                        *ls2.lock().unwrap() = Some((lat, lon));
+                    }
+                });
             }
         }
     }

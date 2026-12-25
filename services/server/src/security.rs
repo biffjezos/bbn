@@ -142,10 +142,10 @@ pub async fn headers(State(cfg): State<SecurityConfig>, req: Request, next: Next
         CspMode::Report => Some("content-security-policy-report-only"),
         CspMode::Enforce => Some("content-security-policy"),
     };
-    if let Some(name) = csp_name {
-        if let Ok(v) = HeaderValue::from_str(&csp_policy(&cfg, &host)) {
-            h.insert(HeaderName::from_static(name), v);
-        }
+    if let Some(name) = csp_name
+        && let Ok(v) = HeaderValue::from_str(&csp_policy(&cfg, &host))
+    {
+        h.insert(HeaderName::from_static(name), v);
     }
     res
 }
@@ -215,10 +215,11 @@ pub async fn csp_report(
     {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE;
     }
-    if body.len() <= 8 * 1024 && allow_log() {
-        if let Some((directive, blocked)) = parse_report(&body) {
-            eprintln!("[csp] violated={directive} blocked={blocked}");
-        }
+    if body.len() <= 8 * 1024
+        && allow_log()
+        && let Some((directive, blocked)) = parse_report(&body)
+    {
+        eprintln!("[csp] violated={directive} blocked={blocked}");
     }
     StatusCode::NO_CONTENT
 }

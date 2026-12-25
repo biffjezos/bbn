@@ -189,20 +189,20 @@ pub async fn authority_verify(
     let features = load_features(&state.features_cache, &state.db).await;
 
     // ── 4. Feature check (optional) ───────────────────────────────────────────
-    if let Some(ref feature) = body.feature {
-        if !can(&tier, feature, &features) {
-            let min_tier = features.get(feature.as_str()).map_or("unknown".to_string(), |f| f.min_tier.clone());
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error":    format!("This feature requires the '{min_tier}' tier or above."),
-                    "yourTier": tier,
-                    "required": min_tier,
-                    "code":     "TIER_REQUIRED",
-                })),
-            )
-                .into_response();
-        }
+    if let Some(ref feature) = body.feature
+        && !can(&tier, feature, &features)
+    {
+        let min_tier = features.get(feature.as_str()).map_or("unknown".to_string(), |f| f.min_tier.clone());
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error":    format!("This feature requires the '{min_tier}' tier or above."),
+                "yourTier": tier,
+                "required": min_tier,
+                "code":     "TIER_REQUIRED",
+            })),
+        )
+            .into_response();
     }
 
     // ── 5. Resolve tier data ──────────────────────────────────────────────────

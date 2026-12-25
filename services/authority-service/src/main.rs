@@ -227,11 +227,11 @@ async fn main() {
             std::process::exit(1);
         })
         .map(Arc::new);
-    if let Some(a) = &attestations {
-        if let Err(e) = a.ensure_index().await {
-            eprintln!("FATAL: {e}");
-            std::process::exit(1);
-        }
+    if let Some(a) = &attestations
+        && let Err(e) = a.ensure_index().await
+    {
+        eprintln!("FATAL: {e}");
+        std::process::exit(1);
     }
 
     let state = AppState {

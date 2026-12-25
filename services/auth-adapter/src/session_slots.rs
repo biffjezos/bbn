@@ -139,12 +139,12 @@ fn ttl_after_read<E>(
     }
 }
 
-/// The script (api) token lifetime after one refresh (see [`ttl_after_read`]).
+/// The script (api) token lifetime after one refresh (see `ttl_after_read`).
 pub fn api_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
     ttl_after_read(previous, API_TTL_DEFAULT_SECS, api_ttl_secs, read)
 }
 
-/// The website token lifetime after one refresh (see [`ttl_after_read`]).
+/// The website token lifetime after one refresh (see `ttl_after_read`).
 pub fn user_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Document>, E>) -> u64 {
     ttl_after_read(previous, USER_TTL_DEFAULT_SECS, user_ttl_secs, read)
 }
@@ -236,6 +236,7 @@ impl SessionSlots {
     }
 
     /// Phase 1: take the slot the plan chose, pending. `Lost` = the database says someone else got there first.
+    #[expect(clippy::too_many_arguments, reason = "the fields of one slot document; this code moves to hmmly-security")]
     pub async fn claim_pending(
         &self,
         account: &str,
@@ -410,6 +411,6 @@ mod tests {
 
     #[test]
     fn the_pending_claim_is_short() {
-        assert!(PENDING_SECS <= 60);
+        const { assert!(PENDING_SECS <= 60) };
     }
 }
