@@ -320,11 +320,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_store_error_is_a_refusal_at_every_step() {
-        let mut f = Fake::default();
-        f.fail_load = true;
+        let f = Fake { fail_load: true, ..Fake::default() };
         assert_eq!(acquire(&f, &req(USER, Channel::Web, "n")).await, Err(Refused::Store));
-        let mut f = Fake::default();
-        f.fail_claim = true;
+        let f = Fake { fail_claim: true, ..Fake::default() };
         assert_eq!(acquire(&f, &req(USER, Channel::Web, "n")).await, Err(Refused::Store));
     }
 
@@ -368,8 +366,7 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_logins_that_keep_winning_end_as_busy() {
-        let mut f = Fake::default();
-        f.always_lose = true;
+        let f = Fake { always_lose: true, ..Fake::default() };
         assert_eq!(acquire(&f, &req(USER, Channel::Web, "n")).await, Err(Refused::Busy));
     }
 }

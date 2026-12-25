@@ -152,9 +152,9 @@ impl I18n {
             if let Some(c) = self.aliases.get(&tag) {
                 return Some(c.clone());
             }
-            match tag.rfind('-') {
-                Some(i) => tag.truncate(i),
-                None => return None,
+            {
+                let i = tag.rfind('-')?;
+                tag.truncate(i)
             }
         }
     }
@@ -179,10 +179,10 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     for h in headers.get_all(header::COOKIE) {
         let Ok(s) = h.to_str() else { continue };
         for part in s.split(';') {
-            if let Some((k, v)) = part.trim().split_once('=') {
-                if k == name {
-                    return Some(v.to_string());
-                }
+            if let Some((k, v)) = part.trim().split_once('=')
+                && k == name
+            {
+                return Some(v.to_string());
             }
         }
     }
@@ -514,10 +514,10 @@ mod coverage {
                         f.display()
                     ));
                 }
-                if let Some(k) = el.find("minlength=\"") {
-                    if el[k + 11..].starts_with(|c: char| c.is_ascii_digit()) {
-                        problems.push(format!("{}: hand-written minlength on a password input", f.display()));
-                    }
+                if let Some(k) = el.find("minlength=\"")
+                    && el[k + 11..].starts_with(|c: char| c.is_ascii_digit())
+                {
+                    problems.push(format!("{}: hand-written minlength on a password input", f.display()));
                 }
             }
         }
@@ -661,14 +661,14 @@ mod coverage {
                 let mut m = Messages::new();
                 flatten("", &v, &mut m);
                 for (k, text) in m {
-                    if let Some(base) = en.get(&k) {
-                        if tags(base) != tags(&text) {
-                            problems.push(format!(
-                                "{code}: {k} has other HTML tags than English: {:?} vs {:?}",
-                                tags(&text),
-                                tags(base)
-                            ));
-                        }
+                    if let Some(base) = en.get(&k)
+                        && tags(base) != tags(&text)
+                    {
+                        problems.push(format!(
+                            "{code}: {k} has other HTML tags than English: {:?} vs {:?}",
+                            tags(&text),
+                            tags(base)
+                        ));
                     }
                 }
             }

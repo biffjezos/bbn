@@ -310,7 +310,7 @@ async fn put_me(
             serde_json::Value::String(s) => s.parse().unwrap_or(0),
             _ => 0,
         };
-        if age < 18 || age > 120 {
+        if !(18..=120).contains(&age) {
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Age must be 18-120." }))).into_response();
         }
         update.insert("age", age);
@@ -347,13 +347,13 @@ async fn put_me(
 
     // Keep location doc in sync
     let mut loc_update = doc! {};
-    if let Some(sex) = update.get_str("sex").ok() {
+    if let Ok(sex) = update.get_str("sex") {
         loc_update.insert("sex", sex);
     }
-    if let Some(nick) = update.get_str("nickname").ok() {
+    if let Ok(nick) = update.get_str("nickname") {
         loc_update.insert("nickname", nick);
     }
-    if let Some(vname) = update.get_str("venueName").ok() {
+    if let Ok(vname) = update.get_str("venueName") {
         loc_update.insert("venueName", vname);
     }
     if !loc_update.is_empty() {
@@ -494,16 +494,16 @@ async fn search_users(
         filter.insert("nickname", doc! { "$regex": esc, "$options": "i" });
     }
 
-    if let Some(sex) = &q.sex {
-        if matches!(sex.as_str(), "m" | "f") {
-            filter.insert("sex", sex.as_str());
-        }
+    if let Some(sex) = &q.sex
+        && matches!(sex.as_str(), "m" | "f")
+    {
+        filter.insert("sex", sex.as_str());
     }
 
-    if let Some(at) = &q.account_type {
-        if matches!(at.as_str(), "user" | "venue") {
-            filter.insert("accountType", at.as_str());
-        }
+    if let Some(at) = &q.account_type
+        && matches!(at.as_str(), "user" | "venue")
+    {
+        filter.insert("accountType", at.as_str());
     }
 
     let mut age_filter = doc! {};
@@ -820,7 +820,7 @@ async fn put_preferences(
             serde_json::Value::String(s) => s.parse().unwrap_or(17),
             _ => 17,
         };
-        if zoom < 1 || zoom > 19 {
+        if !(1..=19).contains(&zoom) {
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "mapZoom must be 1–19." }))).into_response();
         }
         update.insert("preferences.mapZoom", zoom);
@@ -886,10 +886,10 @@ async fn admin_get_users(
         }
     }
 
-    if let Some(at) = &q.account_type {
-        if matches!(at.as_str(), "user" | "venue") {
-            filter.insert("accountType", at.as_str());
-        }
+    if let Some(at) = &q.account_type
+        && matches!(at.as_str(), "user" | "venue")
+    {
+        filter.insert("accountType", at.as_str());
     }
 
     let users: Vec<AdminUserDoc> = match state
@@ -1208,11 +1208,11 @@ async fn read_setting(db: &Database, key: &str, default: i64) -> i64 {
 async fn load_all_settings_flat(db: &Database) -> serde_json::Value {
     let cursor = db.collection::<AdminSettingDoc>("meta_settings").find(doc! {}).await;
     let mut map = serde_json::Map::new();
-    if let Ok(cursor) = cursor {
-        if let Ok(docs) = cursor.try_collect::<Vec<_>>().await {
-            for d in docs {
-                map.insert(d.key, serde_json::Value::Number(serde_json::Number::from(d.value)));
-            }
+    if let Ok(cursor) = cursor
+        && let Ok(docs) = cursor.try_collect::<Vec<_>>().await
+    {
+        for d in docs {
+            map.insert(d.key, serde_json::Value::Number(serde_json::Number::from(d.value)));
         }
     }
     serde_json::Value::Object(map)
@@ -1795,6 +1795,7 @@ const VENUE_ADDRESS_MAX: usize = 128;
 const VENUE_TYPE_MAX: usize = 64;
 
 /// The trimmed text, or the refusal when it is longer than `max` characters.
+#[expect(clippy::result_large_err, reason = "the refusal is the ready HTTP response")]
 fn venue_text(value: &str, max: usize, field: &str) -> Result<String, axum::response::Response> {
     let v = value.trim();
     if v.chars().count() > max {

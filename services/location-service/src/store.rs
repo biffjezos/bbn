@@ -104,12 +104,12 @@ impl MemoryStore {
 
         // If the user was in a different shard before, remove them from it.
         let old_key = self.user_index.read().await.get(&user_id).copied();
-        if let Some(old_key) = old_key {
-            if old_key != new_key {
-                let shards_r = self.shards.read().await;
-                if let Some(shard) = shards_r.get(&old_key) {
-                    shard.write().await.remove(&user_id);
-                }
+        if let Some(old_key) = old_key
+            && old_key != new_key
+        {
+            let shards_r = self.shards.read().await;
+            if let Some(shard) = shards_r.get(&old_key) {
+                shard.write().await.remove(&user_id);
             }
         }
 

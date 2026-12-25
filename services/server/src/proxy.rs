@@ -117,10 +117,10 @@ pub async fn proxy_api(
         }
         proxy_req = proxy_req.header(name.as_str(), value.as_bytes());
     }
-    if !headers.contains_key("authorization") {
-        if let Some(token) = &cookie_token {
-            proxy_req = proxy_req.header("authorization", format!("Bearer {token}"));
-        }
+    if !headers.contains_key("authorization")
+        && let Some(token) = &cookie_token
+    {
+        proxy_req = proxy_req.header("authorization", format!("Bearer {token}"));
     }
 
     if !body.is_empty() {
@@ -234,10 +234,10 @@ async fn tunnel_ws(
 
     let upstream_req = {
         let mut req = upstream_url.into_client_request().unwrap();
-        if let Some(ref o) = origin {
-            if let Ok(val) = o.parse() {
-                req.headers_mut().insert("origin", val);
-            }
+        if let Some(ref o) = origin
+            && let Ok(val) = o.parse()
+        {
+            req.headers_mut().insert("origin", val);
         }
         req
     };

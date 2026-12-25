@@ -4,6 +4,7 @@
 targets = ["x86_64-unknown-linux-gnu"]
 
 [advisories]
+yanked = "deny"
 # Known vulnerabilities and unmaintained crates fail the check. An advisory may be ignored only with a written reason
 # AND a removal condition; none is ignored silently. This list may only shrink: never add an ignore to make the check pass.
 ignore = [

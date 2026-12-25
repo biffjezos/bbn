@@ -77,10 +77,10 @@ pub async fn load_features(
 ) -> HashMap<String, FeatureDoc> {
     {
         let guard = cache.read().await;
-        if let Some(c) = guard.as_ref() {
-            if c.expires_at > Instant::now() {
-                return c.features.clone();
-            }
+        if let Some(c) = guard.as_ref()
+            && c.expires_at > Instant::now()
+        {
+            return c.features.clone();
         }
     }
     let features = match db.collection::<FeatureDoc>("meta_features").find(doc! {}).await {
@@ -196,10 +196,10 @@ pub struct TiersCache {
 pub async fn load_tiers(cache: &RwLock<Option<TiersCache>>, db: &Database) -> HashMap<String, Tier> {
     {
         let guard = cache.read().await;
-        if let Some(c) = guard.as_ref() {
-            if c.expires_at > Instant::now() {
-                return c.tiers.clone();
-            }
+        if let Some(c) = guard.as_ref()
+            && c.expires_at > Instant::now()
+        {
+            return c.tiers.clone();
         }
     }
     let tiers = match db.collection::<Tier>("meta_tiers").find(doc! {}).await {
@@ -339,7 +339,7 @@ pub struct TierInput {
 fn valid_tier_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
-        && s.chars().next().map_or(false, |c| c.is_ascii_lowercase())
+        && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
@@ -689,10 +689,13 @@ pub async fn admin_delete_feature(
 
 // ── Startup seeder ────────────────────────────────────────────────────────────
 
+/// name, label, colour, rank, range, price
+type TierSeed = (&'static str, &'static str, &'static str, i32, i32, Option<i32>);
+
 pub async fn seed_tiers(db: &Database) {
     let col = db.collection::<mongodb::bson::Document>("meta_tiers");
     let now = DateTime::now();
-    let seeds: &[(&str, &str, &str, i32, i32, Option<i32>)] = &[
+    let seeds: &[TierSeed] = &[
         ("guest", "Guest", "secondary", 0, 500, None),
         ("regular", "Regular", "primary", 1, 1_000, Some(100)),
         ("premium", "Premium", "warning", 2, 23_000, Some(23_000)),

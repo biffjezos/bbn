@@ -214,18 +214,16 @@ async fn main() {
 
     // Load initial rate-limit config + body limit from admin_settings
     let mut body_limit_bytes: usize = 65536;
-    if let Ok(svc_tok) = svc_cache.get("gateway").await {
-        if let Ok(resp) = http
+    if let Ok(svc_tok) = svc_cache.get("gateway").await
+        && let Ok(resp) = http
             .get(format!("{}/internal/settings", cfg.user_url))
             .header("X-Service-Token", &svc_tok)
             .timeout(Duration::from_secs(5))
             .send()
             .await
-        {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                body_limit_bytes = json["http_body_limit_bytes"].as_i64().unwrap_or(65536) as usize;
-            }
-        }
+        && let Ok(json) = resp.json::<serde_json::Value>().await
+    {
+        body_limit_bytes = json["http_body_limit_bytes"].as_i64().unwrap_or(65536) as usize;
     }
 
     let decoder = bbn_auth::TokenDecoder::from_env(bbn_auth::Role::GATEWAY).unwrap_or_else(|e| {

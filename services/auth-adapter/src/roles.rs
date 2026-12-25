@@ -174,7 +174,7 @@ mod tests {
                 "{r}"
             );
         }
-        assert_eq!(is_guest(GUEST), true);
+        assert!(is_guest(GUEST));
         assert!(!is_guest(USER));
     }
 

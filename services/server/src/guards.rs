@@ -104,6 +104,7 @@ pub fn check_auth(headers: &HeaderMap, decoder: &TokenDecoder) -> AuthContext {
 
 /// Guard: require a valid JWT with role in [user, admin, venue_manager].
 /// Returns `Err(302 → /)` if the cookie is missing, expired, or role is wrong.
+#[expect(clippy::result_large_err, reason = "the refusal is the ready HTTP response")]
 pub fn require_user(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthContext, Response> {
     let ctx = check_auth(headers, decoder);
     if ctx.is_logged_in && ctx.role.as_deref().is_some_and(bbn_auth::roles::is_registered) {
@@ -115,6 +116,7 @@ pub fn require_user(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthC
 
 /// Guard: require a valid JWT with role == admin.
 /// Returns `Err(302 → /)` otherwise.
+#[expect(clippy::result_large_err, reason = "the refusal is the ready HTTP response")]
 pub fn require_admin(headers: &HeaderMap, decoder: &TokenDecoder) -> Result<AuthContext, Response> {
     let ctx = check_auth(headers, decoder);
     if ctx.is_logged_in && ctx.role.as_deref().is_some_and(bbn_auth::roles::is_admin) {

@@ -37,11 +37,11 @@ pub async fn health_api(State(state): State<AppState>) -> impl IntoResponse {
     let now = Instant::now();
     {
         let cache = state.health_cache.lock().unwrap();
-        if let Some(ref c) = *cache {
-            if c.expires_at > now {
-                let status = StatusCode::from_u16(c.status).unwrap_or(StatusCode::OK);
-                return (status, Json(c.body.clone())).into_response();
-            }
+        if let Some(ref c) = *cache
+            && c.expires_at > now
+        {
+            let status = StatusCode::from_u16(c.status).unwrap_or(StatusCode::OK);
+            return (status, Json(c.body.clone())).into_response();
         }
     }
     let services = [

@@ -94,10 +94,10 @@ fn busy(wait_secs: u64) -> Reply {
 fn respond(reply: Reply) -> Response {
     let (status, body) = reply;
     let mut res = (status, Json(body.clone())).into_response();
-    if let Some(wait) = body.get("retryAfter").and_then(Value::as_u64) {
-        if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
-            res.headers_mut().insert(RETRY_AFTER, v);
-        }
+    if let Some(wait) = body.get("retryAfter").and_then(Value::as_u64)
+        && let Ok(v) = HeaderValue::from_str(&wait.to_string())
+    {
+        res.headers_mut().insert(RETRY_AFTER, v);
     }
     res
 }
@@ -337,7 +337,9 @@ mod tests {
         (Attester::new(&private, &public).unwrap(), public)
     }
 
-    fn core_with_key(v: Verdict) -> (Core<FakePose, MemoryStore>, Arc<Mutex<Vec<usize>>>, Vec<u8>) {
+    type Fixture = (Core<FakePose, MemoryStore>, Arc<Mutex<Vec<usize>>>, Vec<u8>);
+
+    fn core_with_key(v: Verdict) -> Fixture {
         let seen = Arc::new(Mutex::new(vec![]));
         let (attester, public) = attester();
         (

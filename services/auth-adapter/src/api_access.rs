@@ -123,7 +123,7 @@ mod tests {
         let f = usable_filter(id);
         assert_eq!(f.get_object_id("_id").unwrap(), id);
         assert_eq!(f.get_document("verifiedAt").unwrap().get_str("$type").unwrap(), "date");
-        assert_eq!(f.get_bool(FIELD).unwrap(), true);
+        assert!(f.get_bool(FIELD).unwrap());
         assert_eq!(f.len(), 3);
     }
 
