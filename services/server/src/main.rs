@@ -344,16 +344,16 @@ async fn main() {
     let port: u16 = env::var("PORT").unwrap_or_else(|_| "8080".into()).parse().expect("PORT must be a number");
     let static_dir = env::var("STATIC_DIR").unwrap_or_else(|_| "./static".into());
     let templates_dir = env::var("TEMPLATES_DIR").unwrap_or_else(|_| "./templates".into());
-    let csp_mode = security::CspMode::parse(env::var("CSP_MODE").ok().as_deref()).unwrap_or_else(|e| {
+    let csp_mode = security::parse_csp_mode(env::var("CSP_MODE").ok().as_deref()).unwrap_or_else(|e| {
         eprintln!("FATAL: {e}");
         std::process::exit(1);
     });
     let map = MapConfig::from_env();
-    let security_cfg = security::SecurityConfig {
-        mode: csp_mode,
-        tile_origin: security::origin_of_tile_url(&map.tile_url),
-        report_key: security::new_report_key(),
-    };
+    let security_cfg =
+        security::config(csp_mode, &security::origin_of_tile_url(&map.tile_url)).map(Arc::new).unwrap_or_else(|e| {
+            eprintln!("FATAL: {e}");
+            std::process::exit(1);
+        });
     let password_min_length = parse_password_min_length(env::var("PASSWORD_MIN_LENGTH").ok().as_deref())
         .unwrap_or_else(|e| {
             eprintln!("FATAL: {e}");
@@ -430,7 +430,7 @@ async fn main() {
         .nest_service("/styles", ServeDir::new(format!("{static_dir}/styles")))
         .nest_service("/vendor", ServeDir::new(format!("{static_dir}/vendor")))
         // CSP violation reports (size-limited and rate-limited, logs directive + origin only)
-        .route("/csp-report", post(security::csp_report).with_state(security_cfg.report_key.clone()))
+        .route("/csp-report", post(security::csp_report).with_state(security_cfg.clone()))
         // Root-level static files
         .route_service("/service-worker.js", ServeFile::new(format!("{static_dir}/service-worker.js")))
         .route_service("/manifest.json", ServeFile::new(format!("{static_dir}/manifest.json")))

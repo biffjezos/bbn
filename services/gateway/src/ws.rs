@@ -105,7 +105,7 @@ async fn first_frame_auth(state: &AppState, via: Via, raw: &str) -> Result<(Stri
             if msg.get("token").is_some() {
                 return Err(ws_close(4001, "Auth required"));
             }
-            let Some(ticket) = msg["ticket"].as_str().filter(|t| bbn_auth::ws_ticket::is_well_formed(t)) else {
+            let Some(ticket) = msg["ticket"].as_str().filter(|t| bbn_auth::ws_ticket::is_ticket(t)) else {
                 return Err(ws_close(4001, "Auth required"));
             };
             match redeem_ticket(state, ticket).await {
@@ -619,7 +619,7 @@ mod open_socket_tests {
         let f = &p[f..];
         assert!(f.contains(&squash("Via::Website=>{ifmsg.get(\"ticket\").is_some(){")));
         assert!(f.contains(&squash("Via::Ticket=>{ifmsg.get(\"token\").is_some(){")));
-        assert!(f.contains("is_well_formed(t)"));
+        assert!(f.contains("is_ticket(t)"));
         assert!(f.contains("redeem_ticket(state,ticket)"));
         // The redeemed token: exposed once (into the task), never in a frame, a print or a log.
         assert_eq!(p.matches(".expose()").count(), 1);

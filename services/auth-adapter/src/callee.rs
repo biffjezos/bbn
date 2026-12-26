@@ -10,7 +10,7 @@ use axum::{
     extract::{FromRef, FromRequestParts},
     http::request::Parts,
 };
-use hmmly_auth_axum::ServiceAuth;
+use hmmly_auth_axum::{CalledBy, ServiceName};
 use hmmly_auth_core::{Forwarded, Service, Verifier};
 
 use crate::{
@@ -52,6 +52,12 @@ impl FromRef<CalleeContext> for Arc<Verifier<Service>> {
     }
 }
 
+struct Gateway;
+
+impl ServiceName for Gateway {
+    const NAME: &'static str = "gateway";
+}
+
 /// A valid service token of the gateway and nothing else: for calls that belong to no user (for example "which mode
 /// are you in?"). No other service's token is accepted, and no identity is asked for.
 pub struct GatewayService;
@@ -65,10 +71,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
         let ctx = CalleeContext::from_ref(state);
-        let ServiceAuth(caller) = ServiceAuth::from_request_parts(parts, &ctx).await?;
-        if caller.sub != "gateway" {
-            return Err(ApiRejection(AuthError::Denied("CALLER_NOT_ALLOWED")));
-        }
+        CalledBy::<Gateway>::from_request_parts(parts, &ctx).await?;
         Ok(Self)
     }
 }
@@ -86,10 +89,7 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiRejection> {
         let ctx = CalleeContext::from_ref(state);
         // 1. Only the gateway may call (a valid token of any other service is refused).
-        let ServiceAuth(caller) = ServiceAuth::from_request_parts(parts, &ctx).await?;
-        if caller.sub != "gateway" {
-            return Err(ApiRejection(AuthError::Denied("CALLER_NOT_ALLOWED")));
-        }
+        CalledBy::<Gateway>::from_request_parts(parts, &ctx).await?;
         // 2. The assertion is mandatory: no assertion, no identity (never a plain header, never the user's token).
         let token = header(parts, ASSERTION_HEADER).ok_or(ApiRejection(AuthError::Denied("ASSERTION_REQUIRED")))?;
         let claims = ctx.assertion_verifier.verify_assertion::<AssertionExt>(token).map_err(ApiRejection)?;

@@ -55,7 +55,7 @@ jobs:
       - run: scripts/vendor-assets.sh
 
   browser-client:
-    # The committed OPAQUE browser client must be byte-for-byte what the pinned hmmly-auth release builds.
+    # The committed OPAQUE browser client must be byte-for-byte what the pinned hmmly-security commit builds.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,3 +63,4 @@ jobs:
       # must equal the version in the library's Cargo.lock for the pinned release
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: scripts/build-auth-wasm.sh --verify
+      - run: scripts/build-keys-wasm.sh --verify

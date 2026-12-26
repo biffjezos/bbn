@@ -8,7 +8,7 @@
 
 use std::{net::IpAddr, time::Duration};
 
-use hmmly_auth_core::{Decision, Limit, Limits, MemoryAttempts, Throttle, TrustedProxies};
+use hmmly_auth_core::{AttemptStore, Decision, Limit, Limits, MemoryAttempts, Throttle, TrustedProxies};
 
 /// Live keys the counter store holds at most; at the cap new clients are refused (see [`IpLimiter::admit`]).
 const DEFAULT_CAPACITY: usize = 100_000;
@@ -57,5 +57,19 @@ impl IpLimiter {
                 Err(STORE_FAILURE_WAIT_SECS)
             }
         }
+    }
+}
+
+/// How many messages an account may send per window. The limit and the window are passed on every call because they
+/// are settings that change while the service runs; a refused send is not counted, and a full store refuses.
+#[derive(Default)]
+pub struct SendLimiter(MemoryAttempts);
+
+impl SendLimiter {
+    pub async fn admit(&self, account: &str, max: u32, window: Duration) -> bool {
+        self.0.take(account, max, window).await.unwrap_or_else(|e| {
+            eprintln!("[limiter] counter store: {e}");
+            false
+        })
     }
 }

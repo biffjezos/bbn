@@ -17,6 +17,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use bbn_auth::web::SessionCookie;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -34,75 +35,20 @@ pub fn is_token_issuing_path(path: &str) -> bool {
     )
 }
 
-fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|v| v.to_str().ok())
-}
+pub use bbn_auth::web::{from_website, websocket_from_website};
 
-/// Host part of an `Origin` value (`https://boom.up.railway.app` -> `boom.up.railway.app`), `None` for `null`/garbage.
-fn origin_authority(origin: &str) -> Option<&str> {
-    let rest = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"))?;
-    let authority = rest.split('/').next()?;
-    (!authority.is_empty()).then_some(authority)
-}
+/// The website's session cookie.
+pub const COOKIE: SessionCookie = SessionCookie(COOKIE_NAME);
 
-/// `true` when a request may go on. Safe methods always pass (they change nothing and carry no body).
+/// The library's cross-site request refusal, with this application's `X-Requested-With` value.
 pub fn csrf_ok(method: &Method, headers: &HeaderMap) -> bool {
-    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        return true;
-    }
-    if header_str(headers, "x-requested-with") != Some(CSRF_HEADER_VALUE) {
-        return false;
-    }
-    if let Some(site) = header_str(headers, "sec-fetch-site")
-        && !matches!(site, "same-origin" | "none")
-    {
-        return false;
-    }
-    origin_matches_host(headers)
-}
-
-/// `Origin`, when present, names this server's own host. No `Origin` header (some same-origin requests) passes:
-/// the custom header and SameSite already apply.
-pub fn origin_matches_host(headers: &HeaderMap) -> bool {
-    match header_str(headers, "origin") {
-        None => true,
-        Some(origin) => match origin_authority(origin) {
-            // Behind a proxy the public name may arrive as X-Forwarded-Host.
-            Some(o) => ["host", "x-forwarded-host"]
-                .iter()
-                .any(|n| header_str(headers, n).is_some_and(|h| o.eq_ignore_ascii_case(h))),
-            None => false,
-        },
-    }
+    bbn_auth::web::csrf_ok(method, headers, CSRF_HEADER_VALUE)
 }
 
 /// May a request that carries its token as an `Authorization` header (the way a script does) go on? Only with a token
 /// of the `api` channel (bbn_auth::roles); the website itself never sends that header, it uses the HttpOnly cookie.
 pub fn bearer_allowed(channel: bbn_auth::roles::Channel) -> bool {
     bbn_auth::roles::bearer_channel_ok(channel)
-}
-
-/// Does the request look like it comes from this website's own pages? Browsers set these headers themselves and a
-/// page cannot change them; a script can send anything, so this keeps out casual use, not a determined imitator.
-/// `Sec-Fetch-Site` decides when the browser sends it (only `same-origin` counts), else `Origin`, else `Referer`.
-pub fn from_website(headers: &HeaderMap) -> bool {
-    if let Some(site) = header_str(headers, "sec-fetch-site") {
-        return site == "same-origin";
-    }
-    let host_matches = |authority: &str| {
-        ["host", "x-forwarded-host"]
-            .iter()
-            .any(|n| header_str(headers, n).is_some_and(|h| authority.eq_ignore_ascii_case(h)))
-    };
-    if let Some(origin) = header_str(headers, "origin") {
-        return origin_authority(origin).is_some_and(host_matches);
-    }
-    header_str(headers, "referer").and_then(origin_authority).is_some_and(host_matches)
-}
-
-/// WebSocket handshakes: browsers always send `Origin`, and it must be this site.
-pub fn websocket_from_website(headers: &HeaderMap) -> bool {
-    header_str(headers, "origin").is_some() && origin_matches_host(headers)
 }
 
 pub fn website_only() -> Response {
@@ -128,14 +74,6 @@ pub fn admin_web_only() -> Response {
         Json(json!({ "error": "The admin API can only be used on the admin pages.", "code": "ADMIN_WEB_ONLY" })),
     )
         .into_response()
-}
-
-pub fn set_cookie_value(token: &str) -> String {
-    format!("{COOKIE_NAME}={token}; HttpOnly; Secure; SameSite=Strict; Path=/")
-}
-
-pub fn clear_cookie_value() -> String {
-    format!("{COOKIE_NAME}=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/")
 }
 
 /// What to do with a token the authority just issued: for a WEBSITE-channel token the cookie value and the body with
@@ -192,7 +130,7 @@ pub async fn session(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
     }
     let unauthenticated = |clear: bool| {
         let r = no_store(Json(json!({ "authenticated": false })).into_response());
-        if clear { with_cookie(r, &clear_cookie_value()) } else { r }
+        if clear { with_cookie(r, &COOKIE.clear()) } else { r }
     };
     let (token, c) = match crate::guards::cookie_token(&headers, &state.decoder) {
         crate::guards::CookieToken::Absent => return unauthenticated(false),
@@ -259,7 +197,7 @@ pub async fn logout(State(state): State<Arc<AppState>>, method: Method, headers:
             Err(e) => tracing::warn!("logout: the token could not be revoked ({e})"),
         }
     }
-    with_cookie(no_store((StatusCode::OK, Json(json!({ "ok": true }))).into_response()), &clear_cookie_value())
+    with_cookie(no_store((StatusCode::OK, Json(json!({ "ok": true }))).into_response()), &COOKIE.clear())
 }
 
 pub fn forbidden() -> Response {
@@ -307,11 +245,11 @@ mod tests {
 
     #[test]
     fn the_cookie_is_httponly_secure_and_strict() {
-        let c = set_cookie_value("abc");
+        let c = COOKIE.set("abc");
         for needle in ["bbn_tok=abc", "HttpOnly", "Secure", "SameSite=Strict", "Path=/"] {
             assert!(c.contains(needle), "{c}");
         }
-        assert!(clear_cookie_value().contains("Max-Age=0") && clear_cookie_value().contains("HttpOnly"));
+        assert!(COOKIE.clear().contains("Max-Age=0") && COOKIE.clear().contains("HttpOnly"));
     }
 
     #[test]
@@ -387,11 +325,11 @@ mod tests {
         ];
         for (name, src) in files {
             let prod = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
-            assert!(!prod.contains(&["extract_", "cookie("].concat()), "{name} reads the cookie itself");
+            assert!(!prod.contains(&["COOKIE.", "read("].concat()), "{name} reads the cookie itself");
         }
         let guards = include_str!("guards.rs");
         let prod = &guards[..guards.find("#[cfg(test)]").unwrap_or(guards.len())];
-        assert_eq!(prod.matches(&["extract_", "cookie("].concat()).count(), 2, "the definition and the one use");
+        assert_eq!(prod.matches(&["COOKIE.", "read("].concat()).count(), 1, "the one use");
         assert!(prod.contains(&["cookie_channel_", "ok(c.channel)"].concat()));
     }
     /// A login replaces the account's session (owner, 2026-12-04): the login page has no "end my other sessions" box

@@ -217,7 +217,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
- "hex",
  "hmmly-auth-axum",
  "hmmly-auth-core",
  "hmmly-auth-opaque",
@@ -1493,29 +1492,31 @@ dependencies = [
 
 [[package]]
 name = "hmmly-auth-axum"
-version = "0.6.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.6.0#123ddf655149da96d3f8e13b4afcbd073c122403"
+version = "0.7.0"
+source = "git+https://github.com/biffjezos/hmmly-security?rev=3b7e83ddcbbfb447ae60a39ebf28338ff264ddca#3b7e83ddcbbfb447ae60a39ebf28338ff264ddca"
 dependencies = [
  "axum",
  "hmmly-auth-core",
- "serde",
-]
-
-[[package]]
-name = "hmmly-auth-core"
-version = "0.6.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.6.0#123ddf655149da96d3f8e13b4afcbd073c122403"
-dependencies = [
- "jsonwebtoken",
- "ring",
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "hmmly-auth-core"
+version = "0.7.0"
+source = "git+https://github.com/biffjezos/hmmly-security?rev=3b7e83ddcbbfb447ae60a39ebf28338ff264ddca#3b7e83ddcbbfb447ae60a39ebf28338ff264ddca"
+dependencies = [
+ "jsonwebtoken",
+ "ring",
+ "serde",
+ "serde_json",
+ "subtle",
+]
+
+[[package]]
 name = "hmmly-auth-opaque"
-version = "0.6.0"
-source = "git+https://github.com/biffjezos/hmmly-auth?tag=v0.6.0#123ddf655149da96d3f8e13b4afcbd073c122403"
+version = "0.7.0"
+source = "git+https://github.com/biffjezos/hmmly-security?rev=3b7e83ddcbbfb447ae60a39ebf28338ff264ddca#3b7e83ddcbbfb447ae60a39ebf28338ff264ddca"
 dependencies = [
  "base64",
  "hex",
@@ -1527,8 +1528,8 @@ dependencies = [
 
 [[package]]
 name = "hmmly-keys-core"
-version = "0.5.1"
-source = "git+https://github.com/biffjezos/hmmly-keys?tag=v0.5.1#0eacf123b554d989d27ee533d3e8d3e724167721"
+version = "0.7.0"
+source = "git+https://github.com/biffjezos/hmmly-security?rev=3b7e83ddcbbfb447ae60a39ebf28338ff264ddca#3b7e83ddcbbfb447ae60a39ebf28338ff264ddca"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1542,8 +1543,8 @@ dependencies = [
 
 [[package]]
 name = "hmmly-verification-core"
-version = "0.1.2"
-source = "git+https://github.com/biffjezos/hmmly-verification?tag=v0.1.2#e2a7a655e6d27fccfa405ca5468cf2c281d352b1"
+version = "0.7.0"
+source = "git+https://github.com/biffjezos/hmmly-security?rev=3b7e83ddcbbfb447ae60a39ebf28338ff264ddca#3b7e83ddcbbfb447ae60a39ebf28338ff264ddca"
 dependencies = [
  "base64",
  "hmmly-auth-core",
@@ -3386,7 +3387,6 @@ dependencies = [
  "axum",
  "bbn-auth",
  "futures-util",
- "rand 0.8.8",
  "reqwest",
  "serde",
  "serde_json",

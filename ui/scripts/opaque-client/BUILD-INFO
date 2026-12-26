@@ -1,9 +1,10 @@
-commit: 71425bfff9e55c4545d432c4443d94350ff1fe4c
+commit: 3b7e83ddcbbfb447ae60a39ebf28338ff264ddca
 tag: none
-cargo-lock-sha256: fa5533b532f53585cb80c21ad153016ef73c768be7bda5ca7de92f4721a4f2fc
+cargo-lock-sha256: 3a7b6bf8e42856014bad10fe8cdd2fb98ed19e1e46ff111972245690c2281501
 rust-toolchain: 1.97.0
 rustc: commit-hash: 2d8144b7880597b6e6d3dfd63a9a9efae3f533d3 release: 1.97.0 
 cargo: cargo 1.97.0 (c980f4866 2026-06-30)
 wasm-bindgen: 0.2.130
 binaryen: wasm-opt version 121 (version_121)
+crate: hmmly-auth-wasm
 target: wasm32-unknown-unknown (profile release, see Cargo.toml at the commit)

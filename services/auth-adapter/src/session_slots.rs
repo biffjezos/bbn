@@ -22,11 +22,9 @@ use mongodb::{
     options::IndexOptions,
 };
 
-use crate::{
-    AuthError,
-    roles::Channel,
-    slots_plan::{Plan, Slot},
-};
+use hmmly_auth_core::Slot;
+
+use crate::{AuthError, roles::Channel};
 
 const COLLECTION: &str = "account_sessions";
 /// How long a claim may stay unfinished (between claiming and the signed token being known).
@@ -73,10 +71,10 @@ pub fn slot_doc(account: &str, ch: Channel, k: usize, jti: &str, tv: u32, iat: u
 /// its place as free, the INSERT then hits the still-existing `_id` (duplicate key = lost race), and after the retries
 /// the login is refused as BUSY, until the damaged document expires (its TTL) or is deleted. It can never grant a
 /// place; it can only block its own (fail closed). Only the authority writes these documents.
-pub fn parse_slot(d: &Document) -> Option<Slot> {
+pub fn parse_slot(d: &Document) -> Option<Slot<Channel>> {
     Some(Slot {
         k: usize::try_from(d.get_i64("k").ok()?).ok()?,
-        ch: channel_from_word(d.get_str("ch").ok()?)?,
+        tag: channel_from_word(d.get_str("ch").ok()?)?,
         jti: d.get_str("jti").ok()?.to_string(),
         tv: u32::try_from(d.get_i64("tv").ok()?).ok()?,
         iat: u64::try_from(d.get_i64("iat").ok()?).ok()?,
@@ -150,14 +148,6 @@ pub fn user_ttl_after_read<E>(previous: Option<u64>, read: Result<Option<Documen
 }
 
 /// What came of one attempt to take a slot.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Claim {
-    /// The slot is ours (pending).
-    Won,
-    /// Someone else took the slot first: plan again.
-    Lost,
-}
-
 fn is_duplicate_key(e: &mongodb::error::Error) -> bool {
     matches!(&*e.kind, ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
 }
@@ -189,7 +179,7 @@ impl SessionSlots {
     }
 
     /// The slots an account holds, on either channel (unparsable documents are left out).
-    pub async fn load(&self, account: &str) -> Result<Vec<Slot>, AuthError> {
+    pub async fn load(&self, account: &str) -> Result<Vec<Slot<Channel>>, AuthError> {
         use futures_util::TryStreamExt;
         let docs: Vec<Document> = self
             .col()
@@ -236,41 +226,29 @@ impl SessionSlots {
     }
 
     /// Phase 1: take the slot the plan chose, pending. `Lost` = the database says someone else got there first.
-    #[expect(clippy::too_many_arguments, reason = "the fields of one slot document; this code moves to hmmly-security")]
-    pub async fn claim_pending(
-        &self,
-        account: &str,
-        ch: Channel,
-        take: &Plan,
-        jti: &str,
-        tv: u32,
-        iat: u64,
-        now: u64,
-    ) -> Result<Claim, AuthError> {
-        let Plan::Take { k, occupant } = take else {
-            return Err(AuthError::internal("claim without a free slot"));
-        };
-        let new = slot_doc(account, ch, *k, jti, tv, iat, now.saturating_add(PENDING_SECS));
-        match occupant {
+    /// Write `slot` in one atomic step, only if the occupant there is still `replaces` (`None`: no slot there).
+    /// `false`: a parallel login got there first.
+    pub async fn claim(&self, account: &str, slot: &Slot<Channel>, replaces: Option<&str>) -> Result<bool, AuthError> {
+        let new = slot_doc(account, slot.tag, slot.k, &slot.jti, slot.tv, slot.iat, slot.expires_at);
+        match replaces {
+            // a free place: an insert, the unique `_id` decides a race
             None => match self.col().insert_one(new).await {
-                Ok(_) => Ok(Claim::Won),
-                Err(e) if is_duplicate_key(&e) => Ok(Claim::Lost),
+                Ok(_) => Ok(true),
+                Err(e) if is_duplicate_key(&e) => Ok(false),
                 Err(e) => Err(AuthError::internal(e)),
             },
+            // a dead occupant: replaced only if it is still that one
             Some(old) => {
-                let filter = doc! { "_id": slot_id(account, *k), "jti": old };
+                let filter = doc! { "_id": slot_id(account, slot.k), "jti": old };
                 match self.col().replace_one(filter, new).await {
-                    Ok(r) if r.matched_count == 1 => Ok(Claim::Won),
-                    Ok(_) => Ok(Claim::Lost),
-                    Err(e) if is_duplicate_key(&e) => Ok(Claim::Lost),
+                    Ok(r) => Ok(r.matched_count == 1),
+                    Err(e) if is_duplicate_key(&e) => Ok(false),
                     Err(e) => Err(AuthError::internal(e)),
                 }
             }
         }
     }
 
-    /// Phase 3: the token is signed, so the slot holds until the token's expiry. `Err` when the slot is no longer
-    /// ours (the caller then releases it and refuses the login). Found by token id (unique).
     pub async fn extend(&self, jti: &str, expires_at: u64) -> Result<(), AuthError> {
         let r = self
             .col()
@@ -314,9 +292,9 @@ mod tests {
         assert_eq!(d.get_str("_id").unwrap(), "acct:1");
         assert_eq!(d.get_str("ch").unwrap(), "api");
         let s = parse_slot(&d).unwrap();
-        assert_eq!(s, Slot { k: 1, ch: Channel::Api, jti: "jti-1".into(), tv: 7, iat: 1000, expires_at: 5000 });
+        assert_eq!(s, Slot { k: 1, tag: Channel::Api, jti: "jti-1".into(), tv: 7, iat: 1000, expires_at: 5000 });
         let w = parse_slot(&slot_doc("acct", Channel::Web, 0, "j", 1, 1, 2)).unwrap();
-        assert_eq!(w.ch, Channel::Web);
+        assert_eq!(w.tag, Channel::Web);
     }
 
     #[test]

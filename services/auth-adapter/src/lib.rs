@@ -39,14 +39,20 @@ mod limiter;
 pub mod roles;
 pub mod session_slots;
 pub mod slots_open;
-pub mod slots_plan;
 mod verification_mode;
 pub mod verified;
+/// The website protection (cookie, cross-site request refusal, security headers) of the auth library, for the web
+/// server. This crate stays the only one that depends on the library.
+pub mod web {
+    pub use hmmly_auth_axum::{
+        CspMode, CspViolation, SecurityHeaders, SessionCookie, csrf_ok, from_website, websocket_from_website,
+    };
+}
 pub mod ws_ticket;
 pub use verification_mode::VerificationMode;
 mod opaque;
 pub use config::{AuthConfig, KeyVars, Role, TokenDecoder};
-pub use limiter::{IpLimiter, STORE_FAILURE_WAIT_SECS};
+pub use limiter::{IpLimiter, STORE_FAILURE_WAIT_SECS, SendLimiter};
 pub use opaque::{BbnOpaque, LoginChallenge, PasswordChallenge, new_opaque_setup_b64};
 
 // ── Claims ────────────────────────────────────────────────────────────────────
