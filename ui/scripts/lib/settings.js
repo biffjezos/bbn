@@ -3,10 +3,7 @@
 import { Api } from './api.js';
 import { Auth } from './auth.js';
 import { t } from './i18n.js';
-
-// Preference keys (localStorage) — must match prefs.js
-const PREF_MAP_ZOOM = 'bbn_pref_map_zoom';
-const PREF_FAV_PINS = 'bbn_pref_show_fav_pins';
+import { BbnPrefs } from './prefs.js';
 
 // ── Utilities ─────────────────────────────────────────────
 function escHtml(str) {
@@ -66,7 +63,7 @@ export async function initAppLimits() {
   } catch { /* silently skip */ }
 }
 
-// ── Preferences (localStorage) ───────────────────────────
+// ── Preferences (saved on the account, cached for the map) ─
 export async function initPreferences() {
   const wrap     = document.getElementById('preferencesWrap');
   const zoomEl   = document.getElementById('prefMapZoom');
@@ -75,23 +72,40 @@ export async function initPreferences() {
   const statusEl = document.getElementById('prefStatus');
   if (!wrap || !zoomEl || !favPinsEl || !saveBtn) return;
 
-  wrap.classList.remove('d-none');
-  zoomEl.value    = localStorage.getItem(PREF_MAP_ZOOM) || '17';
-  favPinsEl.checked = localStorage.getItem(PREF_FAV_PINS) !== 'false';
+  const show = () => {
+    zoomEl.value = BbnPrefs.mapZoom();
+    favPinsEl.checked = BbnPrefs.showFavPins();
+  };
+  const setBusy = (busy) => { zoomEl.disabled = favPinsEl.disabled = saveBtn.disabled = busy; };
 
-  saveBtn.onclick = () => {
+  saveBtn.onclick = async () => {
     const zoom = parseInt(zoomEl.value, 10);
     if (isNaN(zoom) || zoom < 1 || zoom > 19) {
       if (statusEl) statusEl.textContent = t('settings.zoom_range.error');
       return;
     }
-    localStorage.setItem(PREF_MAP_ZOOM, String(zoom));
-    localStorage.setItem(PREF_FAV_PINS, String(favPinsEl.checked));
-    if (statusEl) {
-      statusEl.textContent = t('settings.saved.status');
-      setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2000);
+    setBusy(true);
+    try {
+      await Api.updatePreferences({ mapZoom: zoom, showFavPins: favPinsEl.checked });
+      BbnPrefs.cache(zoom, favPinsEl.checked);
+      if (statusEl) {
+        statusEl.textContent = t('settings.saved.status');
+        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2000);
+      }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = e.message;
+    } finally {
+      setBusy(false);
     }
   };
+
+  wrap.classList.remove('d-none');
+  show();
+  // No input while the account's values are on the way: they would overwrite what was typed.
+  setBusy(true);
+  await BbnPrefs.sync();
+  show();
+  setBusy(false);
 }
 
 // ── Blocked Users ─────────────────────────────────────────
